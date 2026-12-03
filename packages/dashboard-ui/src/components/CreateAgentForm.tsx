@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { TEAM_LABELS, type AgentTeam, type NativeTool } from '@ai-dev-crew/shared';
 
 const ALL_TOOLS: NativeTool[] = [
@@ -25,12 +25,35 @@ interface Props {
   onCancel: () => void;
 }
 
+function parseMarkdownFile(raw: string): {
+  extractedName?: string;
+  extractedSummary?: string;
+  body: string;
+} {
+  const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!fmMatch) {
+    return { body: raw.trim() };
+  }
+  const fm = fmMatch[1];
+  const body = fmMatch[2].trim();
+  const nameMatch = fm.match(/^name:\s*['"]?([^'"\r\n]+)['"]?\s*$/m);
+  const descMatch = fm.match(/^description:\s*['"]?([^'"\r\n>|-][^'"\r\n]*)['"]?\s*$/m);
+  return {
+    extractedName: nameMatch?.[1]?.replace(/^crew-/, '').trim(),
+    extractedSummary: descMatch?.[1]?.trim(),
+    body: body || raw.trim(),
+  };
+}
+
 export const CreateAgentForm: React.FC<Props> = ({ busy, onCreate, onCancel }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [name, setName] = useState('');
   const [role, setRole] = useState('');
   const [team, setTeam] = useState<AgentTeam>('custom');
   const [summary, setSummary] = useState('');
   const [customInstructions, setCustomInstructions] = useState('');
+  const [loadedFileLabel, setLoadedFileLabel] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const [tools, setTools] = useState<NativeTool[]>([
     'read_file',
     'edit_file',
@@ -40,6 +63,21 @@ export const CreateAgentForm: React.FC<Props> = ({ busy, onCreate, onCancel }) =
 
   const toggleTool = (t: NativeTool) => {
     setTools((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+  };
+
+  const handleMarkdownFile = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseMarkdownFile(text);
+    setCustomInstructions(parsed.body);
+    if (!name.trim() && parsed.extractedName) {
+      setName(parsed.extractedName);
+    }
+    if (!summary.trim() && parsed.extractedSummary) {
+      setSummary(parsed.extractedSummary);
+    }
+    const kb = Math.max(1, Math.round(file.size / 1024));
+    setLoadedFileLabel(`${file.name} (${kb} KB)`);
   };
 
   const canSubmit = name.trim().length > 0 && role.trim().length > 0 && summary.trim().length > 0;
@@ -87,12 +125,78 @@ export const CreateAgentForm: React.FC<Props> = ({ busy, onCreate, onCancel }) =
         onChange={(e) => setSummary(e.target.value)}
       />
 
+      {/* Instructions Markdown File Upload + Drag & Drop */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 8,
+          flexWrap: 'wrap',
+          marginBottom: 6,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <span className="brand-sub">Custom Instructions (Markdown or upload .md file):</span>
+          {loadedFileLabel && (
+            <span className="badge completed">
+              Loaded: {loadedFileLabel}
+            </span>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".md,.markdown,.txt,text/markdown,text/plain"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              void handleMarkdownFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Upload .md File
+          </button>
+          {customInstructions && (
+            <button
+              type="button"
+              onClick={() => {
+                setCustomInstructions('');
+                setLoadedFileLabel(null);
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
       <textarea
-        rows={3}
-        style={{ width: '100%', marginBottom: 8, resize: 'vertical' }}
-        placeholder="Optional Custom Instructions / Guidelines for this specialist..."
+        rows={4}
+        style={{
+          width: '100%',
+          marginBottom: 8,
+          resize: 'vertical',
+          borderColor: dragActive ? 'var(--accent)' : undefined,
+        }}
+        placeholder="Paste Markdown instructions or drop a .md file here..."
         value={customInstructions}
         onChange={(e) => setCustomInstructions(e.target.value)}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragActive(false);
+          void handleMarkdownFile(e.dataTransfer.files?.[0]);
+        }}
       />
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>

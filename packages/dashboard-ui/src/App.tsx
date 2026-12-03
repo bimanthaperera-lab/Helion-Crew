@@ -402,6 +402,7 @@ export const AppRoot: React.FC = () => {
     name: string;
     role: string;
     summary: string;
+    customInstructions?: string;
   }) => {
     const app = appRef.current;
     if (!app) return;

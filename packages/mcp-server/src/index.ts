@@ -770,6 +770,10 @@ server.registerTool(
       team: AgentTeamEnum.optional(),
       tools: z.array(NativeToolEnum).optional(),
       customInstructions: z.string().optional(),
+      instructionsFilePath: z
+        .string()
+        .optional()
+        .describe('Optional path to a local .md file whose contents will be loaded as custom instructions'),
       activateInProject: z.boolean().optional(),
     },
   },
@@ -797,6 +801,10 @@ server.registerTool(
       team: AgentTeamEnum.optional(),
       tools: z.array(NativeToolEnum).optional(),
       customInstructions: z.string().optional(),
+      instructionsFilePath: z
+        .string()
+        .optional()
+        .describe('Optional path to a local .md file to attach as custom instructions'),
     },
   },
   async (args) => {
@@ -1069,6 +1077,10 @@ server.registerTool(
       team: AgentTeamEnum.optional(),
       tools: z.array(NativeToolEnum).optional(),
       customInstructions: z.string().optional(),
+      instructionsFilePath: z
+        .string()
+        .optional()
+        .describe('Optional path to a local .md file to attach as custom instructions'),
     },
     _meta: APP_ONLY,
   },

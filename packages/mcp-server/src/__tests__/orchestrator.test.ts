@@ -251,17 +251,27 @@ describe('OrchestratorService integration', () => {
     assert.equal(custom.isCustom, true);
     assert.ok(fs.existsSync(path.join(pluginRoot, 'agents', 'crew-maya.md')));
 
-    // Rename an existing core agent (keeps stable ID crew-pixel)
+    // Rename an existing core agent + load .md instructions file (keeps stable ID crew-pixel)
+    const mdInstructionFile = path.join(tmpRoot, 'aria-rules.md');
+    fs.writeFileSync(
+      mdInstructionFile,
+      '---\nname: aria-rules\n---\nAlways use 8px spacing grid and WCAG AAA contrast for buttons.\n',
+      'utf8',
+    );
     const renamed = svc.updateAgent({
       workspacePath: workspaceDir,
       agentId: 'crew-pixel',
       name: 'Aria',
       role: 'Lead Product Designer',
+      instructionsFilePath: mdInstructionFile,
     });
     assert.equal(renamed.id, 'crew-pixel');
     assert.equal(renamed.name, 'Aria');
+    assert.match(renamed.customInstructions || '', /8px spacing grid/);
     const pixelMd = fs.readFileSync(path.join(pluginRoot, 'agents', 'crew-pixel.md'), 'utf8');
     assert.match(pixelMd, /You are \*\*Aria\*\*, Lead Product Designer/);
+    assert.match(pixelMd, /# Custom Specialist Instructions/);
+    assert.match(pixelMd, /WCAG AAA contrast/);
 
     // Tasks can be assigned to the new custom agent
     const { task } = svc.createTask({

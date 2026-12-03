@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   AgentDefinition,
   AgentMessage,
@@ -15,7 +15,13 @@ interface Props {
   auditLog: AuditEvent[];
   noteMarkdown: string;
   busy: boolean;
-  onRename: (patch: { agentId: string; name: string; role: string; summary: string }) => void;
+  onRename: (patch: {
+    agentId: string;
+    name: string;
+    role: string;
+    summary: string;
+    customInstructions?: string;
+  }) => void;
   onDelete?: (agentId: string) => void;
   onClose: () => void;
 }
@@ -32,17 +38,30 @@ export const AgentDetailDrawer: React.FC<Props> = ({
   onDelete,
   onClose,
 }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [nameInput, setNameInput] = useState(agentDef.name);
   const [roleInput, setRoleInput] = useState(agentDef.role);
   const [summaryInput, setSummaryInput] = useState(agentDef.summary);
+  const [instructionsInput, setInstructionsInput] = useState(agentDef.customInstructions ?? '');
+  const [loadedMdName, setLoadedMdName] = useState<string | null>(null);
 
   useEffect(() => {
     setNameInput(agentDef.name);
     setRoleInput(agentDef.role);
     setSummaryInput(agentDef.summary);
+    setInstructionsInput(agentDef.customInstructions ?? '');
+    setLoadedMdName(null);
     setEditing(false);
-  }, [agentDef.id, agentDef.name, agentDef.role, agentDef.summary]);
+  }, [agentDef.id, agentDef.name, agentDef.role, agentDef.summary, agentDef.customInstructions]);
+
+  const handleLoadMd = async (file: File | undefined) => {
+    if (!file) return;
+    const raw = await file.text();
+    const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim() || raw.trim();
+    setInstructionsInput(body);
+    setLoadedMdName(`${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`);
+  };
 
   const agentTasks = tasks.filter((t) => t.assignedAgent === agentDef.id);
   const agentMsgs = messages
@@ -80,7 +99,7 @@ export const AgentDetailDrawer: React.FC<Props> = ({
         {editing && (
           <div className="card" style={{ borderColor: 'var(--accent)' }}>
             <div className="kpi-label" style={{ marginBottom: 8 }}>
-              Rename / Edit Agent Identity
+              Rename / Edit Agent &amp; Instructions
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <input
@@ -99,8 +118,50 @@ export const AgentDetailDrawer: React.FC<Props> = ({
                 value={summaryInput}
                 onChange={(e) => setSummaryInput(e.target.value)}
               />
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span className="brand-sub">
+                  Custom Instructions (.md):{' '}
+                  {loadedMdName && <span className="badge completed">{loadedMdName}</span>}
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".md,.markdown,.txt,text/markdown,text/plain"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      void handleLoadMd(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button type="button" onClick={() => fileInputRef.current?.click()}>
+                    Upload .md File
+                  </button>
+                  {instructionsInput && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInstructionsInput('');
+                        setLoadedMdName(null);
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <textarea
+                rows={4}
+                placeholder="Optional custom instructions or upload an .md file..."
+                value={instructionsInput}
+                onChange={(e) => setInstructionsInput(e.target.value)}
+              />
+
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <span className="brand-sub">ID stays <code>{agentDef.id}</code> so tasks &amp; skills stay linked.</span>
+                <span className="brand-sub">
+                  ID stays <code>{agentDef.id}</code> so tasks &amp; skills stay linked.
+                </span>
                 <button
                   className="btn-primary"
                   disabled={busy || !nameInput.trim() || !roleInput.trim()}
@@ -110,6 +171,7 @@ export const AgentDetailDrawer: React.FC<Props> = ({
                       name: nameInput.trim(),
                       role: roleInput.trim(),
                       summary: summaryInput.trim() || agentDef.summary,
+                      customInstructions: instructionsInput,
                     });
                     setEditing(false);
                   }}
@@ -138,6 +200,14 @@ export const AgentDetailDrawer: React.FC<Props> = ({
           {agentDef.onDemandSkills.length > 0 && (
             <div style={{ fontSize: 11.5, marginTop: 4 }}>
               <strong>On-Demand Skills:</strong> {agentDef.onDemandSkills.join(', ')}
+            </div>
+          )}
+          {agentDef.customInstructions && (
+            <div style={{ marginTop: 8 }}>
+              <div className="kpi-label" style={{ marginBottom: 4 }}>
+                Attached Custom Instructions (.md)
+              </div>
+              <div className="pre-box">{agentDef.customInstructions}</div>
             </div>
           )}
           {agentState.lastConversationId && (

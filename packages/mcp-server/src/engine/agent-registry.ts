@@ -32,6 +32,7 @@ export interface CreateCustomAgentInput {
   summary: string;
   tools?: NativeTool[];
   customInstructions?: string;
+  instructionsFilePath?: string;
   onDemandSkills?: string[];
   id?: string;
 }
@@ -44,6 +45,18 @@ export interface UpdateAgentInput {
   team?: AgentTeam;
   tools?: NativeTool[];
   customInstructions?: string;
+  instructionsFilePath?: string;
+}
+
+function readInstructionsFile(filePath: string): string {
+  const resolved = path.resolve(filePath);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`Instructions markdown file not found: ${resolved}`);
+  }
+  const raw = fs.readFileSync(resolved, 'utf8');
+  // Strip optional YAML frontmatter so we don't nest double frontmatter blocks
+  const stripped = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
+  return stripped || raw.trim();
 }
 
 function slugifyAgentId(raw: string): string {
@@ -144,7 +157,7 @@ export class AgentRegistryStore {
       const mdPath = path.join(this.pluginAgentsDir, `${def.id}.md`);
 
       if (isRenameOnly && !def.isCustom && fs.existsSync(mdPath)) {
-        // Preserve rich built-in specialist prompt while cleanly updating display Name, Role, and description
+        // Preserve rich built-in specialist prompt while cleanly updating Name, Role, description, and optional custom instructions
         let content = fs.readFileSync(mdPath, 'utf8');
         content = content.replace(
           /^You are \*\*[^*]+\*\*, [^\r\n]+$/m,
@@ -155,6 +168,13 @@ export class AgentRegistryStore {
           /^description:[\s\S]*?(?=\r?\nsubagent:)/m,
           `description: "${safeDesc}"`,
         );
+        // Replace or append # Custom Specialist Instructions block cleanly
+        content = content.replace(/\r?\n# Custom Specialist Instructions\r?\n[\s\S]*$/, '').trimEnd();
+        if (def.customInstructions?.trim()) {
+          content += `\n\n# Custom Specialist Instructions\n${def.customInstructions.trim()}\n`;
+        } else {
+          content += '\n';
+        }
         fs.writeFileSync(mdPath, content, 'utf8');
         return;
       }
@@ -200,6 +220,10 @@ export class AgentRegistryStore {
         ? [...new Set(input.tools.filter((t) => VALID_NATIVE_TOOLS.has(t)))]
         : ['read_file', 'edit_file', 'write_file', 'run_command'];
 
+    const resolvedInstructions = input.instructionsFilePath
+      ? readInstructionsFile(input.instructionsFilePath)
+      : input.customInstructions?.trim() || undefined;
+
     const def: AgentDefinition = {
       id,
       name,
@@ -211,7 +235,7 @@ export class AgentRegistryStore {
       onDemandSkills: input.onDemandSkills ?? [],
       summary,
       isCustom: true,
-      customInstructions: input.customInstructions?.trim() || undefined,
+      customInstructions: resolvedInstructions,
     };
 
     reg.agents.push(def);
@@ -248,7 +272,9 @@ export class AgentRegistryStore {
     if (input.tools !== undefined && input.tools.length > 0) {
       target.tools = [...new Set(input.tools.filter((t) => VALID_NATIVE_TOOLS.has(t)))];
     }
-    if (input.customInstructions !== undefined) {
+    if (input.instructionsFilePath) {
+      target.customInstructions = readInstructionsFile(input.instructionsFilePath);
+    } else if (input.customInstructions !== undefined) {
       target.customInstructions = input.customInstructions.trim() || undefined;
     }
 
