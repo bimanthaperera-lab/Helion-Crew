@@ -57,8 +57,8 @@ server.registerResource(
   'ai-dev-crew-dashboard',
   APP_URI,
   {
-    title: 'AI Dev Crew Dashboard',
-    description: 'Interactive monitoring dashboard, 24-agent roster, approval queue, and 5-hour quota guard.',
+    title: 'Helion Crew Dashboard',
+    description: 'Interactive monitoring dashboard, 10-core-agent roster, approval queue, and 5-hour quota guard.',
     mimeType: 'text/html;profile=mcp-app',
     _meta: {
       ui: {
@@ -67,7 +67,7 @@ server.registerResource(
     },
   },
   async () => {
-    let html = '<!doctype html><html><body><h2>AI Dev Crew Dashboard build not found.</h2></body></html>';
+    let html = '<!doctype html><html><body><h2>Helion Crew Dashboard build not found.</h2></body></html>';
     if (fs.existsSync(dashboardHtmlPath)) {
       html = fs.readFileSync(dashboardHtmlPath, 'utf8');
     }
@@ -94,9 +94,9 @@ function jsonResult(text: string, structured: unknown) {
 server.registerTool(
   'crew_open_dashboard',
   {
-    title: 'Crew Dashboard',
+    title: 'Helion Crew Dashboard',
     description:
-      'Open or refresh the interactive AI Dev Crew monitoring dashboard showing all 24 agents, tasks, pending approvals, activity logs, context health, and 5-hour quota guard.',
+      'Open or refresh the interactive Helion Crew monitoring dashboard showing all agents, tasks, pending approvals, activity logs, context health, and 5-hour quota guard.',
     inputSchema: {
       workspacePath: z.string().optional().describe('Optional workspace directory path; defaults to latest project.'),
       focusTab: z
@@ -108,8 +108,8 @@ server.registerTool(
       ui: { resourceUri: APP_URI },
       'com.google.antigravity/ui': {
         entrypoints: [
-          { type: 'aux_pane', title: 'Crew Dashboard' },
-          { type: 'global', title: 'AI Dev Crew' },
+          { type: 'aux_pane', title: 'Helion Crew Dashboard' },
+          { type: 'global', title: 'Helion Crew' },
         ],
       },
     },
@@ -118,8 +118,8 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const pendingCount = snapshot.approvals.filter((a) => a.status === 'pending').length;
     const summary = snapshot.project
-      ? `Opened AI Dev Crew Dashboard for "${snapshot.project.name}" (Phase ${snapshot.project.currentPhase}, ${snapshot.tasks.length} tasks, ${pendingCount} pending approvals).`
-      : 'Opened AI Dev Crew Dashboard (no active project initialized yet).';
+      ? `Opened Helion Crew Dashboard for "${snapshot.project.name}" (Phase ${snapshot.project.currentPhase}, ${snapshot.tasks.length} tasks, ${pendingCount} pending approvals).`
+      : 'Opened Helion Crew Dashboard (no active project initialized yet).';
     return jsonResult(summary, {
       ...snapshot,
       focusTab: focusTab ?? 'overview',

@@ -1,6 +1,10 @@
-# AI Dev Crew — Google Antigravity Plugin
+<p align="center">
+  <img src="plugin-assets/assets/logo.svg" alt="Helion Crew Logo" width="140" />
+</p>
 
-A reusable, modular **AI Software Development Crew** plugin for **Google Antigravity**, coordinated by **Atlas (Project Manager)** with **10 Core Specialist Agents**, **5 Built-in On-Demand Specialist Skills**, a **GitHub Skill Import & Management System**, an interactive **MCP App Monitoring Dashboard**, strict **User Approval Gates**, **Isolated Per-Agent Context Windows**, and a **5-Hour Rolling Quota Safe-Stop Guard**.
+# Helion Crew — Google Antigravity Plugin
+
+A reusable, modular **AI Software Development Crew** plugin for **Google Antigravity** (formerly *AI Dev Crew*), coordinated by **Atlas (Project Manager)** with **10 Core Specialist Agents**, **5 Built-in On-Demand Specialist Skills**, a **GitHub Skill Import & Management System**, an interactive **MCP App Monitoring Dashboard**, strict **User Approval Gates**, **Isolated Per-Agent Context Windows**, and a **5-Hour Rolling Quota Safe-Stop Guard**.
 
 Provide a software project idea in any Antigravity workspace — Atlas selects only the specialists needed, coordinates tasks in parallel and sequence across a 9-phase lifecycle, verifies deliverables, requests approvals at critical checkpoints, and guides the project from idea to deployment and documentation.
 

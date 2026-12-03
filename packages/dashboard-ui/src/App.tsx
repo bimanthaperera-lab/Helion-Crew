@@ -21,6 +21,7 @@ import { ActivityLog } from './components/ActivityLog.js';
 import { MemoryPanel } from './components/MemoryPanel.js';
 import { SkillsManagerPanel } from './components/SkillsManagerPanel.js';
 import { CreateAgentForm, type NewAgentPayload } from './components/CreateAgentForm.js';
+import brandLogo from './assets/logo.svg';
 
 type TabKey = 'overview' | 'agents' | 'approvals' | 'skills' | 'logs' | 'memory';
 
@@ -94,7 +95,7 @@ export const AppRoot: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const app = new App({ name: 'AI Dev Crew Dashboard', version: '1.0.0' }, {});
+    const app = new App({ name: 'Helion Crew Dashboard', version: '1.0.0' }, {});
     appRef.current = app;
 
     // Register handlers BEFORE connect() per MCP Apps spec
@@ -494,9 +495,9 @@ export const AppRoot: React.FC = () => {
       {/* Header */}
       <div className="header-bar">
         <div className="brand-title">
-          <div className="brand-dot" />
+          <img src={brandLogo} alt="Helion Crew" className="brand-logo" />
           <div>
-            <h1>AI Dev Crew — Atlas Orchestrator</h1>
+            <h1>Helion Crew — Atlas Orchestrator</h1>
             <div className="brand-sub">
               {project
                 ? `${project.name} (${project.projectType}) • Phase ${project.currentPhase}/9`
