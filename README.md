@@ -14,6 +14,12 @@ Provide a software project idea in any Antigravity workspace — Atlas selects o
 ### Central Skills Manager (GitHub Import, Compatibility & Security Reports)
 ![AI Dev Crew Skills Manager — GitHub Skill Import and Multi-Agent Assignment](docs/screenshots/dashboard-skills-manager.jpg)
 
+### Activity & Audit Log (Permission Profile Switcher & Live Event Feed)
+![AI Dev Crew Activity Log — Live Agent Transitions, Decisions and Audit Feed](docs/screenshots/dashboard-activity-log.jpg)
+
+### Memory & Verified Checkpoints (Handoff Briefs, Decision Logs & 5h Quota Guard)
+![AI Dev Crew Memory and Checkpoints — Verified Phase Checkpoints and Decision Log](docs/screenshots/dashboard-memory-checkpoints.jpg)
+
 ---
 
 ## Architecture Overview
