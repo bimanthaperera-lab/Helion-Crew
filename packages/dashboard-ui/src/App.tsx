@@ -520,7 +520,7 @@ export const AppRoot: React.FC = () => {
         <div className="brand-title">
           <img src={brandLogo} alt="Helion Crew" className="brand-logo" />
           <div>
-            <h1>Helion Crew — Atlas Orchestrator</h1>
+            <h1>Helion Crew</h1>
             <div className="brand-sub">
               {project
                 ? `${project.name} (${project.projectType}) • Phase ${project.currentPhase}/9`

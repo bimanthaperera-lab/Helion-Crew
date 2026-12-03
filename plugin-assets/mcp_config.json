@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "orchestrator": {
+    "helion": {
       "command": "node",
       "args": [
         "${PLUGIN_ROOT}/dist/server.mjs",

@@ -61,7 +61,7 @@ try {
     capabilities: {},
     clientInfo: { name: 'smoke-test', version: '1.0.0' },
   });
-  assert.ok(initRes.result?.serverInfo?.name === 'ai-dev-crew-orchestrator');
+  assert.ok(initRes.result?.serverInfo?.name === 'helion-crew');
 
   proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
 

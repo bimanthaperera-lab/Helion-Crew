@@ -41,8 +41,8 @@ const service = new OrchestratorService(dataDir, pluginRoot);
 
 const server = new McpServer(
   {
-    name: 'ai-dev-crew-orchestrator',
-    version: '1.0.0',
+    name: 'helion-crew',
+    version: '2.0.0',
   },
   {
     capabilities: {
