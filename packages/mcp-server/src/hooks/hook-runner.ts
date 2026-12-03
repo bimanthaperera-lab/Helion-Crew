@@ -1,0 +1,426 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  detectSecretsInText,
+  evaluateCommandSafety,
+  isImportedSkillScriptCommand,
+  isRateLimitError,
+  isSensitiveFilePath,
+} from '@ai-dev-crew/shared';
+import { WorkspaceStore } from '../store/workspace-store.js';
+import { ApprovalEngine } from '../engine/approval-engine.js';
+import { estimateContextHealth, ContextCheckpointManager } from '../engine/context-monitor.js';
+import { QuotaGuard } from '../engine/quota-guard.js';
+
+export interface HookPayload {
+  hookEventName?: string;
+  conversationId?: string;
+  workspacePaths?: string[];
+  cwd?: string;
+  transcriptPath?: string;
+  stepIdx?: number;
+  invocationNum?: number;
+  initialNumSteps?: number;
+  error?: string;
+  terminationReason?: string;
+  continuationActive?: boolean;
+  toolCall?: {
+    id?: string;
+    name?: string;
+    args?: Record<string, unknown>;
+  };
+}
+
+function resolveWorkspace(payload: HookPayload): string | null {
+  const candidates = [
+    ...(payload.workspacePaths ?? []),
+    ...(payload.cwd ? [payload.cwd] : []),
+  ];
+  for (const dir of candidates) {
+    if (dir && fs.existsSync(dir)) {
+      return path.resolve(dir);
+    }
+  }
+  return null;
+}
+
+function getDataDir(): string {
+  return (
+    process.env.PLUGIN_DATA ||
+    path.join(os.homedir(), '.gemini', 'config', 'plugins', 'ai-dev-crew', 'data')
+  );
+}
+
+function safeGetQuotaSummary(quotaGuard: QuotaGuard) {
+  try {
+    return quotaGuard.getSummary();
+  } catch {
+    const now = new Date();
+    return {
+      state: {
+        windowStartIso: now.toISOString(),
+        windowDurationMinutes: 300,
+        softWarningMinutes: 255,
+        hardStopMinutes: 280,
+        invocationCount: 0,
+        toolCallCount: 0,
+        rateLimitSignals: 0,
+        lastRateLimitError: null,
+        status: 'ok' as const,
+        safeStopCheckpointId: null,
+        updatedAt: now.toISOString(),
+      },
+      elapsedMinutes: 0,
+      remainingMinutes: 300,
+      percentUsed: 0,
+      safeResumeAfterIso: new Date(now.getTime() + 300 * 60_000).toISOString(),
+    };
+  }
+}
+
+export function handleHookPayload(payload: HookPayload, dataDirOverride?: string): Record<string, unknown> {
+  const event = payload.hookEventName || '';
+  const dataDir = dataDirOverride || getDataDir();
+  const quotaGuard = new QuotaGuard(dataDir);
+  const workspace = resolveWorkspace(payload);
+  const store = workspace ? new WorkspaceStore(workspace) : null;
+  const hasProject = Boolean(store?.exists());
+
+  if (event === 'SessionStart') {
+    if (!store || !hasProject) return {};
+    const project = store.getProject();
+    if (!project) return {};
+    const checkpoints = store.getCheckpoints();
+    const latestCp = checkpoints[0];
+    const pendingApprovals = store.getApprovals().filter((a) => a.status === 'pending');
+    const quota = safeGetQuotaSummary(quotaGuard);
+
+    const lines = [
+      `[AI Dev Crew — Session Auto-Resume Detected]`,
+      `Project: "${project.name}" | Phase ${project.currentPhase} | Status: ${project.status}`,
+      `5h Quota Window: ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min elapsed (${quota.state.status})`,
+    ];
+    if (latestCp) {
+      lines.push(
+        `Last Verified Checkpoint: ${latestCp.id} (${latestCp.reason}) — ${latestCp.completedSummary}`,
+      );
+      lines.push(`Resume Instructions: ${latestCp.resumeInstructions}`);
+    }
+    if (pendingApprovals.length > 0) {
+      lines.push(
+        `Pending Approvals (${pendingApprovals.length}): ${pendingApprovals.map((a) => `${a.id} [${a.gateType}]`).join(', ')}`,
+      );
+    }
+    lines.push('Call `crew_get_resume_state` and `crew_open_dashboard` before starting new tasks.');
+
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: lines.join('\n'),
+          },
+        },
+      ],
+    };
+  }
+
+  if (event === 'PreToolUse') {
+    const toolName = payload.toolCall?.name || '';
+    const args = payload.toolCall?.args || {};
+
+    // 1. Check 5h Quota Safe-Stop: block spawning NEW subagents or workflows once safe-stop required
+    const quota = safeGetQuotaSummary(quotaGuard);
+    if (
+      (quota.state.status === 'safe_stop_required' || quota.state.status === 'cooldown_paused') &&
+      (toolName === 'invoke_subagent' || toolName === 'run_workflow')
+    ) {
+      if (store && hasProject) {
+        store.appendAudit({
+          category: 'quota',
+          agentId: 'crew-atlas',
+          summary: `Blocked ${toolName} due to 5-hour quota safe-stop (${quota.elapsedMinutes}m elapsed)`,
+        });
+      }
+      return {
+        decision: 'deny',
+        reason: `5-Hour Quota Safe-Stop active (${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min, reset after ${quota.safeResumeAfterIso}). Save a verified checkpoint via crew_create_checkpoint and stop cleanly instead of starting new agents.`,
+      };
+    }
+
+    // 2. Terminal command safety checks
+    if (toolName === 'run_command') {
+      const cmd = String(args.CommandLine || args.commandLine || '');
+
+      // 2a. Mandatory user approval before executing any imported skill script
+      if (isImportedSkillScriptCommand(cmd)) {
+        let approved = false;
+        if (store && hasProject) {
+          approved = new ApprovalEngine(store).hasApprovedGate('skill_script_execution');
+        }
+        if (!approved) {
+          if (store && hasProject) {
+            store.appendAudit({
+              category: 'hook_safety',
+              agentId: null,
+              summary: `FORCE_ASK [skill-script-gate]: ${cmd.slice(0, 120)}`,
+            });
+          }
+          return {
+            decision: 'force_ask',
+            reason:
+              'AI Dev Crew Skill Security Guard: Executing an imported skill script requires explicit user approval (skill_script_execution gate).',
+          };
+        }
+      }
+
+      const match = evaluateCommandSafety(cmd);
+      if (match) {
+        if (match.severity === 'deny') {
+          if (store && hasProject) {
+            store.appendAudit({
+              category: 'hook_safety',
+              agentId: null,
+              summary: `DENIED dangerous command [${match.ruleId}]: ${cmd.slice(0, 120)}`,
+            });
+          }
+          return {
+            decision: 'deny',
+            reason: `AI Dev Crew Safety Guard (${match.ruleId}): ${match.reason}`,
+          };
+        }
+
+        // force_ask unless a verified approval gate exists in this workspace
+        let gateApproved = false;
+        if (store && hasProject && match.requiredGateType) {
+          gateApproved = new ApprovalEngine(store).hasApprovedGate(match.requiredGateType);
+        }
+        if (!gateApproved) {
+          if (store && hasProject) {
+            store.appendAudit({
+              category: 'hook_safety',
+              agentId: null,
+              summary: `FORCE_ASK [${match.ruleId}]: ${cmd.slice(0, 120)}`,
+            });
+          }
+          return {
+            decision: 'force_ask',
+            reason: `AI Dev Crew Approval Guard (${match.ruleId}): ${match.reason}`,
+          };
+        }
+      }
+    }
+
+    // 3. File write/edit secret leak & sensitive file checks
+    if (toolName === 'write_file' || toolName === 'edit_file') {
+      const targetPath = String(args.Path || args.path || '');
+      const content = String(args.Content || args.Replacement || '');
+      const secretHit = detectSecretsInText(content);
+      if (secretHit) {
+        if (store && hasProject) {
+          store.appendAudit({
+            category: 'hook_safety',
+            agentId: null,
+            summary: `DENIED secret write (${secretHit.label}) to ${targetPath}`,
+          });
+        }
+        return {
+          decision: 'deny',
+          reason: `AI Dev Crew Security Guard: Detected potential ${secretHit.label} in write payload. Store secrets in environment variables, never in source files.`,
+        };
+      }
+
+      if (targetPath && isSensitiveFilePath(targetPath)) {
+        return {
+          decision: 'force_ask',
+          reason: `AI Dev Crew Security Guard: Modifying sensitive file (${path.basename(targetPath)}) requires explicit user confirmation.`,
+        };
+      }
+
+      // Guard destructive overwrite of existing files unless approved
+      if (
+        toolName === 'write_file' &&
+        args.Overwrite === true &&
+        targetPath &&
+        fs.existsSync(targetPath) &&
+        !targetPath.includes('.ai-dev-crew') &&
+        !targetPath.includes('brain')
+      ) {
+        let gateApproved = false;
+        if (store && hasProject) {
+          gateApproved = new ApprovalEngine(store).hasApprovedGate('destructive_file_op');
+        }
+        if (!gateApproved) {
+          return {
+            decision: 'ask',
+            reason: `AI Dev Crew Safety Guard: Overwriting existing file ${path.basename(targetPath)} requires confirmation.`,
+          };
+        }
+      }
+    }
+
+    return { decision: 'allow' };
+  }
+
+  if (event === 'PostToolUse') {
+    quotaGuard.recordToolCall();
+    if (payload.error && isRateLimitError(payload.error)) {
+      quotaGuard.recordRateLimitSignal(payload.error);
+    }
+
+    if (store && hasProject && payload.toolCall?.name) {
+      const name = payload.toolCall.name;
+      // Avoid noisy self-logging for read-only dashboard polls
+      if (name !== 'crew_ui_get_snapshot') {
+        store.appendAudit({
+          category: payload.error ? 'error' : 'lifecycle',
+          agentId: null,
+          summary: `Tool ${name} ${payload.error ? `failed: ${payload.error.slice(0, 120)}` : 'completed'}`,
+          details: { stepIdx: payload.stepIdx ?? null },
+        });
+      }
+    }
+    return {};
+  }
+
+  if (event === 'PreInvocation') {
+    const quota = quotaGuard.recordInvocation();
+
+    if (store && hasProject) {
+      const project = store.getProject();
+      const health = estimateContextHealth({
+        conversationId: payload.conversationId ?? null,
+        transcriptPath: payload.transcriptPath,
+        stepCount: (payload.initialNumSteps ?? 0) + (payload.invocationNum ?? 0),
+        rolloverMode: project?.rolloverMode ?? 'pause_and_prompt',
+      });
+      store.saveContextHealth(health);
+
+      // Priority 1: 5-Hour Quota Auto-Safe-Stop Endpoint
+      if (quota.state.status === 'cooldown_paused') {
+        return {
+          injectSteps: [
+            {
+              errorMessage: {
+                userMessage:
+                  `AI Dev Crew paused safely at 5-hour quota endpoint (Checkpoint: ${quota.state.safeStopCheckpointId ?? 'saved'}). ` +
+                  `Safe to resume after ${quota.safeResumeAfterIso} (or click "Sync / Reset 5h Window" in the Crew Dashboard).`,
+              },
+            },
+          ],
+          terminationBehavior: 'terminate',
+        };
+      }
+
+      if (quota.state.status === 'safe_stop_required') {
+        const cpMgr = new ContextCheckpointManager(store);
+        const cp = cpMgr.createCheckpoint({
+          reason: 'quota_5h_safe_stop',
+          completedSummary: `Automatic 5-hour quota safe-stop triggered at ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min (rate-limit signals: ${quota.state.rateLimitSignals}).`,
+          resumeInstructions:
+            'Resume from this verified checkpoint after the 5-hour rolling window resets. Call crew_get_resume_state first.',
+          safeResumeAfterIso: quota.safeResumeAfterIso,
+        });
+        quotaGuard.markSafeStopCompleted(cp.id);
+
+        return {
+          injectSteps: [
+            {
+              errorMessage: {
+                userMessage:
+                  `[AI Dev Crew — 5h Limit Auto-Safe-Stop]\n` +
+                  `Approaching 5-hour usage limit (${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min). ` +
+                  `Saved verified checkpoint ${cp.id} and halted cleanly to protect your workspace.\n` +
+                  `Safe resume time: ${quota.safeResumeAfterIso}`,
+              },
+            },
+          ],
+          terminationBehavior: 'terminate',
+        };
+      }
+
+      const warnings: string[] = [];
+      if (quota.state.status === 'warning') {
+        warnings.push(
+          `[5h Quota Warning] ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min elapsed (auto-stop at ${quota.state.hardStopMinutes}m). Wrap up current atomic task and save a checkpoint soon; avoid starting large new phases.`,
+        );
+      }
+
+      // Priority 2: Context Window Protection & Rollover Guidance
+      if (health.level === 'critical') {
+        warnings.push(
+          health.rolloverMode === 'auto_new_conversation'
+            ? `[CRITICAL CONTEXT LOAD ~${health.estimatedPercent}% (estimated)] Immediately finish the current atomic step, save working notes via crew_save_note, call crew_create_checkpoint(reason="context_threshold"), and initiate a fresh rollover conversation pre-seeded with .ai-dev-crew/handoff-brief.md (do NOT falsely claim native /compact ran).`
+            : `[CRITICAL CONTEXT LOAD ~${health.estimatedPercent}% (estimated)] Immediately finish the current atomic step, summarize completed work & decisions via crew_create_checkpoint(reason="context_threshold"), pause safely, and instruct the user to run /compact or open a new chat (SessionStart will auto-resume).`,
+        );
+      } else if (health.level === 'warning') {
+        warnings.push(
+          `[Context Load Warning ~${health.estimatedPercent}% (estimated)] Keep outputs concise, flush agent notes to .ai-dev-crew/notes/, rotate long-running subagents to fresh instances, and prepare a checkpoint before reaching 82%.`,
+        );
+      }
+
+      if (warnings.length > 0) {
+        return {
+          injectSteps: [
+            {
+              systemMessage: {
+                systemMessage: warnings.join('\n\n'),
+              },
+            },
+          ],
+        };
+      }
+    }
+
+    return {};
+  }
+
+  if (event === 'Stop') {
+    if (
+      payload.terminationReason === 'MAX_TOKEN_BUDGET_EXCEEDED' ||
+      isRateLimitError(payload.error)
+    ) {
+      quotaGuard.recordRateLimitSignal(payload.error || payload.terminationReason || 'quota_limit');
+      if (store && hasProject) {
+        const cpMgr = new ContextCheckpointManager(store);
+        const quota = quotaGuard.getSummary();
+        const cp = cpMgr.createCheckpoint({
+          reason: 'quota_5h_safe_stop',
+          completedSummary: `Auto-saved checkpoint on ${payload.terminationReason ?? 'rate-limit'} termination.`,
+          resumeInstructions: 'Resume from this checkpoint once quota/token budget resets.',
+          safeResumeAfterIso: quota.safeResumeAfterIso,
+        });
+        quotaGuard.markSafeStopCompleted(cp.id);
+      }
+      // Never force continue on quota/budget exhaustion
+      return { decision: 'allow' };
+    }
+
+    return { decision: 'allow' };
+  }
+
+  return {};
+}
+
+// CLI execution when invoked by Antigravity hooks.json
+const isDirectRun =
+  process.argv[1] &&
+  (process.argv[1].endsWith('hook-runner.mjs') || process.argv[1].endsWith('hook-runner.ts'));
+
+if (isDirectRun) {
+  let raw = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    raw += chunk;
+  });
+  process.stdin.on('end', () => {
+    try {
+      const payload = raw.trim() ? (JSON.parse(raw) as HookPayload) : {};
+      const result = handleHookPayload(payload);
+      process.stdout.write(JSON.stringify(result));
+    } catch {
+      // Fail-open cleanly on malformed stdin so hook errors never wedge the IDE
+      process.stdout.write('{}');
+    }
+  });
+}

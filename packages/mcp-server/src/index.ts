@@ -1,0 +1,917 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import {
+  ApprovalGateTypeSchema,
+  ContextRolloverModeSchema,
+  PhaseNumberSchema,
+  TaskPrioritySchema,
+  TaskStatusSchema,
+} from '@ai-dev-crew/shared';
+import { OrchestratorService } from './tools/orchestrator-service.js';
+
+const APP_URI = 'ui://ai-dev-crew/dashboard.html';
+
+function parseArg(flag: string): string | undefined {
+  const prefix = `${flag}=`;
+  const hit = process.argv.find((a) => a.startsWith(prefix));
+  return hit ? hit.slice(prefix.length) : undefined;
+}
+
+const dataDir =
+  parseArg('--data-dir') ||
+  process.env.PLUGIN_DATA ||
+  path.join(os.homedir(), '.gemini', 'config', 'plugins', 'ai-dev-crew', 'data');
+
+const pluginRoot =
+  parseArg('--plugin-root') ||
+  process.env.PLUGIN_ROOT ||
+  null;
+
+const dashboardHtmlPath =
+  parseArg('--dashboard-html') ||
+  process.env.AI_DEV_CREW_DASHBOARD_HTML ||
+  path.join(path.dirname(process.argv[1] || '.'), 'dashboard.html');
+
+const service = new OrchestratorService(dataDir, pluginRoot);
+
+const server = new McpServer(
+  {
+    name: 'ai-dev-crew-orchestrator',
+    version: '1.0.0',
+  },
+  {
+    capabilities: {
+      tools: {},
+      resources: {},
+    },
+  },
+);
+
+// 1. Register MCP App UI resource
+server.registerResource(
+  'ai-dev-crew-dashboard',
+  APP_URI,
+  {
+    title: 'AI Dev Crew Dashboard',
+    description: 'Interactive monitoring dashboard, 24-agent roster, approval queue, and 5-hour quota guard.',
+    mimeType: 'text/html;profile=mcp-app',
+    _meta: {
+      ui: {
+        prefersBorder: false,
+      },
+    },
+  },
+  async () => {
+    let html = '<!doctype html><html><body><h2>AI Dev Crew Dashboard build not found.</h2></body></html>';
+    if (fs.existsSync(dashboardHtmlPath)) {
+      html = fs.readFileSync(dashboardHtmlPath, 'utf8');
+    }
+    return {
+      contents: [
+        {
+          uri: APP_URI,
+          mimeType: 'text/html;profile=mcp-app',
+          text: html,
+        },
+      ],
+    };
+  },
+);
+
+function jsonResult(text: string, structured: unknown) {
+  return {
+    content: [{ type: 'text' as const, text }],
+    structuredContent: structured as Record<string, unknown>,
+  };
+}
+
+// 2. Dashboard Entrypoint Tool (aux_pane + global sidebar + model callable)
+server.registerTool(
+  'crew_open_dashboard',
+  {
+    title: 'Crew Dashboard',
+    description:
+      'Open or refresh the interactive AI Dev Crew monitoring dashboard showing all 24 agents, tasks, pending approvals, activity logs, context health, and 5-hour quota guard.',
+    inputSchema: {
+      workspacePath: z.string().optional().describe('Optional workspace directory path; defaults to latest project.'),
+      focusTab: z
+        .enum(['overview', 'agents', 'approvals', 'skills', 'logs', 'memory'])
+        .optional()
+        .describe('Optional initial dashboard tab.'),
+    },
+    _meta: {
+      ui: { resourceUri: APP_URI },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          { type: 'aux_pane', title: 'Crew Dashboard' },
+          { type: 'global', title: 'AI Dev Crew' },
+        ],
+      },
+    },
+  },
+  async ({ workspacePath, focusTab }) => {
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const pendingCount = snapshot.approvals.filter((a) => a.status === 'pending').length;
+    const summary = snapshot.project
+      ? `Opened AI Dev Crew Dashboard for "${snapshot.project.name}" (Phase ${snapshot.project.currentPhase}, ${snapshot.tasks.length} tasks, ${pendingCount} pending approvals).`
+      : 'Opened AI Dev Crew Dashboard (no active project initialized yet).';
+    return jsonResult(summary, {
+      ...snapshot,
+      focusTab: focusTab ?? 'overview',
+    });
+  },
+);
+
+// 3. Model-facing Orchestration Tools
+server.registerTool(
+  'crew_init_project',
+  {
+    title: 'Initialize Crew Project',
+    description: 'Initialize a new AI Dev Crew project in a workspace and register all 24 agents.',
+    inputSchema: {
+      workspacePath: z.string().describe('Absolute workspace directory path'),
+      name: z.string().describe('Short project name'),
+      idea: z.string().describe('Initial user software idea'),
+      projectType: z.string().describe('e.g. fullstack-web, mobile-app, api-service, cli-tool, library'),
+      rolloverMode: ContextRolloverModeSchema.optional(),
+    },
+  },
+  async (args) => {
+    const project = service.initProject(args);
+    return jsonResult(
+      `Initialized AI Dev Crew project "${project.name}" (${project.projectId}) in ${project.workspacePath}.`,
+      { project },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_select_team',
+  {
+    title: 'Select Active Specialist Agents',
+    description: 'Activate only the specialist agents required for this project; unneeded agents stay inactive.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      activeAgentIds: z.array(z.string()).describe('Array of crew-* agent IDs to activate'),
+      rationale: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const project = service.selectTeam(args);
+    const active = Object.values(project.agents)
+      .filter((a) => a.active)
+      .map((a) => a.id);
+    return jsonResult(`Active team updated (${active.length} agents): ${active.join(', ')}`, {
+      activeAgents: active,
+    });
+  },
+);
+
+server.registerTool(
+  'crew_set_phase',
+  {
+    title: 'Set Project Lifecycle Phase',
+    description: 'Transition project to Phase 1-9 and optionally mark inapplicable phases as skipped.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      phase: PhaseNumberSchema,
+      skipPhases: z.array(PhaseNumberSchema).optional(),
+    },
+  },
+  async (args) => {
+    const project = service.setPhase(args);
+    return jsonResult(`Project transitioned to Phase ${project.currentPhase}.`, {
+      currentPhase: project.currentPhase,
+      phaseStatus: project.phaseStatus,
+    });
+  },
+);
+
+server.registerTool(
+  'crew_create_task',
+  {
+    title: 'Create Crew Task',
+    description: 'Create a task in the DAG scheduler with dependency and duplicate detection.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      phase: PhaseNumberSchema,
+      title: z.string(),
+      description: z.string(),
+      assignedAgent: z.string(),
+      priority: TaskPrioritySchema.optional(),
+      dependsOn: z.array(z.string()).optional(),
+      acceptanceCriteria: z.array(z.string()).optional(),
+      deliverables: z.array(z.string()).optional(),
+    },
+  },
+  async (args) => {
+    const res = service.createTask(args);
+    const msg = res.deduplicated
+      ? `Duplicate task prevented — returning existing task ${res.task.id} (${res.task.title}).`
+      : `Created task ${res.task.id} assigned to ${res.task.assignedAgent}.`;
+    return jsonResult(msg, res);
+  },
+);
+
+server.registerTool(
+  'crew_update_task',
+  {
+    title: 'Update Crew Task Progress',
+    description: 'Update task status, progress %, result summary, error diagnostics, or subagent conversation ID.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      taskId: z.string(),
+      status: TaskStatusSchema.optional(),
+      progressPercent: z.number().min(0).max(100).optional(),
+      resultSummary: z.string().optional(),
+      error: z.string().optional(),
+      conversationId: z.string().optional(),
+      estimatedContextPercent: z.number().min(0).max(100).optional(),
+    },
+  },
+  async (args) => {
+    const task = service.updateTask(args);
+    return jsonResult(`Updated task ${task.id}: status=${task.status}, progress=${task.progressPercent}%.`, {
+      task,
+    });
+  },
+);
+
+server.registerTool(
+  'crew_reassign_task',
+  {
+    title: 'Reassign Failed Task',
+    description: 'Reassign a failed or blocked task to another specialist (or escalate to user if max retries exceeded).',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      taskId: z.string(),
+      newAgentId: z.string(),
+      reason: z.string(),
+    },
+  },
+  async (args) => {
+    const res = service.reassignTask(args);
+    const msg = res.escalatedToUser
+      ? `Task ${res.task.id} exceeded max retries — paused and escalated to user.`
+      : `Reassigned task ${res.task.id} to ${res.task.assignedAgent} (retry ${res.task.retryCount}/${res.task.maxRetries}).`;
+    return jsonResult(msg, res);
+  },
+);
+
+server.registerTool(
+  'crew_get_ready_tasks',
+  {
+    title: 'Get Ready Tasks & Parallel Batches',
+    description: 'List pending tasks whose dependencies are complete, plus topological parallel batches.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      phase: PhaseNumberSchema.optional(),
+    },
+  },
+  async ({ workspacePath, phase }) => {
+    const res = service.getReadyTasks(workspacePath, phase);
+    return jsonResult(
+      `Ready tasks: ${res.readyTasks.length} (Overall project progress: ${res.overallProgressPercent}%).`,
+      res,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_request_approval',
+  {
+    title: 'Request User Approval Gate',
+    description: 'Create a mandatory user approval checkpoint and pause workflow until explicitly approved or rejected.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      gateType: ApprovalGateTypeSchema,
+      phase: PhaseNumberSchema,
+      requestedBy: z.string(),
+      action: z.string(),
+      rationale: z.string(),
+      expectedImpact: z.string(),
+      affectedTargets: z.array(z.string()).optional(),
+    },
+  },
+  async (args) => {
+    const approval = service.requestApproval(args);
+    return jsonResult(
+      `Created pending approval ${approval.id} [${approval.gateType}]. Pause and obtain explicit user approval before proceeding.`,
+      { approval },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_resolve_approval',
+  {
+    title: 'Record Explicit User Approval Decision',
+    description:
+      'Record an explicit user Approve or Reject decision after the user responds in chat. Rejections are immutable and can never be bypassed.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      approvalId: z.string(),
+      decision: z.enum(['approved', 'rejected']),
+      userComment: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const approval = service.resolveApproval(args);
+    return jsonResult(`Approval ${approval.id} recorded as ${approval.status.toUpperCase()}.`, {
+      approval,
+    });
+  },
+);
+
+server.registerTool(
+  'crew_check_approval',
+  {
+    title: 'Check Approval Gate Status',
+    description: 'Verify whether a required approval gate has been approved.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      gateType: ApprovalGateTypeSchema,
+      phase: PhaseNumberSchema.optional(),
+    },
+  },
+  async ({ workspacePath, gateType, phase }) => {
+    const res = service.checkApproval(workspacePath, gateType, phase);
+    return jsonResult(`Gate ${gateType}: approved=${res.approved}, pending=${res.pending.length}.`, res);
+  },
+);
+
+server.registerTool(
+  'crew_post_message',
+  {
+    title: 'Post Agent-to-Agent Message',
+    description: 'Post a structured handoff, blocker, question, or resolution message to the shared agent message bus.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      fromAgent: z.string(),
+      toAgent: z.string(),
+      subject: z.string(),
+      body: z.string(),
+      kind: z.enum(['delegation', 'handoff', 'question', 'blocker', 'review', 'resolution']),
+      taskId: z.string().nullable().optional(),
+    },
+  },
+  async (args) => {
+    const message = service.postMessage(args);
+    return jsonResult(`Message ${message.id} posted (${message.fromAgent} -> ${message.toAgent}).`, {
+      message,
+    });
+  },
+);
+
+server.registerTool(
+  'crew_read_inbox',
+  {
+    title: 'Read Agent Inbox',
+    description: 'Read pending/recent messages addressed to a specific agent.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string(),
+      markRead: z.boolean().optional(),
+    },
+  },
+  async ({ workspacePath, agentId, markRead }) => {
+    const messages = service.readInbox(workspacePath, agentId, markRead ?? true);
+    return jsonResult(`Found ${messages.length} messages for ${agentId}.`, { messages });
+  },
+);
+
+server.registerTool(
+  'crew_save_note',
+  {
+    title: 'Save Agent Working Note',
+    description: 'Persist an agent working note to .ai-dev-crew/notes/<agent>.md before context rotation or handoff.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string(),
+      noteMarkdown: z.string(),
+    },
+  },
+  async ({ workspacePath, agentId, noteMarkdown }) => {
+    const filePath = service.saveAgentNote(workspacePath, agentId, noteMarkdown);
+    return jsonResult(`Saved working note for ${agentId} to ${filePath}.`, { filePath });
+  },
+);
+
+server.registerTool(
+  'crew_log_decision',
+  {
+    title: 'Log Project Decision (ADR)',
+    description: 'Append a verified architecture, product, or conflict-resolution decision to .ai-dev-crew/decisions.md.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      title: z.string(),
+      decidedBy: z.string(),
+      rationale: z.string(),
+      impact: z.string(),
+    },
+  },
+  async (args) => {
+    const entry = service.logDecision(args);
+    return jsonResult(`Logged project decision "${args.title}".`, { entry });
+  },
+);
+
+server.registerTool(
+  'crew_create_checkpoint',
+  {
+    title: 'Create Verified Progress Checkpoint',
+    description:
+      'Save a verified checkpoint snapshot and compressed handoff brief (.ai-dev-crew/handoff-brief.md) for safe pause, context rollover, or 5-hour quota safe-stop.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      reason: z.enum([
+        'phase_boundary',
+        'context_threshold',
+        'quota_5h_safe_stop',
+        'manual',
+        'approval_pause',
+      ]),
+      completedSummary: z.string(),
+      keyDecisions: z.array(z.string()).optional(),
+      resumeInstructions: z.string(),
+    },
+  },
+  async (args) => {
+    const checkpoint = service.createCheckpoint(args);
+    return jsonResult(
+      `Saved verified checkpoint ${checkpoint.id} (${checkpoint.reason}) at Phase ${checkpoint.phase}.`,
+      { checkpoint },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_get_resume_state',
+  {
+    title: 'Get Resume State & Quota Status',
+    description: 'Load latest checkpoint, pending tasks/approvals, context health, and 5-hour quota status.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+    },
+  },
+  async ({ workspacePath }) => {
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quota = service.getQuotaStatus();
+    const latestCheckpoint = snapshot.checkpoints[0] ?? null;
+    return jsonResult(
+      snapshot.project
+        ? `Project "${snapshot.project.name}" at Phase ${snapshot.project.currentPhase}. Latest checkpoint: ${latestCheckpoint?.id ?? 'none'}. 5h quota: ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min (${quota.state.status}).`
+        : 'No active project found.',
+      {
+        project: snapshot.project,
+        latestCheckpoint,
+        pendingTasks: snapshot.tasks.filter((t) => t.status === 'pending' || t.status === 'in_progress'),
+        pendingApprovals: snapshot.approvals.filter((a) => a.status === 'pending'),
+        contextHealth: snapshot.contextHealth,
+        quota,
+      },
+    );
+  },
+);
+
+// 4. GitHub Skill Import & Central Skill Manager Tools
+server.registerTool(
+  'crew_skill_import_github',
+  {
+    title: 'Import Skills from GitHub',
+    description:
+      'Import and analyze reusable skills (including Claude Code SKILL.md format) from a GitHub repository. Preserves originals, builds an Antigravity compatibility layer, scans scripts/dependencies for security risks, detects duplicates, and reports compatible / partially compatible / incompatible skills without silently discarding unsupported features.',
+    inputSchema: {
+      repoUrl: z.string().describe('GitHub repo shorthand (owner/repo) or full URL'),
+      ref: z.string().optional().describe('Optional branch, tag, or commit SHA'),
+      skillPaths: z
+        .array(z.string())
+        .optional()
+        .describe('Optional list of specific skill folder names or paths inside the repo'),
+      assignToAgents: z
+        .array(z.string())
+        .optional()
+        .describe('Optional crew-* agent IDs (or ["all"]) to assign imported skills to'),
+      enableByDefault: z.boolean().optional(),
+      overwriteExisting: z.boolean().optional(),
+      maxSkills: z.number().int().min(1).max(30).optional(),
+    },
+  },
+  async (args) => {
+    const outcome = await service.skillManager.importFromGitHub(args);
+    const r = outcome.report;
+    return jsonResult(
+      `Imported ${outcome.imported.length} skill(s) from ${args.repoUrl} (duplicates skipped: ${outcome.duplicates.length}). Registry totals: ${r.compatible.length} compatible, ${r.partiallyCompatible.length} partially compatible, ${r.incompatible.length} incompatible, ${r.securityWarnings.length} security warning(s), ${r.requiredAdaptations.length} adaptation item(s).`,
+      outcome,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_skill_import_local',
+  {
+    title: 'Import Local Skill Directory',
+    description: 'Import, analyze, security-scan, and register a local skill directory containing SKILL.md.',
+    inputSchema: {
+      skillDir: z.string().describe('Absolute path to local skill directory'),
+      assignToAgents: z.array(z.string()).optional(),
+      enableByDefault: z.boolean().optional(),
+      overwriteExisting: z.boolean().optional(),
+    },
+  },
+  async (args) => {
+    const outcome = service.skillManager.importFromLocalDir(args);
+    return jsonResult(
+      `Imported ${outcome.imported.length} local skill(s) (duplicates: ${outcome.duplicates.length}).`,
+      outcome,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_skill_report',
+  {
+    title: 'Get Skill Manager Compatibility & Security Report',
+    description:
+      'Return the complete Skill Manager report listing compatible, partially compatible, and incompatible skills, security warnings, required adaptations, and duplicates.',
+    inputSchema: {},
+  },
+  async () => {
+    const report = service.skillManager.getReport();
+    return jsonResult(
+      `Skills Registry (${report.totalSkills} total: ${report.enabledCount} enabled, ${report.disabledCount} disabled) — Compatible: ${report.compatible.length}, Partially Compatible: ${report.partiallyCompatible.length}, Incompatible: ${report.incompatible.length}, Security Warnings: ${report.securityWarnings.length}, Required Adaptations: ${report.requiredAdaptations.length}.`,
+      report,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_skill_assign',
+  {
+    title: 'Assign Skill to Agents',
+    description: 'Assign an imported skill to an individual agent, multiple agents, or ["all"].',
+    inputSchema: {
+      skillId: z.string(),
+      agentIds: z.array(z.string()).describe('crew-* agent IDs or ["all"]'),
+      mode: z.enum(['replace', 'add', 'remove']).optional(),
+    },
+  },
+  async (args) => {
+    const skill = service.skillManager.assignSkill(args);
+    return jsonResult(
+      `Assigned skill "${skill.id}" to: ${skill.assignedAgents.join(', ') || 'none'}.`,
+      { skill },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_skill_toggle',
+  {
+    title: 'Enable or Disable Skill',
+    description: 'Enable or disable an individual imported skill in the local registry and Antigravity plugin.',
+    inputSchema: {
+      skillId: z.string(),
+      enabled: z.boolean(),
+    },
+  },
+  async ({ skillId, enabled }) => {
+    const skill = service.skillManager.setSkillEnabled(skillId, enabled);
+    return jsonResult(`Skill "${skill.id}" is now ${skill.enabled ? 'ENABLED' : 'DISABLED'}.`, {
+      skill,
+    });
+  },
+);
+
+server.registerTool(
+  'crew_skill_check_updates',
+  {
+    title: 'Check GitHub Skill Updates',
+    description: 'Check whether newer upstream commits exist on GitHub for registered skills.',
+    inputSchema: {
+      skillId: z.string().optional(),
+    },
+  },
+  async ({ skillId }) => {
+    const updates = await service.skillManager.checkForUpdates(skillId);
+    const avail = updates.filter((u) => u.updateAvailable).length;
+    return jsonResult(
+      `Checked ${updates.length} GitHub skill(s): ${avail} update(s) available.`,
+      { updates },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_skill_update',
+  {
+    title: 'Update Skill from GitHub',
+    description: 'Pull the latest upstream version of a GitHub skill, re-run compatibility & security analysis, and update version history.',
+    inputSchema: {
+      skillId: z.string(),
+    },
+  },
+  async ({ skillId }) => {
+    const skill = await service.skillManager.updateSkill(skillId);
+    return jsonResult(
+      `Updated skill "${skill.id}" to ${skill.version.current} (compatibility: ${skill.compatibility}, security warnings: ${skill.securityWarnings.length}).`,
+      { skill },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_skill_get_agent_skills',
+  {
+    title: 'Get Enabled Skills Assigned to Agent',
+    description: 'List all enabled compatible/adapted skills assigned to a specific crew-* agent.',
+    inputSchema: {
+      agentId: z.string(),
+    },
+  },
+  async ({ agentId }) => {
+    const skills = service.skillManager.getSkillsForAgent(agentId);
+    return jsonResult(
+      `Agent ${agentId} has ${skills.length} enabled skill(s): ${skills.map((s) => s.id).join(', ') || 'none'}.`,
+      { agentId, skills },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_skill_request_exec_approval',
+  {
+    title: 'Request Approval for Imported Skill Script or Dependency',
+    description:
+      'Mandatory user approval checkpoint before executing any script or installing dependencies declared by an imported skill.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      skillId: z.string(),
+      kind: z.enum(['script_execution', 'dependency_install']),
+      target: z.string().describe('Script path or package/dependency command requiring approval'),
+      requestedBy: z.string(),
+    },
+  },
+  async ({ workspacePath, skillId, kind, target, requestedBy }) => {
+    const skill = service.skillManager.getSkill(skillId);
+    if (!skill) throw new Error(`Skill not found: ${skillId}`);
+    const gateType =
+      kind === 'script_execution' ? 'skill_script_execution' : 'risky_dependency_install';
+    const approval = service.requestApproval({
+      workspacePath,
+      gateType,
+      phase: 6,
+      requestedBy,
+      action: `Approve imported skill "${skillId}" ${kind.replace('_', ' ')}: ${target}`,
+      rationale: `Imported skill "${skill.displayName}" (${skill.source.repo ?? 'local'}) includes ${kind === 'script_execution' ? 'an executable script' : 'external dependencies'} with ${skill.securityWarnings.length} security warning(s).`,
+      expectedImpact:
+        kind === 'script_execution'
+          ? `Executes imported script "${target}" on your local environment.`
+          : `Installs external dependencies (${target}) into the project environment.`,
+      affectedTargets: [target, skill.paths.adaptedDir],
+    });
+    return jsonResult(
+      `Created mandatory approval ${approval.id} [${gateType}] for skill "${skillId}". Pause until user approves.`,
+      { approval },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_skill_remove',
+  {
+    title: 'Remove Imported Skill',
+    description: 'Uninstall an imported skill from the local registry and Antigravity active skills directory.',
+    inputSchema: {
+      skillId: z.string(),
+    },
+  },
+  async ({ skillId }) => {
+    const removed = service.skillManager.removeSkill(skillId);
+    return jsonResult(
+      removed ? `Removed skill "${skillId}" from registry.` : `Skill "${skillId}" was not found.`,
+      { skillId, removed },
+    );
+  },
+);
+
+// 5. App-Only UI Tools (hidden from model, callable only by Dashboard MCP App)
+const APP_ONLY = { ui: { visibility: ['app'] as const } };
+
+server.registerTool(
+  'crew_ui_get_snapshot',
+  {
+    title: 'UI Fetch Snapshot',
+    description: 'App-only tool returning complete live state for the Dashboard UI.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath }) => {
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Snapshot loaded', { ...snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_resolve_approval',
+  {
+    title: 'UI Resolve Approval',
+    description: 'App-only tool invoked when the user clicks Approve or Reject in the Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      approvalId: z.string(),
+      decision: z.enum(['approved', 'rejected']),
+      userComment: z.string().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (args) => {
+    const approval = service.resolveApproval(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult(`Approval ${approval.status}`, { approval, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_update_quota',
+  {
+    title: 'UI Configure 5h Quota Guard',
+    description: 'App-only tool to reset/sync the 5-hour rolling quota window or adjust stop buffers.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      resetWindowNow: z.boolean().optional(),
+      softWarningMinutes: z.number().int().min(30).max(290).optional(),
+      hardStopMinutes: z.number().int().min(30).max(295).optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (args) => {
+    const quotaSummary = service.configureQuota(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    return jsonResult('Quota updated', { quotaSummary, snapshot });
+  },
+);
+
+server.registerTool(
+  'crew_ui_set_rollover_mode',
+  {
+    title: 'UI Set Context Rollover Mode',
+    description: 'App-only tool to toggle pause_and_prompt vs auto_new_conversation.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      mode: ContextRolloverModeSchema,
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, mode }) => {
+    const project = service.setRolloverMode(workspacePath, mode);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Rollover mode updated', { project, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_create_checkpoint',
+  {
+    title: 'UI Manual Checkpoint',
+    description: 'App-only tool to save a manual checkpoint snapshot from the Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      note: z.string().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, note }) => {
+    const checkpoint = service.createCheckpoint({
+      workspacePath,
+      reason: 'manual',
+      completedSummary: note?.trim() || 'Manual checkpoint triggered from Crew Dashboard.',
+      resumeInstructions: 'Resume pending tasks from this verified checkpoint.',
+    });
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Checkpoint saved', { checkpoint, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_skill_import_github',
+  {
+    title: 'UI Import GitHub Skill',
+    description: 'App-only tool to import and analyze GitHub skills from the Dashboard Skills Manager tab.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      repoUrl: z.string(),
+      skillPaths: z.array(z.string()).optional(),
+      assignToAgents: z.array(z.string()).optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, repoUrl, skillPaths, assignToAgents }) => {
+    const outcome = await service.skillManager.importFromGitHub({
+      repoUrl,
+      skillPaths,
+      assignToAgents,
+    });
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('GitHub skills imported', { outcome, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_skill_toggle',
+  {
+    title: 'UI Toggle Skill Enabled',
+    description: 'App-only tool to enable or disable an individual skill from the Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      skillId: z.string(),
+      enabled: z.boolean(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, skillId, enabled }) => {
+    const skill = service.skillManager.setSkillEnabled(skillId, enabled);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Skill toggled', { skill, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_skill_assign',
+  {
+    title: 'UI Assign Skill to Agents',
+    description: 'App-only tool to update skill agent assignments from the Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      skillId: z.string(),
+      agentIds: z.array(z.string()),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, skillId, agentIds }) => {
+    const skill = service.skillManager.assignSkill({ skillId, agentIds, mode: 'replace' });
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Skill assigned', { skill, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_skill_update',
+  {
+    title: 'UI Update GitHub Skill',
+    description: 'App-only tool to pull latest GitHub commit and re-analyze an imported skill.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      skillId: z.string(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, skillId }) => {
+    const skill = await service.skillManager.updateSkill(skillId);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Skill updated', { skill, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_skill_remove',
+  {
+    title: 'UI Remove Skill',
+    description: 'App-only tool to remove an imported skill from the local registry.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      skillId: z.string(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, skillId }) => {
+    const removed = service.skillManager.removeSkill(skillId);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Skill removed', { removed, snapshot, quotaSummary });
+  },
+);
+
+async function main() {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+main().catch((err) => {
+  console.error('AI Dev Crew MCP server fatal error:', err);
+  process.exit(1);
+});

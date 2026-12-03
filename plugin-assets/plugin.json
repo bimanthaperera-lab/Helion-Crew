@@ -1,0 +1,14 @@
+{
+  "name": "ai-dev-crew",
+  "displayName": "AI Dev Crew",
+  "version": "2.0.0",
+  "description": "10-core-agent AI Software Development Crew led by Atlas with 5 reusable on-demand specialist skills, GitHub Skill Import & Management System, 9-phase lifecycle orchestration, interactive monitoring dashboard, strict approval gates, isolated agent contexts, and 5-hour quota safe-stop.",
+  "homepage": "https://github.com/bimanthaperera-lab/AI-Dev-Crew-Plugin-for-Antigravity",
+  "repository": "https://github.com/bimanthaperera-lab/AI-Dev-Crew-Plugin-for-Antigravity",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Start a new project with Atlas and the AI Dev Crew from my app idea",
+    "Open the AI Dev Crew monitoring dashboard to manage skills and approvals",
+    "Resume our AI Dev Crew project from the last verified checkpoint"
+  ]
+}

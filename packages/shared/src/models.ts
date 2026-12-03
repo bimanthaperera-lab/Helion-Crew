@@ -1,0 +1,244 @@
+import { z } from 'zod';
+
+export const LIFECYCLE_PHASES = [
+  { number: 1, key: 'idea_analysis', title: 'Idea Analysis' },
+  { number: 2, key: 'requirements_engineering', title: 'Requirements Engineering' },
+  { number: 3, key: 'system_architecture', title: 'System Architecture' },
+  { number: 4, key: 'ui_ux_design', title: 'UI/UX Design' },
+  { number: 5, key: 'development_planning', title: 'Development Planning' },
+  { number: 6, key: 'implementation', title: 'Implementation' },
+  { number: 7, key: 'testing_review', title: 'Testing & Review' },
+  { number: 8, key: 'deployment', title: 'Deployment' },
+  { number: 9, key: 'documentation', title: 'Documentation' },
+] as const;
+
+export type PhaseNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+
+export const PhaseNumberSchema = z.number().int().min(1).max(9);
+
+export const AgentRuntimeStatusSchema = z.enum([
+  'inactive',
+  'idle',
+  'working',
+  'waiting_approval',
+  'blocked',
+  'error',
+]);
+export type AgentRuntimeStatus = z.infer<typeof AgentRuntimeStatusSchema>;
+
+export const AgentStateSchema = z.object({
+  id: z.string(),
+  active: z.boolean(),
+  status: AgentRuntimeStatusSchema,
+  currentTaskId: z.string().nullable(),
+  currentTaskTitle: z.string().nullable(),
+  progressPercent: z.number().min(0).max(100),
+  completedTasks: z.number().int().min(0),
+  failedTasks: z.number().int().min(0),
+  lastConversationId: z.string().nullable(),
+  estimatedContextPercent: z.number().min(0).max(100).nullable(),
+  lastActiveAt: z.string().nullable(),
+  lastNoteSummary: z.string().nullable(),
+});
+export type AgentState = z.infer<typeof AgentStateSchema>;
+
+export const TaskStatusSchema = z.enum([
+  'pending',
+  'in_progress',
+  'in_review',
+  'completed',
+  'failed',
+  'blocked',
+  'cancelled',
+]);
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+
+export const TaskPrioritySchema = z.enum(['low', 'medium', 'high', 'critical']);
+export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
+
+export const TaskSchema = z.object({
+  id: z.string(),
+  fingerprint: z.string(),
+  phase: PhaseNumberSchema,
+  title: z.string().min(1),
+  description: z.string(),
+  assignedAgent: z.string(),
+  status: TaskStatusSchema,
+  priority: TaskPrioritySchema,
+  dependsOn: z.array(z.string()),
+  acceptanceCriteria: z.array(z.string()),
+  deliverables: z.array(z.string()),
+  progressPercent: z.number().min(0).max(100),
+  retryCount: z.number().int().min(0),
+  maxRetries: z.number().int().min(1).default(2),
+  lastError: z.string().nullable(),
+  resultSummary: z.string().nullable(),
+  reassignedFrom: z.array(z.string()),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type CrewTask = z.infer<typeof TaskSchema>;
+
+export const ApprovalGateTypeSchema = z.enum([
+  'final_requirements',
+  'tech_stack',
+  'architecture',
+  'database_structure',
+  'major_design_change',
+  'destructive_file_op',
+  'risky_dependency_install',
+  'skill_script_execution',
+  'production_deployment',
+  'custom',
+]);
+export type ApprovalGateType = z.infer<typeof ApprovalGateTypeSchema>;
+
+export const ApprovalStatusSchema = z.enum(['pending', 'approved', 'rejected']);
+export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
+
+export const ApprovalRequestSchema = z.object({
+  id: z.string(),
+  gateType: ApprovalGateTypeSchema,
+  phase: PhaseNumberSchema,
+  requestedBy: z.string(),
+  action: z.string().min(1),
+  rationale: z.string().min(1),
+  expectedImpact: z.string().min(1),
+  affectedTargets: z.array(z.string()),
+  status: ApprovalStatusSchema,
+  userComment: z.string().nullable(),
+  createdAt: z.string(),
+  resolvedAt: z.string().nullable(),
+});
+export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
+
+export const AgentMessageSchema = z.object({
+  id: z.string(),
+  fromAgent: z.string(),
+  toAgent: z.string(),
+  taskId: z.string().nullable(),
+  subject: z.string(),
+  body: z.string(),
+  kind: z.enum(['delegation', 'handoff', 'question', 'blocker', 'review', 'resolution']),
+  read: z.boolean(),
+  createdAt: z.string(),
+});
+export type AgentMessage = z.infer<typeof AgentMessageSchema>;
+
+export const AuditEventSchema = z.object({
+  id: z.string(),
+  timestamp: z.string(),
+  category: z.enum([
+    'lifecycle',
+    'task',
+    'approval',
+    'message',
+    'hook_safety',
+    'context',
+    'quota',
+    'checkpoint',
+    'error',
+  ]),
+  agentId: z.string().nullable(),
+  summary: z.string(),
+  details: z.record(z.unknown()).optional(),
+});
+export type AuditEvent = z.infer<typeof AuditEventSchema>;
+
+export const ContextRolloverModeSchema = z.enum([
+  'pause_and_prompt',
+  'auto_new_conversation',
+]);
+export type ContextRolloverMode = z.infer<typeof ContextRolloverModeSchema>;
+
+export const ContextHealthSchema = z.object({
+  conversationId: z.string().nullable(),
+  transcriptBytes: z.number().int().min(0),
+  stepCount: z.number().int().min(0),
+  estimatedPercent: z.number().min(0).max(100),
+  level: z.enum(['healthy', 'warning', 'critical']),
+  rolloverMode: ContextRolloverModeSchema,
+  metricSource: z.literal('estimated_transcript_steps'),
+  updatedAt: z.string(),
+});
+export type ContextHealth = z.infer<typeof ContextHealthSchema>;
+
+export const QuotaWindowStateSchema = z.object({
+  windowStartIso: z.string(),
+  windowDurationMinutes: z.number().int().min(60).max(1440).default(300),
+  softWarningMinutes: z.number().int().min(30).max(1400).default(255),
+  hardStopMinutes: z.number().int().min(30).max(1430).default(280),
+  invocationCount: z.number().int().min(0),
+  toolCallCount: z.number().int().min(0),
+  rateLimitSignals: z.number().int().min(0),
+  lastRateLimitError: z.string().nullable(),
+  status: z.enum(['ok', 'warning', 'safe_stop_required', 'cooldown_paused']),
+  safeStopCheckpointId: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type QuotaWindowState = z.infer<typeof QuotaWindowStateSchema>;
+
+export const CheckpointSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  reason: z.enum([
+    'phase_boundary',
+    'context_threshold',
+    'quota_5h_safe_stop',
+    'manual',
+    'approval_pause',
+  ]),
+  phase: PhaseNumberSchema,
+  gitCommitSha: z.string().nullable(),
+  completedSummary: z.string(),
+  pendingTaskIds: z.array(z.string()),
+  pendingApprovalIds: z.array(z.string()),
+  keyDecisions: z.array(z.string()),
+  resumeInstructions: z.string(),
+  safeResumeAfterIso: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type Checkpoint = z.infer<typeof CheckpointSchema>;
+
+export const ProjectConfigSchema = z.object({
+  projectId: z.string(),
+  name: z.string(),
+  idea: z.string(),
+  projectType: z.string(),
+  workspacePath: z.string(),
+  currentPhase: PhaseNumberSchema,
+  phaseStatus: z.record(z.string(), z.enum(['pending', 'in_progress', 'completed', 'skipped'])),
+  status: z.enum(['active', 'waiting_approval', 'paused_context', 'paused_quota_5h', 'completed']),
+  rolloverMode: ContextRolloverModeSchema.default('pause_and_prompt'),
+  agents: z.record(z.string(), AgentStateSchema),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;
+
+export const GlobalProjectEntrySchema = z.object({
+  projectId: z.string(),
+  name: z.string(),
+  workspacePath: z.string(),
+  currentPhase: PhaseNumberSchema,
+  status: ProjectConfigSchema.shape.status,
+  updatedAt: z.string(),
+});
+export type GlobalProjectEntry = z.infer<typeof GlobalProjectEntrySchema>;
+
+import type { SkillManagerReport } from './skills.js';
+
+export interface DashboardSnapshot {
+  project: ProjectConfig | null;
+  projectsIndex: GlobalProjectEntry[];
+  tasks: CrewTask[];
+  approvals: ApprovalRequest[];
+  messages: AgentMessage[];
+  auditLog: AuditEvent[];
+  checkpoints: Checkpoint[];
+  contextHealth: ContextHealth;
+  quotaState: QuotaWindowState;
+  decisionsMarkdown: string;
+  agentNotes: Record<string, string>;
+  skillsReport?: SkillManagerReport;
+}
