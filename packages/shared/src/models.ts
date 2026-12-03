@@ -228,6 +228,64 @@ export type GlobalProjectEntry = z.infer<typeof GlobalProjectEntrySchema>;
 
 import type { SkillManagerReport } from './skills.js';
 
+export const PermissionProfileSchema = z.enum(['autonomous', 'essential', 'strict']);
+export type PermissionProfile = z.infer<typeof PermissionProfileSchema>;
+
+export const PermissionPreferencesSchema = z.object({
+  profile: PermissionProfileSchema,
+  confirmFileOverwrites: z.boolean(),
+  confirmPhaseCheckpoints: z.boolean(),
+  confirmRiskyDependencies: z.boolean(),
+  confirmImportedSkillScripts: z.boolean(),
+  confirmDestructiveGit: z.boolean(),
+  confirmSensitiveFiles: z.boolean(),
+  confirmProductionDeploy: z.boolean(),
+  updatedAt: z.string(),
+});
+export type PermissionPreferences = z.infer<typeof PermissionPreferencesSchema>;
+
+export function createPermissionPreset(profile: PermissionProfile): PermissionPreferences {
+  const now = new Date().toISOString();
+  if (profile === 'autonomous') {
+    return {
+      profile: 'autonomous',
+      confirmFileOverwrites: false,
+      confirmPhaseCheckpoints: false,
+      confirmRiskyDependencies: false,
+      confirmImportedSkillScripts: false,
+      confirmDestructiveGit: true,
+      confirmSensitiveFiles: true,
+      confirmProductionDeploy: true,
+      updatedAt: now,
+    };
+  }
+  if (profile === 'strict') {
+    return {
+      profile: 'strict',
+      confirmFileOverwrites: true,
+      confirmPhaseCheckpoints: true,
+      confirmRiskyDependencies: true,
+      confirmImportedSkillScripts: true,
+      confirmDestructiveGit: true,
+      confirmSensitiveFiles: true,
+      confirmProductionDeploy: true,
+      updatedAt: now,
+    };
+  }
+  // Recommended default: 'essential' — zero nagging on normal edits/phases; asks only for critical ops
+  return {
+    profile: 'essential',
+    confirmFileOverwrites: false,
+    confirmPhaseCheckpoints: false,
+    confirmRiskyDependencies: true,
+    confirmImportedSkillScripts: true,
+    confirmDestructiveGit: true,
+    confirmSensitiveFiles: true,
+    confirmProductionDeploy: true,
+    updatedAt: now,
+  };
+}
+
 export interface DashboardSnapshot {
   project: ProjectConfig | null;
   projectsIndex: GlobalProjectEntry[];
@@ -241,4 +299,5 @@ export interface DashboardSnapshot {
   decisionsMarkdown: string;
   agentNotes: Record<string, string>;
   skillsReport?: SkillManagerReport;
+  permissionPreferences?: PermissionPreferences;
 }

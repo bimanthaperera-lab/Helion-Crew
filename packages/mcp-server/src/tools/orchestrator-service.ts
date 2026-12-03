@@ -11,6 +11,8 @@ import {
   type ContextRolloverMode,
   type CrewTask,
   type DashboardSnapshot,
+  type PermissionPreferences,
+  type PermissionProfile,
   type ProjectConfig,
   type TaskPriority,
   type TaskStatus,
@@ -33,16 +35,19 @@ import { MessageBus } from '../engine/message-bus.js';
 import { ContextCheckpointManager } from '../engine/context-monitor.js';
 import { QuotaGuard, type QuotaSummary } from '../engine/quota-guard.js';
 import { SkillManager } from '../skills/skill-manager.js';
+import { PreferencesStore } from '../engine/preferences-store.js';
 
 export class OrchestratorService {
   readonly globalIndex: GlobalIndexStore;
   readonly quotaGuard: QuotaGuard;
   readonly skillManager: SkillManager;
+  readonly preferences: PreferencesStore;
 
   constructor(readonly dataDir: string, readonly pluginRoot?: string | null) {
     this.globalIndex = new GlobalIndexStore(dataDir);
     this.quotaGuard = new QuotaGuard(dataDir);
     this.skillManager = new SkillManager(dataDir, pluginRoot);
+    this.preferences = new PreferencesStore(dataDir);
   }
 
   resolveWorkspace(workspacePath?: string): string | null {
@@ -532,11 +537,29 @@ export class OrchestratorService {
     return this.quotaGuard.configure(options);
   }
 
+  getPermissionPreferences(): PermissionPreferences {
+    return this.preferences.load();
+  }
+
+  setPermissionPreferences(input: {
+    profile?: PermissionProfile;
+    confirmFileOverwrites?: boolean;
+    confirmPhaseCheckpoints?: boolean;
+    confirmRiskyDependencies?: boolean;
+    confirmImportedSkillScripts?: boolean;
+    confirmDestructiveGit?: boolean;
+    confirmSensitiveFiles?: boolean;
+    confirmProductionDeploy?: boolean;
+  }): PermissionPreferences {
+    return this.preferences.update(input);
+  }
+
   getDashboardSnapshot(workspacePath?: string): DashboardSnapshot {
     const projectsIndex = this.globalIndex.listProjects();
     const resolved = this.resolveWorkspace(workspacePath);
     const quotaState = this.quotaGuard.load();
     const skillsReport = this.skillManager.getReport();
+    const permissionPreferences = this.preferences.load();
 
     if (!resolved) {
       return {
@@ -561,6 +584,7 @@ export class OrchestratorService {
         decisionsMarkdown: '',
         agentNotes: {},
         skillsReport,
+        permissionPreferences,
       };
     }
 
@@ -578,6 +602,7 @@ export class OrchestratorService {
       decisionsMarkdown: store.getDecisionsMarkdown(),
       agentNotes: store.getAllAgentNotes(),
       skillsReport,
+      permissionPreferences,
     };
   }
 }

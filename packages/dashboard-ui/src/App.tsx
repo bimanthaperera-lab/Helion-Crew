@@ -11,6 +11,8 @@ import {
   TEAM_LABELS,
   type AgentTeam,
   type ContextRolloverMode,
+  type PermissionPreferences,
+  type PermissionProfile,
 } from '@ai-dev-crew/shared';
 import type { DashboardPayload, QuotaSummaryPayload } from './types.js';
 import { AgentDetailDrawer } from './components/AgentDetailDrawer.js';
@@ -343,6 +345,31 @@ export const AppRoot: React.FC = () => {
     }
   };
 
+  const handleUpdatePermissions = async (
+    patch: Partial<PermissionPreferences> & { profile?: PermissionProfile },
+  ) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_set_permissions',
+        arguments: { workspacePath: selectedWorkspace || undefined, ...patch },
+      });
+      const body = res.structuredContent as
+        | { permissionPreferences?: PermissionPreferences; snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      showToast(
+        patch.profile
+          ? `Permission mode switched to "${patch.profile}".`
+          : 'Permission preferences saved.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleOpenFile = async (relativePath: string) => {
     const app = appRef.current;
     const ws = data?.project?.workspacePath;
@@ -400,6 +427,20 @@ export const AppRoot: React.FC = () => {
         </div>
 
         <div className="header-controls">
+          {data?.permissionPreferences && (
+            <select
+              title="Permission Mode"
+              disabled={busy}
+              value={data.permissionPreferences.profile}
+              onChange={(e) =>
+                void handleUpdatePermissions({ profile: e.target.value as PermissionProfile })
+              }
+            >
+              <option value="essential">Permissions: Essential Only</option>
+              <option value="autonomous">Permissions: Autonomous (Deploy-Only)</option>
+              <option value="strict">Permissions: Strict Checkpoints</option>
+            </select>
+          )}
           {data && data.projectsIndex.length > 0 && (
             <select
               value={selectedWorkspace}
@@ -683,9 +724,11 @@ export const AppRoot: React.FC = () => {
       {activeTab === 'approvals' && (
         <ApprovalQueue
           approvals={approvals}
+          preferences={data?.permissionPreferences}
           busy={busy}
           canNotifyChat={canMessage}
           onResolve={handleResolveApproval}
+          onUpdatePermissions={(patch) => void handleUpdatePermissions(patch)}
         />
       )}
 

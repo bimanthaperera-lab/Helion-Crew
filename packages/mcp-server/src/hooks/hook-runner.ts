@@ -12,6 +12,7 @@ import { WorkspaceStore } from '../store/workspace-store.js';
 import { ApprovalEngine } from '../engine/approval-engine.js';
 import { estimateContextHealth, ContextCheckpointManager } from '../engine/context-monitor.js';
 import { QuotaGuard } from '../engine/quota-guard.js';
+import { PreferencesStore } from '../engine/preferences-store.js';
 
 export interface HookPayload {
   hookEventName?: string;
@@ -83,6 +84,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
   const event = payload.hookEventName || '';
   const dataDir = dataDirOverride || getDataDir();
   const quotaGuard = new QuotaGuard(dataDir);
+  const prefs = new PreferencesStore(dataDir).load();
   const workspace = resolveWorkspace(payload);
   const store = workspace ? new WorkspaceStore(workspace) : null;
   const hasProject = Boolean(store?.exists());
@@ -99,6 +101,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
     const lines = [
       `[AI Dev Crew — Session Auto-Resume Detected]`,
       `Project: "${project.name}" | Phase ${project.currentPhase} | Status: ${project.status}`,
+      `Permission Profile: ${prefs.profile} (phaseCheckpoints=${prefs.confirmPhaseCheckpoints}, fileOverwrites=${prefs.confirmFileOverwrites}, prodDeploy=${prefs.confirmProductionDeploy})`,
       `5h Quota Window: ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min elapsed (${quota.state.status})`,
     ];
     if (latestCp) {
@@ -152,8 +155,8 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
     if (toolName === 'run_command') {
       const cmd = String(args.CommandLine || args.commandLine || '');
 
-      // 2a. Mandatory user approval before executing any imported skill script
-      if (isImportedSkillScriptCommand(cmd)) {
+      // 2a. User approval before executing any imported skill script (honors preference)
+      if (prefs.confirmImportedSkillScripts && isImportedSkillScriptCommand(cmd)) {
         let approved = false;
         if (store && hasProject) {
           approved = new ApprovalEngine(store).hasApprovedGate('skill_script_execution');
@@ -190,23 +193,30 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
           };
         }
 
-        // force_ask unless a verified approval gate exists in this workspace
-        let gateApproved = false;
-        if (store && hasProject && match.requiredGateType) {
-          gateApproved = new ApprovalEngine(store).hasApprovedGate(match.requiredGateType);
-        }
-        if (!gateApproved) {
-          if (store && hasProject) {
-            store.appendAudit({
-              category: 'hook_safety',
-              agentId: null,
-              summary: `FORCE_ASK [${match.ruleId}]: ${cmd.slice(0, 120)}`,
-            });
+        // Check whether user's permission preference requires asking for this gate category
+        const shouldPromptForGate =
+          (match.requiredGateType === 'production_deployment' && prefs.confirmProductionDeploy) ||
+          (match.requiredGateType === 'destructive_file_op' && prefs.confirmDestructiveGit) ||
+          (match.requiredGateType === 'risky_dependency_install' && prefs.confirmRiskyDependencies);
+
+        if (shouldPromptForGate) {
+          let gateApproved = false;
+          if (store && hasProject && match.requiredGateType) {
+            gateApproved = new ApprovalEngine(store).hasApprovedGate(match.requiredGateType);
           }
-          return {
-            decision: 'force_ask',
-            reason: `AI Dev Crew Approval Guard (${match.ruleId}): ${match.reason}`,
-          };
+          if (!gateApproved) {
+            if (store && hasProject) {
+              store.appendAudit({
+                category: 'hook_safety',
+                agentId: null,
+                summary: `FORCE_ASK [${match.ruleId}]: ${cmd.slice(0, 120)}`,
+              });
+            }
+            return {
+              decision: 'force_ask',
+              reason: `AI Dev Crew Approval Guard (${match.ruleId}): ${match.reason}`,
+            };
+          }
         }
       }
     }
@@ -230,15 +240,16 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
         };
       }
 
-      if (targetPath && isSensitiveFilePath(targetPath)) {
+      if (prefs.confirmSensitiveFiles && targetPath && isSensitiveFilePath(targetPath)) {
         return {
           decision: 'force_ask',
           reason: `AI Dev Crew Security Guard: Modifying sensitive file (${path.basename(targetPath)}) requires explicit user confirmation.`,
         };
       }
 
-      // Guard destructive overwrite of existing files unless approved
+      // Guard existing-file overwrites ONLY when user explicitly enabled confirmFileOverwrites (Strict mode)
       if (
+        prefs.confirmFileOverwrites &&
         toolName === 'write_file' &&
         args.Overwrite === true &&
         targetPath &&

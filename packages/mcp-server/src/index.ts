@@ -7,6 +7,7 @@ import { z } from 'zod';
 import {
   ApprovalGateTypeSchema,
   ContextRolloverModeSchema,
+  PermissionProfileSchema,
   PhaseNumberSchema,
   TaskPrioritySchema,
   TaskStatusSchema,
@@ -323,6 +324,48 @@ server.registerTool(
     const approval = service.resolveApproval(args);
     return jsonResult(`Approval ${approval.id} recorded as ${approval.status.toUpperCase()}.`, {
       approval,
+    });
+  },
+);
+
+server.registerTool(
+  'crew_get_permissions',
+  {
+    title: 'Get User Permission Preferences',
+    description:
+      'Read the user permission profile (autonomous, essential, or strict) and per-category confirmation flags so Atlas only pauses for permissions the user actually wants.',
+    inputSchema: {},
+  },
+  async () => {
+    const prefs = service.getPermissionPreferences();
+    return jsonResult(
+      `Permission Profile: ${prefs.profile} (phaseCheckpoints=${prefs.confirmPhaseCheckpoints}, fileOverwrites=${prefs.confirmFileOverwrites}, riskyDeps=${prefs.confirmRiskyDependencies}, skillScripts=${prefs.confirmImportedSkillScripts}, prodDeploy=${prefs.confirmProductionDeploy}).`,
+      { permissionPreferences: prefs },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_set_permissions',
+  {
+    title: 'Set User Permission Profile',
+    description:
+      'Update the global permission profile (autonomous = minimal/deploy-only, essential = recommended critical-only, strict = every phase & file overwrite) or individual toggle flags.',
+    inputSchema: {
+      profile: PermissionProfileSchema.optional(),
+      confirmFileOverwrites: z.boolean().optional(),
+      confirmPhaseCheckpoints: z.boolean().optional(),
+      confirmRiskyDependencies: z.boolean().optional(),
+      confirmImportedSkillScripts: z.boolean().optional(),
+      confirmDestructiveGit: z.boolean().optional(),
+      confirmSensitiveFiles: z.boolean().optional(),
+      confirmProductionDeploy: z.boolean().optional(),
+    },
+  },
+  async (args) => {
+    const prefs = service.setPermissionPreferences(args);
+    return jsonResult(`Updated permission profile to "${prefs.profile}".`, {
+      permissionPreferences: prefs,
     });
   },
 );
@@ -884,6 +927,32 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return jsonResult('Skill updated', { skill, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_set_permissions',
+  {
+    title: 'UI Set Permission Preferences',
+    description: 'App-only tool to switch permission profile or individual permission checkboxes from the Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      profile: PermissionProfileSchema.optional(),
+      confirmFileOverwrites: z.boolean().optional(),
+      confirmPhaseCheckpoints: z.boolean().optional(),
+      confirmRiskyDependencies: z.boolean().optional(),
+      confirmImportedSkillScripts: z.boolean().optional(),
+      confirmDestructiveGit: z.boolean().optional(),
+      confirmSensitiveFiles: z.boolean().optional(),
+      confirmProductionDeploy: z.boolean().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, ...opts }) => {
+    const permissionPreferences = service.setPermissionPreferences(opts);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Permissions updated', { permissionPreferences, snapshot, quotaSummary });
   },
 );
 

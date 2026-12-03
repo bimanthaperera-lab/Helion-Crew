@@ -145,4 +145,70 @@ describe('Lifecycle hooks safety, context, and 5h quota guard', () => {
     assert.ok(Array.isArray(steps) && steps.length === 1);
     assert.match(steps[0].systemMessage!.systemMessage, /Requirements signed off/);
   });
+
+  it('honors user permission profiles (essential skips overwrite prompts, strict prompts, autonomous keeps safety floor)', () => {
+    const existingFile = path.join(workspaceDir, 'app.ts');
+    fs.writeFileSync(existingFile, 'export const v = 1;\n', 'utf8');
+
+    // Default 'essential' profile: normal file overwrites should NOT nag
+    const essentialOverwrite = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: {
+          name: 'write_file',
+          args: { Path: existingFile, Content: 'export const v = 2;\n', Overwrite: true },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(essentialOverwrite.decision, 'allow');
+
+    // Switching to 'strict' enables existing-file overwrite confirmation
+    service.setPermissionPreferences({ profile: 'strict' });
+    const strictOverwrite = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: {
+          name: 'write_file',
+          args: { Path: existingFile, Content: 'export const v = 3;\n', Overwrite: true },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(strictOverwrite.decision, 'ask');
+
+    // Switching to 'autonomous' skips risky dep prompt, but STILL hard-blocks catastrophic commands & prompts prod deploy
+    service.setPermissionPreferences({ profile: 'autonomous' });
+    const autoDep = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: { name: 'run_command', args: { CommandLine: 'npm install -g typescript' } },
+      },
+      dataDir,
+    );
+    assert.equal(autoDep.decision, 'allow');
+
+    const autoRm = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: { name: 'run_command', args: { CommandLine: 'rm -rf /' } },
+      },
+      dataDir,
+    );
+    assert.equal(autoRm.decision, 'deny');
+
+    const autoDeploy = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: { name: 'run_command', args: { CommandLine: 'vercel --prod' } },
+      },
+      dataDir,
+    );
+    assert.equal(autoDeploy.decision, 'force_ask');
+  });
 });

@@ -83,9 +83,12 @@ Import reusable skills (including **Claude Code `SKILL.md`** repositories) safel
 - Tracks estimated context load from transcript size and step counts (never falsely claiming native compaction), saves verified checkpoints (`.ai-dev-crew/handoff-brief.md`), and supports both **Safe Pause + `/compact` Prompt** (default) and **Auto New Conversation Rollover**.
 - **5-Hour Quota Safe-Stop**: Tracks a persistent rolling 5-hour usage window + real-time rate-limit / `MAX_TOKEN_BUDGET_EXCEEDED` / HTTP 429 hook signals. When approaching the stop buffer (default `4h 40m`), hooks block new subagents, save a verified checkpoint with the safe resume timestamp, and halt cleanly.
 
-### 5. Synchronous Safety Lifecycle Hooks (`hooks.json`)
-- Hard-blocks (`deny`) catastrophic commands (`rm -rf /`, `git push --force`, `DROP DATABASE`, `curl | sh`) and hardcoded secret writes (AWS, GitHub, OpenAI, Stripe, GCP, private keys).
-- Enforces `force_ask` on production deployments, destructive Git ops, sensitive files (`.env`, `.pem`, `.key`), and unapproved imported skill scripts.
+### 5. User-Selectable Permission Profiles & Safety Hooks (`hooks.json`)
+Avoid repetitive message-by-message permission prompts by choosing your preferred profile in the **Crew Dashboard** header / **Approvals** tab (or via `crew_set_permissions`):
+- **`essential` *(Default)***: Zero nagging on normal file overwrites or routine phase transitions — prompts **only** for critical actions (production deploys, sensitive `.env`/`.key` files, destructive Git ops, risky global installs, imported skill scripts).
+- **`autonomous`**: Smooth end-to-end execution across Phases 1–9 — prompts **only** on production deployment, destructive Git ops, and sensitive files.
+- **`strict`**: Full checkpoint governance across every phase gate and file overwrite.
+- **Permanent Safety Floor (All Profiles)**: Hard-blocks (`deny`) catastrophic commands (`rm -rf /`, `git push --force`, `DROP DATABASE`, `curl | sh`) and hardcoded secret writes (AWS, GitHub, OpenAI, Stripe, GCP, private keys).
 - Auto-injects the latest verified checkpoint at `SessionStart` when resuming a project.
 
 ---

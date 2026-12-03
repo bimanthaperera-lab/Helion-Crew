@@ -1,18 +1,27 @@
 import React, { useState } from 'react';
-import { getAgentDefinition, type ApprovalRequest } from '@ai-dev-crew/shared';
+import {
+  getAgentDefinition,
+  type ApprovalRequest,
+  type PermissionPreferences,
+  type PermissionProfile,
+} from '@ai-dev-crew/shared';
 
 interface Props {
   approvals: ApprovalRequest[];
+  preferences: PermissionPreferences | undefined;
   busy: boolean;
   canNotifyChat: boolean;
   onResolve: (approvalId: string, decision: 'approved' | 'rejected', comment: string) => void;
+  onUpdatePermissions: (patch: Partial<PermissionPreferences> & { profile?: PermissionProfile }) => void;
 }
 
 export const ApprovalQueue: React.FC<Props> = ({
   approvals,
+  preferences,
   busy,
   canNotifyChat,
   onResolve,
+  onUpdatePermissions,
 }) => {
   const [comments, setComments] = useState<Record<string, string>>({});
 
@@ -21,6 +30,83 @@ export const ApprovalQueue: React.FC<Props> = ({
 
   return (
     <div>
+      {/* Permission Profile & Granular Preference Controls */}
+      {preferences && (
+        <div className="card" style={{ marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div>
+              <h3 className="team-heading" style={{ margin: 0 }}>
+                Permission Preferences (Avoid Repeated Prompts)
+              </h3>
+              <div className="brand-sub">
+                Choose when the crew asks for permission. Catastrophic commands &amp; secret leaks are always blocked.
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(
+                [
+                  ['essential', 'Essential Only (Recommended)'],
+                  ['autonomous', 'Autonomous (Deploy-Only)'],
+                  ['strict', 'Strict Checkpoints'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  disabled={busy}
+                  className={preferences.profile === key ? 'btn-primary' : ''}
+                  onClick={() => onUpdatePermissions({ profile: key })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+              gap: 6,
+              marginTop: 10,
+              fontSize: 12,
+            }}
+          >
+            {(
+              [
+                ['confirmProductionDeploy', 'Production Deployments'],
+                ['confirmSensitiveFiles', 'Sensitive Files (.env, .key)'],
+                ['confirmDestructiveGit', 'Destructive Git (reset --hard)'],
+                ['confirmImportedSkillScripts', 'Imported Skill Scripts'],
+                ['confirmRiskyDependencies', 'Risky Global Installs'],
+                ['confirmPhaseCheckpoints', 'Every Phase Transition'],
+                ['confirmFileOverwrites', 'Existing File Overwrites'],
+              ] as const
+            ).map(([field, label]) => (
+              <label
+                key={field}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '4px 6px',
+                  borderRadius: 6,
+                  background: 'var(--bg-primary)',
+                  border: '1px solid var(--border-secondary)',
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={preferences[field]}
+                  disabled={busy}
+                  onChange={(e) => onUpdatePermissions({ [field]: e.target.checked })}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
       {!canNotifyChat && pending.length > 0 && (
         <div className="toast" style={{ marginBottom: 10 }}>
           Global Sidebar View: Decisions are saved immediately to the project store. Return to your

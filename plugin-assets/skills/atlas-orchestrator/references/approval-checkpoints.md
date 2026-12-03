@@ -1,26 +1,16 @@
-# Mandatory User Approval Checkpoints
+# User Permission Profiles & Approval Checkpoints
 
-## Required Gates
-1. `final_requirements` — Final functional/non-functional requirements & acceptance criteria (Phase 2).
-2. `tech_stack` — Core languages, frameworks, runtime, and third-party libraries (Phase 3).
-3. `architecture` — System boundaries, API design, and deployment topology (Phase 3).
-4. `database_structure` — Schema, tables/collections, indexes, and migration plan (Phase 3).
-5. `major_design_change` — Initial design system/wireframes and any major UX overhaul (Phase 4+).
-6. `destructive_file_op` — Overwriting critical files, deleting directories, or destructive Git resets.
-7. `risky_dependency_install` — Global/system packages or high-impact third-party dependencies.
-8. `production_deployment` — Any live production deployment, infrastructure apply, or package publish (Phase 8).
+To avoid annoying message-by-message interruptions, Atlas and `hooks.json` strictly honor the user's selected **Permission Profile** (`crew_get_permissions` / Crew Dashboard → Approvals & Permissions):
 
-## Approval Presentation Protocol
-Whenever an approval checkpoint is reached:
-1. Call `crew_request_approval` with all required fields (`gateType`, `phase`, `requestedBy`, `action`, `rationale`, `expectedImpact`, `affectedTargets`).
-2. Call `crew_open_dashboard(focusTab="approvals")` so the user can approve/reject directly in the side pane.
-3. In your chat response, display:
-   - **Requested Action**
-   - **Why It Is Necessary**
-   - **Requesting Agent**
-   - **Expected Impact**
-   - Explicit **Approve** and **Reject** options (and pause—call no further execution tools).
-4. Once the user responds:
-   - If approved in the Dashboard UI, verify via `crew_check_approval`.
-   - If approved/rejected in chat, immediately record it via `crew_resolve_approval`.
-   - **If rejected**: Stop that action permanently. Acknowledge the rejection, gather user feedback, revise the plan, and submit a **new** approval request only when ready.
+| Profile | Behavior | When Atlas Pauses / Prompts |
+| :--- | :--- | :--- |
+| **`essential` *(Default)*** | Low-friction flow — **zero nagging** on normal file overwrites or routine phase transitions | **Production Deployment**, **Sensitive Secret Files** (`.env`, `.pem`, `.key`), **Destructive Git Ops**, **Risky Global Installs**, **Untrusted Imported Skill Scripts**. |
+| **`autonomous`** | Maximum flow — builds end-to-end across Phases 1–9 without intermediate stops | **Production Deployment**, **Destructive Git Ops**, and **Sensitive Secret Files** only. |
+| **`strict`** | Enterprise governance — pauses at every milestone | All phase gates (`final_requirements`, `tech_stack`, `architecture`, `database_structure`, `major_design_change`), file overwrites, risky dependencies, imported skill scripts, and production deployment. |
+
+> **Permanent Safety Floor (All Profiles)**: Catastrophic deletes (`rm -rf /`), `git push --force`, `DROP DATABASE`, `curl | sh`, and hardcoded secrets are ALWAYS hard-blocked (`deny`).
+
+## Approval Presentation Protocol (When a Gate Applies)
+1. Call `crew_request_approval` with `gateType`, `phase`, `requestedBy`, `action`, `rationale`, `expectedImpact`, and `affectedTargets`.
+2. Call `crew_open_dashboard(focusTab="approvals")` and display Action, Why Necessary, Requesting Agent, Expected Impact, and **Approve / Reject** choices.
+3. Record explicit decisions via `crew_resolve_approval`. **Never bypass an explicit rejection.**
