@@ -87,6 +87,7 @@ Loaded progressively only when relevant (zero permanent context bloat):
 ### 2. Interactive Agent Monitoring Dashboard (MCP App)
 Bundled as a single self-contained HTML MCP App (`ui://ai-dev-crew/dashboard.html`) accessible from both Antigravity's **Side Pane (`+` → Crew Dashboard)** and **Left Sidebar (`AI Dev Crew`)**:
 - **Core Crew Roster & Individual Agent Detail Drawer** (status, active task, progress %, completed/failed counts, tools, working notes, messages, and activity logs).
+- **Project-Wise Agent Usage Tab (`By Project` & `Agent × Project Matrix`)**: Inspect how specialists are utilized across every project/workspace — active vs. standby agents, assigned/completed/failed task counts, workload share %, lifecycle phases contributed to (`P1–P9`), inter-agent message/audit counts, and cross-project utilization matrix (also queryable in chat via `crew_project_agent_usage`).
 - **Interactive Approvals Queue** (Action, Rationale, Requesting Agent, Expected Impact, and Approve/Reject controls; rejections are immutable and never bypassed).
 - **Skills Manager Tab** (import from GitHub, view compatibility/security/adaptation reports, enable/disable skills, update versions, assign to individual or multiple agents).
 - **Activity & Audit Log**, **Memory & Checkpoints**, **Estimated Context Health**, and **5-Hour Quota Guard** controls.

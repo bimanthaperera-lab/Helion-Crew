@@ -13,7 +13,9 @@ import {
   type DashboardSnapshot,
   type PermissionPreferences,
   type PermissionProfile,
+  type ProjectAgentUsageItem,
   type ProjectConfig,
+  type ProjectUsageSummary,
   type TaskPriority,
   type TaskStatus,
 } from '@ai-dev-crew/shared';
@@ -652,8 +654,181 @@ export class OrchestratorService {
     return deleted;
   }
 
+  getProjectAgentUsage(options?: {
+    workspacePath?: string;
+    activeOnly?: boolean;
+  }): ProjectUsageSummary[] {
+    const indexedProjects = this.globalIndex.listProjects();
+    const agentCatalog = this.agentRegistry.listAgents();
+    const catalogById = new Map(agentCatalog.map((a) => [a.id, a]));
+    const skillsReport = this.skillManager.getReport();
+    const enabledSkills = [
+      ...skillsReport.compatible,
+      ...skillsReport.partiallyCompatible,
+    ].filter((s) => s.enabled);
+
+    const assignedSkillsCountByAgent = new Map<string, number>();
+    for (const skill of enabledSkills) {
+      for (const agentId of skill.assignedAgents) {
+        assignedSkillsCountByAgent.set(
+          agentId,
+          (assignedSkillsCountByAgent.get(agentId) ?? 0) + 1,
+        );
+      }
+    }
+
+    let entries = [...indexedProjects];
+    if (options?.workspacePath && options.workspacePath.trim().length > 0) {
+      const targetPath = path.resolve(options.workspacePath);
+      const matching = entries.filter((e) => path.resolve(e.workspacePath) === targetPath);
+      if (matching.length > 0) {
+        entries = matching;
+      } else {
+        const directStore = new WorkspaceStore(targetPath);
+        const directProj = directStore.getProject();
+        if (directProj) {
+          entries = [
+            {
+              projectId: directProj.projectId,
+              name: directProj.name,
+              workspacePath: directProj.workspacePath,
+              currentPhase: directProj.currentPhase,
+              status: directProj.status,
+              updatedAt: directProj.updatedAt,
+            },
+          ];
+        } else {
+          entries = [];
+        }
+      }
+    }
+
+    return entries.map((entry): ProjectUsageSummary => {
+      const store = new WorkspaceStore(entry.workspacePath);
+      const project = store.exists() ? store.getProject() : null;
+      if (!project) {
+        return {
+          projectId: entry.projectId,
+          projectName: entry.name,
+          projectType: 'unknown',
+          workspacePath: entry.workspacePath,
+          workspaceAvailable: false,
+          currentPhase: entry.currentPhase,
+          status: entry.status,
+          overallProgressPercent: 0,
+          totalTasks: 0,
+          completedTasks: 0,
+          failedTasks: 0,
+          activeAgentsCount: 0,
+          usedAgentsCount: 0,
+          workingAgentsCount: 0,
+          totalCatalogAgents: agentCatalog.length,
+          updatedAt: entry.updatedAt,
+          agentUsage: [],
+        };
+      }
+
+      const tasks = store.getTasks();
+      const messages = store.getMessages(500);
+      const auditEvents = store.getAuditLog(500);
+      const overallProgressPercent = calculateOverallProgress(tasks);
+
+      const allAgentIds = new Set<string>(agentCatalog.map((a) => a.id));
+      for (const id of Object.keys(project.agents)) allAgentIds.add(id);
+      for (const t of tasks) allAgentIds.add(t.assignedAgent);
+
+      const rawItems: ProjectAgentUsageItem[] = [...allAgentIds].map((agentId) => {
+        const def = catalogById.get(agentId);
+        const st = project.agents[agentId];
+        const agentTasks = tasks.filter((t) => t.assignedAgent === agentId);
+        const inProgressTasks = agentTasks.filter(
+          (t) => t.status === 'in_progress' || t.status === 'in_review',
+        ).length;
+        const completedFromTasks = agentTasks.filter((t) => t.status === 'completed').length;
+        const failedFromTasks = agentTasks.filter((t) => t.status === 'failed').length;
+        const completedTasks = Math.max(st?.completedTasks ?? 0, completedFromTasks);
+        const failedTasks = Math.max(st?.failedTasks ?? 0, failedFromTasks);
+        const phasesUsed = [...new Set(agentTasks.map((t) => t.phase))].sort((a, b) => a - b);
+        const messagesCount = messages.filter(
+          (m) => m.fromAgent === agentId || m.toAgent === agentId,
+        ).length;
+        const auditEventsCount = auditEvents.filter((e) => e.agentId === agentId).length;
+        const sortedTasks = [...agentTasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        const latestTaskTitle = sortedTasks[0]?.title ?? null;
+
+        const active = Boolean(st?.active || agentTasks.length > 0);
+        const usedInProject = Boolean(
+          active ||
+            agentTasks.length > 0 ||
+            completedTasks > 0 ||
+            messagesCount > 0 ||
+            auditEventsCount > 0,
+        );
+
+        return {
+          agentId,
+          agentName: def?.name ?? agentId,
+          agentRole: def?.role ?? 'Custom Specialist',
+          team: def?.team ?? 'custom',
+          active,
+          usedInProject,
+          status: st?.status ?? (active ? 'idle' : 'inactive'),
+          assignedTasks: agentTasks.length,
+          inProgressTasks,
+          completedTasks,
+          failedTasks,
+          workloadSharePercent:
+            tasks.length > 0 ? Math.round((agentTasks.length / tasks.length) * 100) : 0,
+          phasesUsed,
+          messagesCount,
+          auditEventsCount,
+          assignedSkillsCount: assignedSkillsCountByAgent.get(agentId) ?? 0,
+          currentTaskTitle: st?.currentTaskTitle ?? null,
+          latestTaskTitle,
+          estimatedContextPercent: st?.estimatedContextPercent ?? null,
+          lastActiveAt: st?.lastActiveAt ?? sortedTasks[0]?.updatedAt ?? null,
+        };
+      });
+
+      rawItems.sort((a, b) => {
+        if (a.usedInProject !== b.usedInProject) return a.usedInProject ? -1 : 1;
+        if (b.assignedTasks !== a.assignedTasks) return b.assignedTasks - a.assignedTasks;
+        if (b.completedTasks !== a.completedTasks) return b.completedTasks - a.completedTasks;
+        return a.agentName.localeCompare(b.agentName);
+      });
+
+      const activeAgentsCount = rawItems.filter((i) => i.active).length;
+      const usedAgentsCount = rawItems.filter((i) => i.usedInProject).length;
+      const workingAgentsCount = rawItems.filter((i) => i.status === 'working').length;
+      const filteredUsage = options?.activeOnly
+        ? rawItems.filter((i) => i.usedInProject)
+        : rawItems;
+
+      return {
+        projectId: project.projectId,
+        projectName: project.name,
+        projectType: project.projectType,
+        workspacePath: project.workspacePath,
+        workspaceAvailable: true,
+        currentPhase: project.currentPhase,
+        status: project.status,
+        overallProgressPercent,
+        totalTasks: tasks.length,
+        completedTasks: tasks.filter((t) => t.status === 'completed').length,
+        failedTasks: tasks.filter((t) => t.status === 'failed').length,
+        activeAgentsCount,
+        usedAgentsCount,
+        workingAgentsCount,
+        totalCatalogAgents: agentCatalog.length,
+        updatedAt: project.updatedAt,
+        agentUsage: filteredUsage,
+      };
+    });
+  }
+
   getDashboardSnapshot(workspacePath?: string): DashboardSnapshot {
     const projectsIndex = this.globalIndex.listProjects();
+    const projectUsage = this.getProjectAgentUsage();
     const resolved = this.resolveWorkspace(workspacePath);
     const quotaState = this.quotaGuard.load();
     const skillsReport = this.skillManager.getReport();
@@ -664,6 +839,7 @@ export class OrchestratorService {
       return {
         project: null,
         projectsIndex,
+        projectUsage,
         tasks: [],
         approvals: [],
         messages: [],
@@ -692,6 +868,7 @@ export class OrchestratorService {
     return {
       project: store.getProject(),
       projectsIndex,
+      projectUsage,
       tasks: store.getTasks(),
       approvals: store.getApprovals(),
       messages: store.getMessages(200),

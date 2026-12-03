@@ -288,4 +288,111 @@ describe('OrchestratorService integration', () => {
     assert.equal(svc.deleteAgent('crew-maya', workspaceDir), true);
     assert.equal(fs.existsSync(path.join(pluginRoot, 'agents', 'crew-maya.md')), false);
   });
+
+  it('tracks project-wise agent usage accurately across multiple workspaces', () => {
+    const wsA = path.join(tmpRoot, 'proj-alpha');
+    const wsB = path.join(tmpRoot, 'proj-beta');
+    fs.mkdirSync(wsA, { recursive: true });
+    fs.mkdirSync(wsB, { recursive: true });
+
+    const service = new OrchestratorService(dataDir);
+
+    // Project Alpha: backend API project using Sherlock, Data, and API
+    service.initProject({
+      workspacePath: wsA,
+      name: 'AlphaAPI',
+      idea: 'Headless billing microservice',
+      projectType: 'backend-api',
+    });
+    service.selectTeam({
+      workspacePath: wsA,
+      activeAgentIds: ['crew-sherlock', 'crew-data', 'crew-api'],
+    });
+    const tA1 = service.createTask({
+      workspacePath: wsA,
+      phase: 2,
+      title: 'Write API SRS',
+      description: 'Requirements doc',
+      assignedAgent: 'crew-sherlock',
+    });
+    service.updateTask({ workspacePath: wsA, taskId: tA1.task.id, status: 'completed' });
+    const tA2 = service.createTask({
+      workspacePath: wsA,
+      phase: 6,
+      title: 'Implement billing endpoints',
+      description: 'REST endpoints',
+      assignedAgent: 'crew-api',
+    });
+    service.updateTask({
+      workspacePath: wsA,
+      taskId: tA2.task.id,
+      status: 'in_progress',
+      progressPercent: 60,
+    });
+    service.postMessage({
+      workspacePath: wsA,
+      fromAgent: 'crew-atlas',
+      toAgent: 'crew-api',
+      subject: 'Endpoint spec',
+      body: 'Use idempotency keys',
+      kind: 'delegation',
+    });
+
+    // Project Beta: frontend UI project using Pixel and Frontend
+    service.initProject({
+      workspacePath: wsB,
+      name: 'BetaPortal',
+      idea: 'Analytics UI portal',
+      projectType: 'frontend-spa',
+    });
+    service.selectTeam({
+      workspacePath: wsB,
+      activeAgentIds: ['crew-pixel', 'crew-frontend'],
+    });
+    const tB1 = service.createTask({
+      workspacePath: wsB,
+      phase: 4,
+      title: 'Design system tokens',
+      description: 'Theme tokens',
+      assignedAgent: 'crew-pixel',
+    });
+    service.updateTask({ workspacePath: wsB, taskId: tB1.task.id, status: 'completed' });
+
+    const allUsage = service.getProjectAgentUsage();
+    assert.equal(allUsage.length, 2);
+
+    const alpha = allUsage.find((p) => p.projectName === 'AlphaAPI');
+    const beta = allUsage.find((p) => p.projectName === 'BetaPortal');
+    assert.ok(alpha);
+    assert.ok(beta);
+
+    assert.equal(alpha.totalTasks, 2);
+    assert.equal(alpha.completedTasks, 1);
+    assert.equal(alpha.activeAgentsCount, 4); // Atlas + Sherlock + Data + API
+    const alphaApi = alpha.agentUsage.find((a) => a.agentId === 'crew-api');
+    const alphaPixel = alpha.agentUsage.find((a) => a.agentId === 'crew-pixel');
+    assert.ok(alphaApi);
+    assert.ok(alphaPixel);
+    assert.equal(alphaApi.usedInProject, true);
+    assert.equal(alphaApi.status, 'working');
+    assert.equal(alphaApi.assignedTasks, 1);
+    assert.equal(alphaApi.inProgressTasks, 1);
+    assert.equal(alphaApi.workloadSharePercent, 50);
+    assert.deepEqual(alphaApi.phasesUsed, [6]);
+    assert.ok(alphaApi.messagesCount >= 1);
+    assert.equal(alphaPixel.usedInProject, false);
+
+    // activeOnly filter returns only agents used in that project
+    const betaActiveOnly = service.getProjectAgentUsage({ workspacePath: wsB, activeOnly: true });
+    assert.equal(betaActiveOnly.length, 1);
+    const betaAgentIds = betaActiveOnly[0].agentUsage.map((a) => a.agentId);
+    assert.ok(betaAgentIds.includes('crew-atlas'));
+    assert.ok(betaAgentIds.includes('crew-pixel'));
+    assert.ok(betaAgentIds.includes('crew-frontend'));
+    assert.equal(betaAgentIds.includes('crew-data'), false);
+
+    // Dashboard snapshot automatically includes projectUsage for all projects
+    const snapshot = service.getDashboardSnapshot(wsA);
+    assert.equal(snapshot.projectUsage?.length, 2);
+  });
 });

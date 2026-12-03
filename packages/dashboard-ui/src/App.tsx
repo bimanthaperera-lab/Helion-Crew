@@ -21,9 +21,10 @@ import { ActivityLog } from './components/ActivityLog.js';
 import { MemoryPanel } from './components/MemoryPanel.js';
 import { SkillsManagerPanel } from './components/SkillsManagerPanel.js';
 import { CreateAgentForm, type NewAgentPayload } from './components/CreateAgentForm.js';
+import { ProjectUsagePanel } from './components/ProjectUsagePanel.js';
 import brandLogo from './assets/logo.svg';
 
-type TabKey = 'overview' | 'agents' | 'approvals' | 'skills' | 'logs' | 'memory';
+type TabKey = 'overview' | 'projects' | 'agents' | 'approvals' | 'skills' | 'logs' | 'memory';
 
 const TEAM_ORDER: AgentTeam[] = [
   'management_analysis',
@@ -465,6 +466,28 @@ export const AppRoot: React.FC = () => {
     }
   };
 
+  const handleSelectProject = useCallback(
+    async (workspacePath: string, switchToOverview = false) => {
+      setSelectedWorkspace(workspacePath);
+      await refreshSnapshot(workspacePath);
+      if (switchToOverview) {
+        setActiveTab('overview');
+      }
+    },
+    [refreshSnapshot],
+  );
+
+  const handleInspectAgentInProject = useCallback(
+    async (workspacePath: string, agentId: string) => {
+      if (workspacePath && workspacePath !== selectedWorkspace) {
+        setSelectedWorkspace(workspacePath);
+        await refreshSnapshot(workspacePath);
+      }
+      setSelectedAgentId(agentId);
+    },
+    [selectedWorkspace, refreshSnapshot],
+  );
+
   const quota = useMemo(() => computeQuotaFallback(data), [data]);
   const catalog = useMemo(
     () => (data?.agentCatalog && data.agentCatalog.length > 0 ? data.agentCatalog : AGENT_CATALOG),
@@ -688,6 +711,12 @@ export const AppRoot: React.FC = () => {
           Crew ({catalog.length})
         </button>
         <button
+          className={`tab-btn ${activeTab === 'projects' ? 'active' : ''}`}
+          onClick={() => setActiveTab('projects')}
+        >
+          Project Usage ({data?.projectUsage?.length ?? data?.projectsIndex.length ?? 0})
+        </button>
+        <button
           className={`tab-btn ${activeTab === 'approvals' ? 'active' : ''}`}
           onClick={() => setActiveTab('approvals')}
         >
@@ -824,6 +853,20 @@ export const AppRoot: React.FC = () => {
             );
           })}
         </div>
+      )}
+
+      {activeTab === 'projects' && (
+        <ProjectUsagePanel
+          projects={data?.projectUsage ?? []}
+          agentCatalog={catalog}
+          selectedWorkspace={selectedWorkspace}
+          onSelectProject={(ws, switchToOverview) =>
+            void handleSelectProject(ws, switchToOverview)
+          }
+          onInspectAgentInProject={(ws, agentId) =>
+            void handleInspectAgentInProject(ws, agentId)
+          }
+        />
       )}
 
       {activeTab === 'approvals' && (

@@ -10,5 +10,5 @@ export interface QuotaSummaryPayload {
 
 export interface DashboardPayload extends DashboardSnapshot {
   quotaSummary?: QuotaSummaryPayload;
-  focusTab?: 'overview' | 'agents' | 'approvals' | 'skills' | 'logs' | 'memory';
+  focusTab?: 'overview' | 'projects' | 'agents' | 'approvals' | 'skills' | 'logs' | 'memory';
 }

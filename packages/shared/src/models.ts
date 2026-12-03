@@ -287,9 +287,53 @@ export function createPermissionPreset(profile: PermissionProfile): PermissionPr
   };
 }
 
+export interface ProjectAgentUsageItem {
+  agentId: string;
+  agentName: string;
+  agentRole: string;
+  team: string;
+  active: boolean;
+  usedInProject: boolean;
+  status: AgentRuntimeStatus;
+  assignedTasks: number;
+  inProgressTasks: number;
+  completedTasks: number;
+  failedTasks: number;
+  workloadSharePercent: number;
+  phasesUsed: number[];
+  messagesCount: number;
+  auditEventsCount: number;
+  assignedSkillsCount: number;
+  currentTaskTitle: string | null;
+  latestTaskTitle: string | null;
+  estimatedContextPercent: number | null;
+  lastActiveAt: string | null;
+}
+
+export interface ProjectUsageSummary {
+  projectId: string;
+  projectName: string;
+  projectType: string;
+  workspacePath: string;
+  workspaceAvailable: boolean;
+  currentPhase: number;
+  status: ProjectConfig['status'];
+  overallProgressPercent: number;
+  totalTasks: number;
+  completedTasks: number;
+  failedTasks: number;
+  activeAgentsCount: number;
+  usedAgentsCount: number;
+  workingAgentsCount: number;
+  totalCatalogAgents: number;
+  updatedAt: string;
+  agentUsage: ProjectAgentUsageItem[];
+}
+
 export interface DashboardSnapshot {
   project: ProjectConfig | null;
   projectsIndex: GlobalProjectEntry[];
+  projectUsage?: ProjectUsageSummary[];
   tasks: CrewTask[];
   approvals: ApprovalRequest[];
   messages: AgentMessage[];

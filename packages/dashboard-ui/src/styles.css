@@ -464,6 +464,83 @@ button.btn-primary {
   font-size: 12px;
 }
 
+.project-usage-card.selected-project-card {
+  border-color: var(--accent);
+}
+
+.project-usage-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.usage-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.usage-table th {
+  text-align: left;
+  padding: 7px 9px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-primary);
+  white-space: nowrap;
+}
+
+.usage-table td {
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--border-secondary);
+  vertical-align: middle;
+}
+
+.usage-row {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.usage-row:hover {
+  background: var(--bg-tertiary);
+}
+
+.usage-row.unused-row {
+  opacity: 0.58;
+}
+
+.phase-chip {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--accent-bg);
+  color: var(--accent);
+  border: 1px solid var(--border-secondary);
+}
+
+.matrix-used-cell {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.matrix-used-cell:hover {
+  background: var(--bg-tertiary);
+}
+
+.matrix-unused-cell {
+  opacity: 0.55;
+}
+
 .empty-state {
   text-align: center;
   padding: 28px 16px;

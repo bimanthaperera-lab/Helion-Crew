@@ -100,7 +100,7 @@ server.registerTool(
     inputSchema: {
       workspacePath: z.string().optional().describe('Optional workspace directory path; defaults to latest project.'),
       focusTab: z
-        .enum(['overview', 'agents', 'approvals', 'skills', 'logs', 'memory'])
+        .enum(['overview', 'projects', 'agents', 'approvals', 'skills', 'logs', 'memory'])
         .optional()
         .describe('Optional initial dashboard tab.'),
     },
@@ -752,6 +752,48 @@ server.registerTool(
     return jsonResult(
       `Registered agents (${agents.length}): ${agents.map((a) => `${a.name} (${a.id})`).join(', ')}`,
       { agents },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_project_agent_usage',
+  {
+    title: 'Get Project-Wise Agent Usage',
+    description:
+      'View how agents are utilized across each registered project (or a single workspace): active/used agents, assigned/completed/failed task counts, workload share %, phases contributed to, inter-agent messages, and current tasks.',
+    inputSchema: {
+      workspacePath: z
+        .string()
+        .optional()
+        .describe('Optional workspace directory path to inspect a single project; omit to view all projects.'),
+      activeOnly: z
+        .boolean()
+        .optional()
+        .default(true)
+        .describe('When true (default), lists only agents active/used in each project; set false to include standby agents.'),
+    },
+  },
+  async ({ workspacePath, activeOnly }) => {
+    const projects = service.getProjectAgentUsage({ workspacePath, activeOnly });
+    if (projects.length === 0) {
+      return jsonResult('No registered Helion Crew projects found yet.', { projects: [] });
+    }
+    const lines = projects.map((p) => {
+      const usedList = p.agentUsage
+        .filter((a) => a.usedInProject)
+        .map(
+          (a) =>
+            `${a.agentName} [${a.status}, tasks: ${a.completedTasks}/${a.assignedTasks}${
+              a.phasesUsed.length > 0 ? `, P${a.phasesUsed.join('/P')}` : ''
+            }]`,
+        )
+        .join(', ');
+      return `• ${p.projectName} (${p.projectType}, Phase ${p.currentPhase}/9, ${p.overallProgressPercent}% done, ${p.usedAgentsCount}/${p.totalCatalogAgents} agents used): ${usedList || 'None yet'}`;
+    });
+    return jsonResult(
+      `Project-wise agent usage (${projects.length} project${projects.length === 1 ? '' : 's'}):\n${lines.join('\n')}`,
+      { projects },
     );
   },
 );
