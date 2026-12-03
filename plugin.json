@@ -1,0 +1,18 @@
+{
+  "name": "helion-crew",
+  "displayName": "Helion Crew",
+  "version": "2.1.0",
+  "description": "Helion Crew — 10-core-agent AI software development crew with 9-phase lifecycle orchestration, project-wise agent usage analytics, GitHub skill manager, interactive dashboard, strict approval gates, and 5-hour quota guard.",
+  "author": {
+    "name": "Bimantha Perera",
+    "url": "https://github.com/bimanthaperera-lab"
+  },
+  "homepage": "https://github.com/bimanthaperera-lab/Helion-Crew",
+  "repository": "https://github.com/bimanthaperera-lab/Helion-Crew",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Start a new project with Atlas and the Helion Crew from my app idea",
+    "Open the Helion Crew monitoring dashboard to view project-wise agent usage",
+    "Resume our Helion Crew project from the last verified checkpoint"
+  ]
+}

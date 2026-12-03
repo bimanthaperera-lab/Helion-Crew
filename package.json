@@ -1,9 +1,9 @@
 {
-  "name": "ai-dev-crew-plugin",
-  "version": "1.0.0",
+  "name": "helion-crew-plugin",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
-  "description": "AI Software Development Crew — 24-agent Antigravity plugin led by Atlas with MCP orchestration, interactive dashboard, approval gates, isolated agent contexts, and 5-hour quota safe-stop.",
+  "description": "Helion Crew — 10-core-agent Google Antigravity plugin with MCP orchestration, project-wise agent usage dashboard, GitHub skill manager, approval gates, isolated agent contexts, and 5-hour quota safe-stop.",
   "workspaces": [
     "packages/shared",
     "packages/mcp-server",
@@ -13,7 +13,8 @@
     "build:shared": "npm --workspace=packages/shared run build",
     "build:server": "npm --workspace=packages/mcp-server run build",
     "build:ui": "npm --workspace=packages/dashboard-ui run build",
-    "build": "npm run build:shared && npm run build:server && npm run build:ui",
+    "package:plugin": "node scripts/package-plugin.mjs",
+    "build": "npm run build:shared && npm run build:server && npm run build:ui && npm run package:plugin",
     "typecheck": "npm --workspace=packages/shared run typecheck && npm --workspace=packages/mcp-server run typecheck && npm --workspace=packages/dashboard-ui run typecheck",
     "test:shared": "npm --workspace=packages/shared run test",
     "test:server": "npm --workspace=packages/mcp-server run test",

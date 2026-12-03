@@ -1,0 +1,50 @@
+{
+  "ai-dev-crew-guard": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node dist/hook-runner.mjs",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|invoke_subagent|run_workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node dist/hook-runner.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node dist/hook-runner.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node dist/hook-runner.mjs",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node dist/hook-runner.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}

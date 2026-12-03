@@ -4,7 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
-const installedDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'ai-dev-crew');
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const installedDir = process.env.AGY_SMOKE_DIR || path.resolve(__dirname, '..');
 const serverPath = path.join(installedDir, 'dist', 'server.mjs');
 const dashboardPath = path.join(installedDir, 'dist', 'dashboard.html');
 const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-dev-crew-smoke-'));

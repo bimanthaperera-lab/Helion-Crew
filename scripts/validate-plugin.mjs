@@ -149,4 +149,35 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log('Plugin validation passed (manifest, MCP config, hooks, rules, 10 core agents, 6 built-in skills).');
+// 6. Validate root Marketplace self-contained bundle when packaged
+const rootManifestPath = path.join(repoRoot, 'plugin.json');
+if (fs.existsSync(rootManifestPath)) {
+  const rootManifest = JSON.parse(fs.readFileSync(rootManifestPath, 'utf8'));
+  if (!/^[a-z0-9-]+$/.test(rootManifest.name || '')) {
+    errors.push(`Root plugin.json name must be lowercase kebab-case, got: ${rootManifest.name}`);
+  }
+  if (!rootManifest.author || !rootManifest.version || !rootManifest.displayName) {
+    errors.push('Root plugin.json should include displayName, version, and author for Marketplace');
+  }
+  for (const rel of [
+    'README.md',
+    'LICENSE',
+    'mcp_config.json',
+    'hooks.json',
+    'rules/AGENTS.md',
+    rootManifest.logo || 'assets/logo.svg',
+    'dist/server.mjs',
+    'dist/hook-runner.mjs',
+    'dist/dashboard.html',
+  ]) {
+    if (!fs.existsSync(path.join(repoRoot, rel))) {
+      errors.push(`Root Marketplace bundle missing required file: ${rel}`);
+    }
+  }
+  if (errors.length > 0) {
+    console.error('Root Marketplace bundle validation failed:\n' + errors.map((e) => ` - ${e}`).join('\n'));
+    process.exit(1);
+  }
+}
+
+console.log('Plugin validation passed (source assets + self-contained root Marketplace bundle, 10 core agents, 6 built-in skills, runtime dist).');

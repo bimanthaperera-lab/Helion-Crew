@@ -1,0 +1,52 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..');
+const assetsRoot = path.join(repoRoot, 'plugin-assets');
+
+function syncDirClean(src, dest) {
+  fs.rmSync(dest, { recursive: true, force: true });
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      syncDirClean(srcPath, destPath);
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+const serverBundle = path.join(repoRoot, 'packages', 'mcp-server', 'dist', 'server.mjs');
+const hookBundle = path.join(repoRoot, 'packages', 'mcp-server', 'dist', 'hook-runner.mjs');
+const uiBundle = path.join(repoRoot, 'packages', 'dashboard-ui', 'dist', 'dashboard.html');
+
+for (const required of [serverBundle, hookBundle, uiBundle]) {
+  if (!fs.existsSync(required)) {
+    console.error(`Missing build artifact: ${required}. Run "npm run build" first.`);
+    process.exit(1);
+  }
+}
+
+// 1. Sync top-level plugin manifest & config files to repo root
+for (const file of ['plugin.json', 'mcp_config.json', 'hooks.json']) {
+  fs.copyFileSync(path.join(assetsRoot, file), path.join(repoRoot, file));
+}
+
+// 2. Sync customization directories to repo root (keeping root README.md untouched)
+for (const dir of ['assets', 'agents', 'skills', 'rules']) {
+  syncDirClean(path.join(assetsRoot, dir), path.join(repoRoot, dir));
+}
+
+// 3. Stage pre-built runtime bundles into root dist/ for zero-build Marketplace / GitHub installs
+const rootDist = path.join(repoRoot, 'dist');
+fs.rmSync(rootDist, { recursive: true, force: true });
+fs.mkdirSync(rootDist, { recursive: true });
+fs.copyFileSync(serverBundle, path.join(rootDist, 'server.mjs'));
+fs.copyFileSync(hookBundle, path.join(rootDist, 'hook-runner.mjs'));
+fs.copyFileSync(uiBundle, path.join(rootDist, 'dashboard.html'));
+
+console.log('Packaged self-contained Marketplace plugin bundle at repository root.');

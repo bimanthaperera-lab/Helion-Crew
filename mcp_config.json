@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "helion": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/dist/server.mjs",
+        "--data-dir=${PLUGIN_DATA}",
+        "--plugin-root=${PLUGIN_ROOT}",
+        "--dashboard-html=${PLUGIN_ROOT}/dist/dashboard.html"
+      ]
+    }
+  }
+}

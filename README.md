@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="plugin-assets/assets/logo.svg" alt="Helion Crew Logo" width="140" />
+  <img src="assets/logo.svg" alt="Helion Crew Logo" width="140" />
 </p>
 
 # Helion Crew — Google Antigravity Plugin
@@ -121,11 +121,17 @@ Avoid repetitive message-by-message permission prompts by choosing your preferre
 - **Node.js 20+** (verified on Node.js 24) and **npm**
 - **Python 3.8+** (optional, for `run_workflow` parallel scripts)
 
-### Install Globally for All Projects
+### Option A: One-Command Install via Antigravity CLI (Recommended)
 
 ```bash
-git clone https://github.com/bimanthaperera-lab/AI-Dev-Crew-Plugin-for-Antigravity.git
-cd AI-Dev-Crew-Plugin-for-Antigravity
+agy plugin install https://github.com/bimanthaperera-lab/Helion-Crew
+```
+
+### Option B: Build & Install from Source
+
+```bash
+git clone https://github.com/bimanthaperera-lab/Helion-Crew.git
+cd Helion-Crew
 
 npm install
 npm run build
