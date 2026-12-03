@@ -226,6 +226,7 @@ export const GlobalProjectEntrySchema = z.object({
 });
 export type GlobalProjectEntry = z.infer<typeof GlobalProjectEntrySchema>;
 
+import type { AgentDefinition } from './agents.js';
 import type { SkillManagerReport } from './skills.js';
 
 export const PermissionProfileSchema = z.enum(['autonomous', 'essential', 'strict']);
@@ -300,4 +301,5 @@ export interface DashboardSnapshot {
   agentNotes: Record<string, string>;
   skillsReport?: SkillManagerReport;
   permissionPreferences?: PermissionPreferences;
+  agentCatalog?: AgentDefinition[];
 }

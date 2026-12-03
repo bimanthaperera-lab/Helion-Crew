@@ -1,52 +1,125 @@
-import React from 'react';
-import {
-  getAgentDefinition,
-  type AgentMessage,
-  type AgentState,
-  type AuditEvent,
-  type CrewTask,
+import React, { useEffect, useState } from 'react';
+import type {
+  AgentDefinition,
+  AgentMessage,
+  AgentState,
+  AuditEvent,
+  CrewTask,
 } from '@ai-dev-crew/shared';
 
 interface Props {
-  agentId: string;
+  agentDef: AgentDefinition;
   agentState: AgentState;
   tasks: CrewTask[];
   messages: AgentMessage[];
   auditLog: AuditEvent[];
   noteMarkdown: string;
+  busy: boolean;
+  onRename: (patch: { agentId: string; name: string; role: string; summary: string }) => void;
+  onDelete?: (agentId: string) => void;
   onClose: () => void;
 }
 
 export const AgentDetailDrawer: React.FC<Props> = ({
-  agentId,
+  agentDef,
   agentState,
   tasks,
   messages,
   auditLog,
   noteMarkdown,
+  busy,
+  onRename,
+  onDelete,
   onClose,
 }) => {
-  const def = getAgentDefinition(agentId);
-  if (!def) return null;
+  const [editing, setEditing] = useState(false);
+  const [nameInput, setNameInput] = useState(agentDef.name);
+  const [roleInput, setRoleInput] = useState(agentDef.role);
+  const [summaryInput, setSummaryInput] = useState(agentDef.summary);
 
-  const agentTasks = tasks.filter((t) => t.assignedAgent === agentId);
-  const agentMsgs = messages.filter((m) => m.fromAgent === agentId || m.toAgent === agentId).slice(-25).reverse();
-  const agentEvents = auditLog.filter((e) => e.agentId === agentId).slice(-25).reverse();
+  useEffect(() => {
+    setNameInput(agentDef.name);
+    setRoleInput(agentDef.role);
+    setSummaryInput(agentDef.summary);
+    setEditing(false);
+  }, [agentDef.id, agentDef.name, agentDef.role, agentDef.summary]);
+
+  const agentTasks = tasks.filter((t) => t.assignedAgent === agentDef.id);
+  const agentMsgs = messages
+    .filter((m) => m.fromAgent === agentDef.id || m.toAgent === agentDef.id)
+    .slice(-25)
+    .reverse();
+  const agentEvents = auditLog.filter((e) => e.agentId === agentDef.id).slice(-25).reverse();
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 16 }}>
-              {def.name} — {def.role}
+              {agentDef.name} — {agentDef.role}
             </h2>
             <div className="brand-sub">
-              {def.teamLabel} • <code>{def.id}</code>
+              {agentDef.teamLabel} • <code>{agentDef.id}</code>
+              {agentDef.isCustom && (
+                <>
+                  {' '}
+                  • <span className="badge idle">Custom</span>
+                </>
+              )}
             </div>
           </div>
-          <button onClick={onClose}>Close</button>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button onClick={() => setEditing((v) => !v)}>
+              {editing ? 'Cancel' : 'Rename / Edit'}
+            </button>
+            <button onClick={onClose}>Close</button>
+          </div>
         </div>
+
+        {editing && (
+          <div className="card" style={{ borderColor: 'var(--accent)' }}>
+            <div className="kpi-label" style={{ marginBottom: 8 }}>
+              Rename / Edit Agent Identity
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <input
+                placeholder="Display Name"
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+              />
+              <input
+                placeholder="Role Title"
+                value={roleInput}
+                onChange={(e) => setRoleInput(e.target.value)}
+              />
+              <textarea
+                rows={2}
+                placeholder="Summary"
+                value={summaryInput}
+                onChange={(e) => setSummaryInput(e.target.value)}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span className="brand-sub">ID stays <code>{agentDef.id}</code> so tasks &amp; skills stay linked.</span>
+                <button
+                  className="btn-primary"
+                  disabled={busy || !nameInput.trim() || !roleInput.trim()}
+                  onClick={() => {
+                    onRename({
+                      agentId: agentDef.id,
+                      name: nameInput.trim(),
+                      role: roleInput.trim(),
+                      summary: summaryInput.trim() || agentDef.summary,
+                    });
+                    setEditing(false);
+                  }}
+                >
+                  Save Changes
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="card">
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
@@ -58,18 +131,32 @@ export const AgentDetailDrawer: React.FC<Props> = ({
               <span className="badge">Est. Context: {agentState.estimatedContextPercent}%</span>
             )}
           </div>
-          <p style={{ margin: '0 0 8px 0', color: 'var(--text-secondary)' }}>{def.summary}</p>
+          <p style={{ margin: '0 0 8px 0', color: 'var(--text-secondary)' }}>{agentDef.summary}</p>
           <div style={{ fontSize: 11.5 }}>
-            <strong>Tools:</strong> {def.tools.join(', ')}
+            <strong>Tools:</strong> {agentDef.tools.join(', ')}
           </div>
-          {def.onDemandSkills.length > 0 && (
+          {agentDef.onDemandSkills.length > 0 && (
             <div style={{ fontSize: 11.5, marginTop: 4 }}>
-              <strong>On-Demand Skills:</strong> {def.onDemandSkills.join(', ')}
+              <strong>On-Demand Skills:</strong> {agentDef.onDemandSkills.join(', ')}
             </div>
           )}
           {agentState.lastConversationId && (
             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
               Isolated Session ID: <code>{agentState.lastConversationId}</code>
+            </div>
+          )}
+          {agentDef.isCustom && onDelete && (
+            <div style={{ marginTop: 10 }}>
+              <button
+                className="btn-reject"
+                disabled={busy}
+                onClick={() => {
+                  onDelete(agentDef.id);
+                  onClose();
+                }}
+              >
+                Delete Custom Agent
+              </button>
             </div>
           )}
         </div>
@@ -99,7 +186,7 @@ export const AgentDetailDrawer: React.FC<Props> = ({
         </div>
 
         <div className="card">
-          <h3 className="team-heading">Working Notes (.ai-dev-crew/notes/{agentId}.md)</h3>
+          <h3 className="team-heading">Working Notes (.ai-dev-crew/notes/{agentDef.id}.md)</h3>
           <div className="pre-box">{noteMarkdown || 'No working notes saved yet.'}</div>
         </div>
 

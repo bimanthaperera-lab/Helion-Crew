@@ -65,9 +65,11 @@ export function readJsonl<T>(filePath: string, limit = 500): T[] {
   }
 }
 
-export function createInitialAgentsMap(): Record<string, AgentState> {
+export function createInitialAgentsMap(
+  catalog: readonly { id: string; isCoordinator?: boolean }[] = AGENT_CATALOG,
+): Record<string, AgentState> {
   const map: Record<string, AgentState> = {};
-  for (const def of AGENT_CATALOG) {
+  for (const def of catalog) {
     map[def.id] = {
       id: def.id,
       active: Boolean(def.isCoordinator),

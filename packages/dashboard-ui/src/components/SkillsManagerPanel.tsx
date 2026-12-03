@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import {
   AGENT_CATALOG,
+  type AgentDefinition,
   type ImportedSkillRecord,
   type SkillManagerReport,
 } from '@ai-dev-crew/shared';
 
 interface Props {
   report: SkillManagerReport | undefined;
+  agentCatalog?: readonly AgentDefinition[];
   busy: boolean;
   onImportGitHub: (repoUrl: string, skillPaths?: string[]) => void;
   onToggleSkill: (skillId: string, enabled: boolean) => void;
@@ -24,6 +26,7 @@ const POPULAR_REPOS = [
 
 export const SkillsManagerPanel: React.FC<Props> = ({
   report,
+  agentCatalog,
   busy,
   onImportGitHub,
   onToggleSkill,
@@ -31,6 +34,7 @@ export const SkillsManagerPanel: React.FC<Props> = ({
   onUpdateSkill,
   onRemoveSkill,
 }) => {
+  const catalog = agentCatalog && agentCatalog.length > 0 ? agentCatalog : AGENT_CATALOG;
   const [repoUrl, setRepoUrl] = useState('');
   const [skillFilterInput, setSkillFilterInput] = useState('');
   const [compatFilter, setCompatFilter] = useState<
@@ -303,7 +307,7 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                     >
                       All Agents
                     </button>
-                    {AGENT_CATALOG.map((agent) => {
+                    {catalog.map((agent) => {
                       const active = skill.assignedAgents.includes(agent.id);
                       return (
                         <button

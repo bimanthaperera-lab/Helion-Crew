@@ -724,6 +724,106 @@ server.registerTool(
   },
 );
 
+const NativeToolEnum = z.enum([
+  'read_file',
+  'edit_file',
+  'write_file',
+  'run_command',
+  'manage_task',
+  'search_web',
+]);
+const AgentTeamEnum = z.enum([
+  'management_analysis',
+  'design',
+  'development',
+  'quality_ops',
+  'custom',
+]);
+
+server.registerTool(
+  'crew_agent_list',
+  {
+    title: 'List All Registered Crew Agents',
+    description: 'List all core and user-created custom agents with their current display names, roles, teams, and tools.',
+    inputSchema: {},
+  },
+  async () => {
+    const agents = service.listAgents();
+    return jsonResult(
+      `Registered agents (${agents.length}): ${agents.map((a) => `${a.name} (${a.id})`).join(', ')}`,
+      { agents },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_agent_create',
+  {
+    title: 'Create New Custom Specialist Agent',
+    description:
+      'Create a brand-new custom specialist agent, write its Antigravity agents/crew-*.md definition, and register it in the Crew Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      name: z.string().min(1).describe('Display name of the new agent (e.g. Nova, DataViz, MLBot)'),
+      role: z.string().min(1).describe('Specialist role title (e.g. AI/ML Engineer, Growth Marketer)'),
+      summary: z.string().min(1).describe('Core responsibilities and focus area'),
+      team: AgentTeamEnum.optional(),
+      tools: z.array(NativeToolEnum).optional(),
+      customInstructions: z.string().optional(),
+      activateInProject: z.boolean().optional(),
+    },
+  },
+  async (args) => {
+    const agent = service.createAgent(args);
+    return jsonResult(
+      `Created custom agent "${agent.name}" (${agent.role}) with ID ${agent.id}. Antigravity will discover agents/${agent.id}.md automatically.`,
+      { agent },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_agent_rename',
+  {
+    title: 'Rename or Edit Existing Agent',
+    description:
+      'Rename an existing core or custom agent (updating its display name, role, summary, or tools while preserving its stable ID and task history).',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string().describe('Agent ID such as crew-frontend or a custom crew-* ID'),
+      name: z.string().optional().describe('New display name'),
+      role: z.string().optional().describe('Optional updated role title'),
+      summary: z.string().optional().describe('Optional updated summary'),
+      team: AgentTeamEnum.optional(),
+      tools: z.array(NativeToolEnum).optional(),
+      customInstructions: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const agent = service.updateAgent(args);
+    return jsonResult(`Updated agent ${agent.id} -> "${agent.name}" (${agent.role}).`, { agent });
+  },
+);
+
+server.registerTool(
+  'crew_agent_delete',
+  {
+    title: 'Delete Custom Specialist Agent',
+    description: 'Delete a user-created custom specialist agent (the 10 built-in core agents are protected and can be renamed or kept inactive).',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string(),
+    },
+  },
+  async ({ workspacePath, agentId }) => {
+    const deleted = service.deleteAgent(agentId, workspacePath);
+    return jsonResult(
+      deleted ? `Deleted custom agent ${agentId}.` : `Agent ${agentId} was not found.`,
+      { agentId, deleted },
+    );
+  },
+);
+
 server.registerTool(
   'crew_skill_remove',
   {
@@ -953,6 +1053,73 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return jsonResult('Permissions updated', { permissionPreferences, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_agent_create',
+  {
+    title: 'UI Create Custom Agent',
+    description: 'App-only tool to create a new custom specialist agent from the Crew Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      name: z.string().min(1),
+      role: z.string().min(1),
+      summary: z.string().min(1),
+      team: AgentTeamEnum.optional(),
+      tools: z.array(NativeToolEnum).optional(),
+      customInstructions: z.string().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (args) => {
+    const agent = service.createAgent(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Agent created', { agent, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_agent_rename',
+  {
+    title: 'UI Rename or Edit Agent',
+    description: 'App-only tool to rename an agent (and optionally update role/summary) from the Crew Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string(),
+      name: z.string().optional(),
+      role: z.string().optional(),
+      summary: z.string().optional(),
+      tools: z.array(NativeToolEnum).optional(),
+      customInstructions: z.string().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (args) => {
+    const agent = service.updateAgent(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Agent updated', { agent, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_agent_delete',
+  {
+    title: 'UI Delete Custom Agent',
+    description: 'App-only tool to delete a user-created custom agent from the Crew Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, agentId }) => {
+    const deleted = service.deleteAgent(agentId, workspacePath);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return jsonResult('Agent deleted', { deleted, snapshot, quotaSummary });
   },
 );
 

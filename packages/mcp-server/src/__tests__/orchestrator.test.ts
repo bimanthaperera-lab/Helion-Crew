@@ -221,4 +221,61 @@ describe('OrchestratorService integration', () => {
     const reset = service.configureQuota({ resetWindowNow: true });
     assert.equal(reset.state.status, 'ok');
   });
+
+  it('creates custom agents, renames existing agents, writes agents/*.md, and protects core agents from deletion', () => {
+    const pluginRoot = path.join(tmpRoot, 'plugin');
+    fs.mkdirSync(path.join(pluginRoot, 'agents'), { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginRoot, 'agents', 'crew-pixel.md'),
+      '---\nname: crew-pixel\ndescription: "Pixel (UI/UX)"\nsubagent: true\nmainAgent: false\ntools: [read_file]\n---\n\n# Identity\nYou are **Pixel**, UI/UX Designer on the **AI Software Development Crew**, reporting to **Atlas**.\n',
+    );
+
+    const svc = new OrchestratorService(dataDir, pluginRoot);
+    svc.initProject({
+      workspacePath: workspaceDir,
+      name: 'CustomCrewApp',
+      idea: 'Test custom agents',
+      projectType: 'fullstack-web',
+    });
+
+    // Create a brand new custom agent
+    const custom = svc.createAgent({
+      workspacePath: workspaceDir,
+      name: 'Maya',
+      role: 'AI/ML Engineer',
+      team: 'custom',
+      summary: 'Builds LLM evaluation pipelines and RAG retrieval.',
+      tools: ['read_file', 'write_file', 'run_command'],
+    });
+    assert.equal(custom.id, 'crew-maya');
+    assert.equal(custom.isCustom, true);
+    assert.ok(fs.existsSync(path.join(pluginRoot, 'agents', 'crew-maya.md')));
+
+    // Rename an existing core agent (keeps stable ID crew-pixel)
+    const renamed = svc.updateAgent({
+      workspacePath: workspaceDir,
+      agentId: 'crew-pixel',
+      name: 'Aria',
+      role: 'Lead Product Designer',
+    });
+    assert.equal(renamed.id, 'crew-pixel');
+    assert.equal(renamed.name, 'Aria');
+    const pixelMd = fs.readFileSync(path.join(pluginRoot, 'agents', 'crew-pixel.md'), 'utf8');
+    assert.match(pixelMd, /You are \*\*Aria\*\*, Lead Product Designer/);
+
+    // Tasks can be assigned to the new custom agent
+    const { task } = svc.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Build RAG retriever',
+      description: 'Vector index retrieval',
+      assignedAgent: 'crew-maya',
+    });
+    assert.equal(task.assignedAgent, 'crew-maya');
+
+    // Built-in core agents cannot be deleted, while custom agents can
+    assert.throws(() => svc.deleteAgent('crew-pixel', workspaceDir), /cannot be deleted/);
+    assert.equal(svc.deleteAgent('crew-maya', workspaceDir), true);
+    assert.equal(fs.existsSync(path.join(pluginRoot, 'agents', 'crew-maya.md')), false);
+  });
 });

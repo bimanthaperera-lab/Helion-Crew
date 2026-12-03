@@ -20,6 +20,7 @@ import { ApprovalQueue } from './components/ApprovalQueue.js';
 import { ActivityLog } from './components/ActivityLog.js';
 import { MemoryPanel } from './components/MemoryPanel.js';
 import { SkillsManagerPanel } from './components/SkillsManagerPanel.js';
+import { CreateAgentForm, type NewAgentPayload } from './components/CreateAgentForm.js';
 
 type TabKey = 'overview' | 'agents' | 'approvals' | 'skills' | 'logs' | 'memory';
 
@@ -28,6 +29,7 @@ const TEAM_ORDER: AgentTeam[] = [
   'design',
   'development',
   'quality_ops',
+  'custom',
 ];
 
 function computeQuotaFallback(payload: DashboardPayload | null): QuotaSummaryPayload | null {
@@ -59,6 +61,7 @@ export const AppRoot: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [agentFilter, setAgentFilter] = useState<'all' | 'active' | 'inactive' | 'working' | 'error'>('all');
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [showCreateAgent, setShowCreateAgent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -370,6 +373,77 @@ export const AppRoot: React.FC = () => {
     }
   };
 
+  const handleCreateAgent = async (payload: NewAgentPayload) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_agent_create',
+        arguments: { workspacePath: selectedWorkspace || undefined, ...payload },
+      });
+      const body = res.structuredContent as
+        | { agent?: { id: string; name: string }; snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      setShowCreateAgent(false);
+      showToast(
+        `Created custom agent "${body?.agent?.name ?? payload.name}" (${body?.agent?.id ?? ''}).`,
+      );
+    } catch (err) {
+      showToast(`Failed to create agent: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRenameAgent = async (patch: {
+    agentId: string;
+    name: string;
+    role: string;
+    summary: string;
+  }) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_agent_rename',
+        arguments: { workspacePath: selectedWorkspace || undefined, ...patch },
+      });
+      const body = res.structuredContent as
+        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      showToast(`Renamed ${patch.agentId} to "${patch.name}".`);
+    } catch (err) {
+      showToast(`Rename failed: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteAgent = async (agentId: string) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_agent_delete',
+        arguments: { workspacePath: selectedWorkspace || undefined, agentId },
+      });
+      const body = res.structuredContent as
+        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      showToast(`Deleted custom agent ${agentId}.`);
+    } catch (err) {
+      showToast(`Delete failed: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleOpenFile = async (relativePath: string) => {
     const app = appRef.current;
     const ws = data?.project?.workspacePath;
@@ -390,6 +464,10 @@ export const AppRoot: React.FC = () => {
   };
 
   const quota = useMemo(() => computeQuotaFallback(data), [data]);
+  const catalog = useMemo(
+    () => (data?.agentCatalog && data.agentCatalog.length > 0 ? data.agentCatalog : AGENT_CATALOG),
+    [data?.agentCatalog],
+  );
   const project = data?.project ?? null;
   const tasks = data?.tasks ?? [];
   const approvals = data?.approvals ?? [];
@@ -469,7 +547,7 @@ export const AppRoot: React.FC = () => {
         <div className="card">
           <div className="kpi-label">Core Crew</div>
           <div className="kpi-value">
-            {activeAgentsCount} / {AGENT_CATALOG.length}
+            {activeAgentsCount} / {catalog.length}
           </div>
           <div className="kpi-meta">{workingAgentsCount} working now</div>
         </div>
@@ -605,7 +683,7 @@ export const AppRoot: React.FC = () => {
           className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
           onClick={() => setActiveTab('overview')}
         >
-          Core Crew ({AGENT_CATALOG.length})
+          Crew ({catalog.length})
         </button>
         <button
           className={`tab-btn ${activeTab === 'approvals' ? 'active' : ''}`}
@@ -636,20 +714,45 @@ export const AppRoot: React.FC = () => {
       {/* Tab Content */}
       {activeTab === 'overview' && (
         <div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-            {(['all', 'active', 'inactive', 'working', 'error'] as const).map((f) => (
-              <button
-                key={f}
-                className={`tab-btn ${agentFilter === f ? 'active' : ''}`}
-                onClick={() => setAgentFilter(f)}
-              >
-                Filter: {f}
-              </button>
-            ))}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+              marginBottom: 12,
+            }}
+          >
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(['all', 'active', 'inactive', 'working', 'error'] as const).map((f) => (
+                <button
+                  key={f}
+                  className={`tab-btn ${agentFilter === f ? 'active' : ''}`}
+                  onClick={() => setAgentFilter(f)}
+                >
+                  Filter: {f}
+                </button>
+              ))}
+            </div>
+            <button
+              className="btn-primary"
+              onClick={() => setShowCreateAgent((v) => !v)}
+            >
+              {showCreateAgent ? 'Close Form' : '+ Create Agent'}
+            </button>
           </div>
 
+          {showCreateAgent && (
+            <CreateAgentForm
+              busy={busy}
+              onCreate={(payload) => void handleCreateAgent(payload)}
+              onCancel={() => setShowCreateAgent(false)}
+            />
+          )}
+
           {TEAM_ORDER.map((teamKey) => {
-            const members = AGENT_CATALOG.filter((a) => {
+            const members = catalog.filter((a) => {
               if (a.team !== teamKey) return false;
               const st = project?.agents[a.id];
               if (!st) return agentFilter === 'all' || agentFilter === 'inactive';
@@ -735,6 +838,7 @@ export const AppRoot: React.FC = () => {
       {activeTab === 'skills' && (
         <SkillsManagerPanel
           report={data?.skillsReport}
+          agentCatalog={catalog}
           busy={busy}
           onImportGitHub={(repoUrl, skillPaths) => void handleImportGitHubSkills(repoUrl, skillPaths)}
           onToggleSkill={(skillId, enabled) => void handleToggleSkill(skillId, enabled)}
@@ -757,17 +861,38 @@ export const AppRoot: React.FC = () => {
         />
       )}
 
-      {selectedAgentId && project?.agents[selectedAgentId] && (
-        <AgentDetailDrawer
-          agentId={selectedAgentId}
-          agentState={project.agents[selectedAgentId]}
-          tasks={tasks}
-          messages={data?.messages ?? []}
-          auditLog={data?.auditLog ?? []}
-          noteMarkdown={data?.agentNotes[selectedAgentId] ?? ''}
-          onClose={() => setSelectedAgentId(null)}
-        />
-      )}
+      {selectedAgentId && (() => {
+        const def = catalog.find((a) => a.id === selectedAgentId);
+        if (!def) return null;
+        const st = project?.agents[selectedAgentId] ?? {
+          id: def.id,
+          active: Boolean(def.isCoordinator),
+          status: def.isCoordinator ? 'idle' : 'inactive',
+          currentTaskId: null,
+          currentTaskTitle: null,
+          progressPercent: 0,
+          completedTasks: 0,
+          failedTasks: 0,
+          lastConversationId: null,
+          estimatedContextPercent: null,
+          lastActiveAt: null,
+          lastNoteSummary: null,
+        };
+        return (
+          <AgentDetailDrawer
+            agentDef={def}
+            agentState={st}
+            tasks={tasks}
+            messages={data?.messages ?? []}
+            auditLog={data?.auditLog ?? []}
+            noteMarkdown={data?.agentNotes[selectedAgentId] ?? ''}
+            busy={busy}
+            onRename={(patch) => void handleRenameAgent(patch)}
+            onDelete={(id) => void handleDeleteAgent(id)}
+            onClose={() => setSelectedAgentId(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

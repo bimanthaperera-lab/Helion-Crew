@@ -74,13 +74,23 @@ export class SkillManager {
   readonly originalsRoot: string;
   readonly adaptedRoot: string;
   readonly pluginSkillsDir: string | null;
+  private readonly extraAgentCheck?: (agentId: string) => boolean;
 
-  constructor(dataDir: string, pluginRoot?: string | null) {
+  constructor(
+    dataDir: string,
+    pluginRoot?: string | null,
+    extraAgentCheck?: (agentId: string) => boolean,
+  ) {
     this.registryDir = path.join(path.resolve(dataDir), 'skills-registry');
     this.registryPath = path.join(this.registryDir, 'registry.json');
     this.originalsRoot = path.join(this.registryDir, 'originals');
     this.adaptedRoot = path.join(this.registryDir, 'adapted');
     this.pluginSkillsDir = pluginRoot ? path.join(path.resolve(pluginRoot), 'skills') : null;
+    this.extraAgentCheck = extraAgentCheck;
+  }
+
+  private isValidAgentId(id: string): boolean {
+    return id === 'all' || AGENT_ID_SET.has(id) || Boolean(this.extraAgentCheck?.(id));
   }
 
   private loadRegistry(): RegistryFile {
@@ -181,7 +191,7 @@ export class SkillManager {
       ...new Set(
         (params.assignToAgents ?? [])
           .map((a) => (a === 'all' ? 'all' : resolveAgentId(a)))
-          .filter((a) => a === 'all' || AGENT_ID_SET.has(a)),
+          .filter((a) => this.isValidAgentId(a)),
       ),
     ];
     const now = new Date().toISOString();
@@ -365,7 +375,7 @@ export class SkillManager {
 
     const normalizedIds = input.agentIds.map((id) => (id === 'all' ? 'all' : resolveAgentId(id)));
     for (const id of normalizedIds) {
-      if (id !== 'all' && !AGENT_ID_SET.has(id)) {
+      if (!this.isValidAgentId(id)) {
         throw new Error(`Unknown agent ID: ${id}`);
       }
     }

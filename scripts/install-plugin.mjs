@@ -37,13 +37,32 @@ for (const required of [serverBundle, hookBundle, uiBundle]) {
 // and so any previously enabled skills/ext-* directories are preserved.
 fs.mkdirSync(path.join(targetDir, 'dist'), { recursive: true });
 
-// Prune retired agent files from installed agents/ so exactly the active core agents are discovered.
+// Prune retired built-in agent files while preserving user-created custom agents from agents-registry.json.
 const installedAgentsDir = path.join(targetDir, 'agents');
 const sourceAgentsDir = path.join(repoRoot, 'plugin-assets', 'agents');
+const customAgentFiles = new Set();
+try {
+  const regPath = path.join(
+    os.homedir(),
+    '.gemini',
+    'antigravity',
+    'plugin_data',
+    'ai-dev-crew',
+    'agents-registry.json',
+  );
+  if (fs.existsSync(regPath)) {
+    const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+    for (const a of reg.agents || []) {
+      if (a.isCustom && a.id) customAgentFiles.add(`${a.id}.md`);
+    }
+  }
+} catch {
+  // ignore
+}
 if (fs.existsSync(installedAgentsDir)) {
   const validAgentFiles = new Set(fs.readdirSync(sourceAgentsDir));
   for (const existing of fs.readdirSync(installedAgentsDir)) {
-    if (!validAgentFiles.has(existing)) {
+    if (!validAgentFiles.has(existing) && !customAgentFiles.has(existing)) {
       fs.rmSync(path.join(installedAgentsDir, existing), { force: true });
     }
   }

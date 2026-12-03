@@ -2,7 +2,8 @@ export type AgentTeam =
   | 'management_analysis'
   | 'design'
   | 'development'
-  | 'quality_ops';
+  | 'quality_ops'
+  | 'custom';
 
 export type NativeTool =
   | 'read_file'
@@ -23,6 +24,8 @@ export interface AgentDefinition {
   onDemandSkills: string[];
   summary: string;
   isCoordinator?: boolean;
+  isCustom?: boolean;
+  customInstructions?: string;
 }
 
 export const TEAM_LABELS: Record<AgentTeam, string> = {
@@ -30,6 +33,7 @@ export const TEAM_LABELS: Record<AgentTeam, string> = {
   design: 'UI/UX & Prototyping',
   development: 'Core Engineering',
   quality_ops: 'QA, Security & DevOps',
+  custom: 'Custom Specialists',
 };
 
 export const AGENT_CATALOG: readonly AgentDefinition[] = [

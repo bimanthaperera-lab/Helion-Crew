@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import {
-  AGENT_ID_SET,
   LIFECYCLE_PHASES,
   resolveAgentId,
+  type AgentDefinition,
   type AgentMessage,
   type ApprovalGateType,
   type ApprovalRequest,
@@ -36,18 +36,27 @@ import { ContextCheckpointManager } from '../engine/context-monitor.js';
 import { QuotaGuard, type QuotaSummary } from '../engine/quota-guard.js';
 import { SkillManager } from '../skills/skill-manager.js';
 import { PreferencesStore } from '../engine/preferences-store.js';
+import {
+  AgentRegistryStore,
+  type CreateCustomAgentInput,
+  type UpdateAgentInput,
+} from '../engine/agent-registry.js';
 
 export class OrchestratorService {
   readonly globalIndex: GlobalIndexStore;
   readonly quotaGuard: QuotaGuard;
   readonly skillManager: SkillManager;
   readonly preferences: PreferencesStore;
+  readonly agentRegistry: AgentRegistryStore;
 
   constructor(readonly dataDir: string, readonly pluginRoot?: string | null) {
     this.globalIndex = new GlobalIndexStore(dataDir);
     this.quotaGuard = new QuotaGuard(dataDir);
-    this.skillManager = new SkillManager(dataDir, pluginRoot);
     this.preferences = new PreferencesStore(dataDir);
+    this.agentRegistry = new AgentRegistryStore(dataDir, pluginRoot);
+    this.skillManager = new SkillManager(dataDir, pluginRoot, (id) =>
+      this.agentRegistry.hasAgent(id),
+    );
   }
 
   resolveWorkspace(workspacePath?: string): string | null {
@@ -89,7 +98,7 @@ export class OrchestratorService {
       phaseStatus,
       status: 'active',
       rolloverMode: input.rolloverMode ?? 'pause_and_prompt',
-      agents: createInitialAgentsMap(),
+      agents: createInitialAgentsMap(this.agentRegistry.listAgents()),
       createdAt: now,
       updatedAt: now,
     };
@@ -116,8 +125,24 @@ export class OrchestratorService {
 
     const activeSet = new Set(['crew-atlas', ...input.activeAgentIds.map(resolveAgentId)]);
     for (const id of activeSet) {
-      if (!AGENT_ID_SET.has(id)) {
+      if (!this.agentRegistry.hasAgent(id)) {
         throw new Error(`Unknown agent ID: ${id}`);
+      }
+      if (!project.agents[id]) {
+        project.agents[id] = {
+          id,
+          active: true,
+          status: 'idle',
+          currentTaskId: null,
+          currentTaskTitle: null,
+          progressPercent: 0,
+          completedTasks: 0,
+          failedTasks: 0,
+          lastConversationId: null,
+          estimatedContextPercent: null,
+          lastActiveAt: null,
+          lastNoteSummary: null,
+        };
       }
     }
 
@@ -193,7 +218,7 @@ export class OrchestratorService {
     const project = store.getProject();
     if (!project) throw new Error('Project not initialized in workspace.');
     const resolvedAgent = resolveAgentId(input.assignedAgent);
-    if (!AGENT_ID_SET.has(resolvedAgent)) {
+    if (!this.agentRegistry.hasAgent(resolvedAgent)) {
       throw new Error(`Unknown agent ID: ${input.assignedAgent}`);
     }
 
@@ -336,7 +361,7 @@ export class OrchestratorService {
     const project = store.getProject();
     if (!project) throw new Error('Project not initialized in workspace.');
     const resolvedNewAgent = resolveAgentId(input.newAgentId);
-    if (!AGENT_ID_SET.has(resolvedNewAgent)) {
+    if (!this.agentRegistry.hasAgent(resolvedNewAgent)) {
       throw new Error(`Unknown agent ID: ${input.newAgentId}`);
     }
 
@@ -554,12 +579,86 @@ export class OrchestratorService {
     return this.preferences.update(input);
   }
 
+  listAgents(): AgentDefinition[] {
+    return this.agentRegistry.listAgents();
+  }
+
+  createAgent(
+    input: CreateCustomAgentInput & { workspacePath?: string; activateInProject?: boolean },
+  ): AgentDefinition {
+    const created = this.agentRegistry.createAgent(input);
+    const resolved = this.resolveWorkspace(input.workspacePath);
+    if (resolved) {
+      const store = new WorkspaceStore(resolved);
+      const project = store.getProject();
+      if (project) {
+        project.agents[created.id] = {
+          id: created.id,
+          active: input.activateInProject ?? true,
+          status: input.activateInProject === false ? 'inactive' : 'idle',
+          currentTaskId: null,
+          currentTaskTitle: null,
+          progressPercent: 0,
+          completedTasks: 0,
+          failedTasks: 0,
+          lastConversationId: null,
+          estimatedContextPercent: null,
+          lastActiveAt: null,
+          lastNoteSummary: null,
+        };
+        store.saveProject(project);
+        store.appendAudit({
+          category: 'lifecycle',
+          agentId: created.id,
+          summary: `Created custom agent "${created.name}" (${created.role}) [${created.id}]`,
+        });
+      }
+    }
+    return created;
+  }
+
+  updateAgent(input: UpdateAgentInput & { workspacePath?: string }): AgentDefinition {
+    const updated = this.agentRegistry.updateAgent(input);
+    const resolved = this.resolveWorkspace(input.workspacePath);
+    if (resolved) {
+      const store = new WorkspaceStore(resolved);
+      if (store.exists()) {
+        store.appendAudit({
+          category: 'lifecycle',
+          agentId: updated.id,
+          summary: `Updated agent "${updated.id}" -> ${updated.name} (${updated.role})`,
+        });
+      }
+    }
+    return updated;
+  }
+
+  deleteAgent(agentId: string, workspacePath?: string): boolean {
+    const deleted = this.agentRegistry.deleteAgent(agentId);
+    const resolved = this.resolveWorkspace(workspacePath);
+    if (deleted && resolved) {
+      const store = new WorkspaceStore(resolved);
+      const project = store.getProject();
+      if (project && project.agents[agentId]) {
+        delete project.agents[agentId];
+        store.saveProject(project);
+        store.appendAudit({
+          category: 'lifecycle',
+          agentId: 'crew-atlas',
+          summary: `Removed custom agent ${agentId}`,
+        });
+      }
+    }
+    return deleted;
+  }
+
   getDashboardSnapshot(workspacePath?: string): DashboardSnapshot {
     const projectsIndex = this.globalIndex.listProjects();
     const resolved = this.resolveWorkspace(workspacePath);
     const quotaState = this.quotaGuard.load();
     const skillsReport = this.skillManager.getReport();
     const permissionPreferences = this.preferences.load();
+    const agentCatalog = this.agentRegistry.listAgents();
 
     if (!resolved) {
       return {
@@ -585,6 +684,7 @@ export class OrchestratorService {
         agentNotes: {},
         skillsReport,
         permissionPreferences,
+        agentCatalog,
       };
     }
 
@@ -603,6 +703,7 @@ export class OrchestratorService {
       agentNotes: store.getAllAgentNotes(),
       skillsReport,
       permissionPreferences,
+      agentCatalog,
     };
   }
 }
