@@ -193,11 +193,11 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'flex-start',
-                  gap: 10,
+                  gap: 14,
                   flexWrap: 'wrap',
                 }}
               >
-                <div>
+                <div style={{ flex: '1 1 300px', minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <strong style={{ fontSize: 14 }}>{skill.displayName}</strong>
                     <span className={`badge ${badgeClass}`}>{skill.compatibility}</span>
@@ -222,7 +222,16 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                    flexShrink: 0,
+                    justifyContent: 'flex-end',
+                    marginLeft: 'auto',
+                  }}
+                >
                   <button
                     disabled={busy || skill.compatibility === 'incompatible'}
                     className={skill.enabled ? '' : 'btn-approve'}
