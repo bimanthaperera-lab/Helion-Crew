@@ -6,6 +6,16 @@ Provide a software project idea in any Antigravity workspace — Atlas selects o
 
 ---
 
+## Screenshots
+
+### Core Crew Monitoring Dashboard (10 Core Agents & 9-Phase Lifecycle)
+![AI Dev Crew Monitoring Dashboard — 10 Core Agents and 9-Phase Lifecycle](docs/screenshots/dashboard-core-crew.jpg)
+
+### Central Skills Manager (GitHub Import, Compatibility & Security Reports)
+![AI Dev Crew Skills Manager — GitHub Skill Import and Multi-Agent Assignment](docs/screenshots/dashboard-skills-manager.jpg)
+
+---
+
 ## Architecture Overview
 
 ```mermaid
