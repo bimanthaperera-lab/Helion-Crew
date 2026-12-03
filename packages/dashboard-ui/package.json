@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@ai-dev-crew/shared": "*",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
     "@modelcontextprotocol/ext-apps": "^1.0.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
