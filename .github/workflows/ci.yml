@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  verify:
-    name: Verify (${{ matrix.os }} / Node ${{ matrix.node }})
+  tests:
+    name: Unit & Integration Tests (${{ matrix.os }} / Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -42,14 +42,52 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build shared package (required for server tests)
+        run: npm run build:shared
+
+      - name: Run @ai-dev-crew/shared tests & verify zero failures
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:shared | tee shared-test.log
+          echo "### @ai-dev-crew/shared (${{ matrix.os }} / Node ${{ matrix.node }})" >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^# (tests|pass|fail|skipped)' shared-test.log | sed 's/^# /- /' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run @ai-dev-crew/mcp-server tests & verify zero failures
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:server | tee server-test.log
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### @ai-dev-crew/mcp-server (${{ matrix.os }} / Node ${{ matrix.node }})" >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^# (tests|pass|fail|skipped)' server-test.log | sed 's/^# /- /' >> "$GITHUB_STEP_SUMMARY"
+
+  build-and-verify:
+    name: Build, Typecheck & Plugin Smoke Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: Build packages & Marketplace bundle
         run: npm run build
 
       - name: Strict TypeScript typecheck
         run: npm run typecheck
-
-      - name: Run unit & integration tests
-        run: npm run test
 
       - name: Validate plugin manifest, agents, skills, hooks & root bundle
         run: npm run validate:plugin
