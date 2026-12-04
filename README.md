@@ -238,3 +238,15 @@ npm run install:plugin   # Deploy built bundle to ~/.gemini/config/plugins/ai-de
 ## License
 
 MIT License — see [LICENSE](LICENSE). Upstream GitHub skills imported via the Skill Manager retain their original licenses and untouched source files in `${PLUGIN_DATA}/skills-registry/originals/`.
+
+---
+
+## Contributors
+
+Thanks to everyone who has contributed to **Helion Crew**!
+
+<a href="https://github.com/bimanthaperera-lab/Helion-Crew/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=bimanthaperera-lab/Helion-Crew" alt="Helion Crew Contributors" />
+</a>
+
+Made with [contrib.rocks](https://contrib.rocks).
