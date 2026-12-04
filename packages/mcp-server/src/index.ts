@@ -114,7 +114,7 @@ server.registerTool(
     inputSchema: {
       workspacePath: z.string().optional().describe('Optional workspace directory path; defaults to latest project.'),
       focusTab: z
-        .enum(['overview', 'projects', 'agents', 'approvals', 'skills', 'logs', 'memory'])
+        .enum(['overview', 'projects', 'agents', 'approvals', 'skills', 'logs', 'memory', 'settings'])
         .optional()
         .describe('Optional initial dashboard tab.'),
     },

@@ -2,9 +2,9 @@
   <img src="assets/logo.svg" alt="Helion Crew Logo" width="140" />
 </p>
 
-# Helion Crew — Google Antigravity Plugin
+# Helion Crew — Google Antigravity Plugin (`v2.2.0`)
 
-A reusable, modular **AI Software Development Crew** plugin for **Google Antigravity** (formerly *AI Dev Crew*), coordinated by **Atlas (Project Manager)** with **10 Core Specialist Agents**, **5 Built-in On-Demand Specialist Skills**, a **GitHub Skill Import & Management System**, an interactive **MCP App Monitoring Dashboard**, strict **User Approval Gates**, **Isolated Per-Agent Context Windows**, and a **5-Hour Rolling Quota Safe-Stop Guard**.
+A reusable, token-lean **AI Software Development Crew** plugin for **Google Antigravity** (formerly *AI Dev Crew*), coordinated by **Atlas (Project Manager)** with **10 Core Specialist Agents**, **5 Built-in On-Demand Specialist Skills**, a **GitHub Skill Import & Non-Destructive Slimming System**, **Per-Task Nov 2026 Model Routing**, an essentials-first **MCP App Monitoring Dashboard** with a dedicated **Settings Page** & **4 Switchable Themes**, strict **User Approval Gates**, **Isolated Per-Agent Context Windows**, and a **5-Hour Rolling Quota Safe-Stop Guard**.
 
 Provide a software project idea in any Antigravity workspace — Atlas selects only the specialists needed, coordinates tasks in parallel and sequence across a 9-phase lifecycle, verifies deliverables, requests approvals at critical checkpoints, and guides the project from idea to deployment and documentation.
 
@@ -37,14 +37,15 @@ flowchart TD
 
     subgraph CoreEngine["Orchestrator Engine (packages/mcp-server)"]
         DAG["DAG Task Scheduler & Retry/Reassignment"]
+        Router["Token Optimizer & Nov 2026 Model Router"]
         Approval["Approval State Machine (Immutable Rejections)"]
-        SkillMgr["GitHub Skill Importer & Security Scanner"]
+        SkillMgr["GitHub Skill Importer, Security Scanner & Slimmer"]
         Memory["Persistent Memory, Context Monitor & Checkpoints"]
         Quota["5-Hour Quota Watchdog & Auto-Safe-Stop"]
     end
 
     Server --- CoreEngine
-    Server <--> Dashboard["Interactive MCP App Dashboard (Side Pane & Global Sidebar)"]
+    Server <--> Dashboard["Interactive MCP App Dashboard + Settings Page (Side Pane & Global Sidebar)"]
     Hooks["Lifecycle Hooks (hooks.json -> hook-runner.mjs)"] -->|"PreToolUse / PreInvocation / SessionStart / Stop"| CoreEngine
 ```
 
@@ -84,28 +85,45 @@ Loaded progressively only when relevant (zero permanent context bloat):
 ### 1. 9-Phase Software Development Lifecycle
 1. **Idea Analysis** → 2. **Requirements Engineering** *(Approval Gate)* → 3. **System Architecture** *(Tech Stack, Architecture & DB Approval Gates)* → 4. **UI/UX Design** *(Design Approval Gate; auto-skipped for headless/CLI apps)* → 5. **Development Planning** *(DAG Task Breakdown)* → 6. **Implementation** *(Parallel isolated subagents/workflows)* → 7. **Testing & Review** → 8. **Deployment** *(Mandatory Production Approval Gate)* → 9. **Documentation**.
 
-### 2. Interactive Agent Monitoring Dashboard (MCP App)
-Bundled as a single self-contained HTML MCP App (`ui://ai-dev-crew/dashboard.html`) accessible from both Antigravity's **Side Pane (`+` → Crew Dashboard)** and **Left Sidebar (`AI Dev Crew`)**:
-- **Core Crew Roster & Individual Agent Detail Drawer** (status, active task, progress %, completed/failed counts, tools, working notes, messages, and activity logs).
-- **Project-Wise Agent Usage Tab (`By Project` & `Agent × Project Matrix`)**: Inspect how specialists are utilized across every project/workspace — active vs. standby agents, assigned/completed/failed task counts, workload share %, lifecycle phases contributed to (`P1–P9`), inter-agent message/audit counts, and cross-project utilization matrix (also queryable in chat via `crew_project_agent_usage`).
-- **Interactive Approvals Queue** (Action, Rationale, Requesting Agent, Expected Impact, and Approve/Reject controls; rejections are immutable and never bypassed).
-- **Skills Manager Tab** (import from GitHub, view compatibility/security/adaptation reports, enable/disable skills, update versions, assign to individual or multiple agents).
-- **Activity & Audit Log**, **Memory & Checkpoints**, **Estimated Context Health**, and **5-Hour Quota Guard** controls.
+### 2. Interactive Agent Monitoring Dashboard & Dedicated Settings Page (MCP App)
+Bundled as a single self-contained HTML MCP App (`ui://ai-dev-crew/dashboard.html`) accessible from both Antigravity's **Side Pane (`+` → Helion Crew)** and **Left Sidebar (`Helion Crew`)**:
+- **Essentials-First Main Dashboard**: Minimal header (**Workspace Switcher**, **Refresh**, **Settings `⚙️`**), **Unified Telemetry Strip** (Active Crew, Overall Progress, Pending Approvals, Failed Tasks), live **Context Health** & **5-Hour Quota** meters, **9-Phase Lifecycle Pipeline**, and **6 Operational Tabs** with pagination across all high-volume views:
+  - **Crew Roster & Agent Detail Drawer** (live status rails, per-task model badge, progress shimmer, working notes, messages, audit trail, custom agent creation/renaming).
+  - **Project-Wise Agent Usage (`By Project` & `Agent × Project Matrix`)** (also queryable in chat via `crew_project_agent_usage`).
+  - **Approvals Queue** (active profile bar with shortcut to Settings, pending approval cards with Rationale/Impact/Approve/Reject, and paginated immutable decision history).
+  - **Skills Manager** (GitHub import, compatibility & security reports, enable/disable, per-skill slim/restore, project stack sync, and multi-agent assignment).
+  - **Activity & Audit Log** and **Memory & Verified Checkpoints**.
+- **Dedicated Settings Page (`⚙️`)** with section filter pills (`All Settings`, `Appearance`, `Tokens & Models`, `Permissions`, `Context & Quota`):
+  - **4 Switchable Color Themes** (persisted via `localStorage` + `crew_ui_set_theme`): **Helion Midnight** *(Default — `#080D1B` / `#101A30` / `#087BFF` / `#00D9FF` / `#8B5CF6`)*, **Helion Daylight**, **Graphite Slate**, and **Antigravity Host (Auto)**.
+  - **Token Optimizer & Model Routing**: Live estimated token footprint strip, one-click `Slim All Skills (<=3 KB)` / `Restore Full Guides` / `Sync Stack Skills` / `Restore Auto-Pruned`, efficiency presets, routing policy selector, granular toggles, and summary word caps (`140` / `180` / `300`).
+  - **Safety & Permission Gates**: Profile presets (`essential`, `autonomous`, `strict`) + 7 per-category approval checkboxes.
+  - **Context Rollover & 5-Hour Quota Guard**: Rollover mode toggle (`Pause + /compact` vs `Auto New Chat`), customizable `Soft Warning` / `Hard Auto-Stop` minute thresholds, and `Sync / Reset 5h Window`.
 
-### 3. GitHub Skill Import & Management System
+### 3. Token Optimization & Nov 2026 Per-Task Model Routing
+Designed to dramatically reduce per-turn token overhead and stretch Antigravity's 5-hour usage window without sacrificing code quality:
+- **Efficiency Presets** (`crew_set_token_settings` / Settings Page): **`balanced` *(Default)***, **`economy`** (maximum token savings + Fast-Track phase merging), and **`max_quality`** (disables compression & routing).
+- **Per-Task Model Routing (Nov 2026 Antigravity Lineup)**:
+  - **`task_adaptive` *(Default)***: Scores each task (`trivial`, `standard`, `complex`, `critical`) and offloads routine scaffolding/docs/tests to **Gemini 4 Hydrogen** while keeping complex architecture, debugging, and security reviews on your selected **Gemini 4 Neon / Gemini 4 Carbon / Claude Sonnet or Opus 5.5** model.
+  - **`user_selected`**: Locks 100% of subagents and tasks to your chosen Antigravity model (`inherit`) with zero automatic switching.
+- **Non-Destructive Skill Slimming & Stack Auto-Pruning**:
+  - `crew_skill_slim` distills large imported `SKILL.md` files to `<= 3 KB` quick-reference sheets while preserving the complete original guide in `references/full-guide.md` (reversible anytime).
+  - `crew_sync_project_skills` automatically mutes imported skills unrelated to the active project type (e.g., muting DB/backend skills on frontend-only apps) and restores them on demand.
+- **Compact MCP Replies & Hook Deduplication**: Model-facing MCP tool outputs stay concise by default (while Dashboard UI receives full structured snapshots), and `PreInvocation` context warnings fire once per severity level per conversation.
+
+### 4. GitHub Skill Import & Management System
 Import reusable skills (including **Claude Code `SKILL.md`** repositories) safely into Antigravity:
 - Preserves untouched originals in `${PLUGIN_DATA}/skills-registry/originals/` and builds an **Antigravity Compatibility Layer** in `adapted/`.
 - Never silently drops unsupported Claude frontmatter/tools/placeholders and **never blindly copies Claude hooks/configs** (`hooks.json`, `settings.json`, `.claude-plugin/`).
 - Scans all imported scripts and dependency manifests for RCE, secret leaks, obfuscation, exfiltration, and npm install hooks.
 - Categorizes every skill into **Compatible**, **Partially Compatible**, or **Incompatible** (blocking incompatible/critical-risk skills from enabling), detects duplicates by ID and SHA-256 content hash, and requires explicit user approval (`skill_script_execution`) before running any imported script.
 
-### 4. Context Isolation, Rollover & 5-Hour Quota Watchdog (`QuotaGuard`)
+### 5. Context Isolation, Rollover & 5-Hour Quota Watchdog (`QuotaGuard`)
 - Every specialist executes in an isolated subagent context window with working notes persisted in `<workspace>/.ai-dev-crew/notes/`.
 - Tracks estimated context load from transcript size and step counts (never falsely claiming native compaction), saves verified checkpoints (`.ai-dev-crew/handoff-brief.md`), and supports both **Safe Pause + `/compact` Prompt** (default) and **Auto New Conversation Rollover**.
-- **5-Hour Quota Safe-Stop**: Tracks a persistent rolling 5-hour usage window + real-time rate-limit / `MAX_TOKEN_BUDGET_EXCEEDED` / HTTP 429 hook signals. When approaching the stop buffer (default `4h 40m`), hooks block new subagents, save a verified checkpoint with the safe resume timestamp, and halt cleanly.
+- **5-Hour Quota Safe-Stop**: Tracks a persistent rolling 5-hour usage window + real-time rate-limit / `MAX_TOKEN_BUDGET_EXCEEDED` / HTTP 429 hook signals. When approaching the configurable stop buffer (default `4h 40m`), hooks block new subagents, save a verified checkpoint with the safe resume timestamp, and halt cleanly.
 
-### 5. User-Selectable Permission Profiles & Safety Hooks (`hooks.json`)
-Avoid repetitive message-by-message permission prompts by choosing your preferred profile in the **Crew Dashboard** header / **Approvals** tab (or via `crew_set_permissions`):
+### 6. User-Selectable Permission Profiles & Safety Hooks (`hooks.json`)
+Avoid repetitive message-by-message permission prompts by choosing your preferred profile in **Settings (`⚙️`) → Safety & Permission Gates** (or via `crew_set_permissions`):
 - **`essential` *(Default)***: Zero nagging on normal file overwrites or routine phase transitions — prompts **only** for critical actions (production deploys, sensitive `.env`/`.key` files, destructive Git ops, risky global installs, imported skill scripts).
 - **`autonomous`**: Smooth end-to-end execution across Phases 1–9 — prompts **only** on production deployment, destructive Git ops, and sensitive files.
 - **`strict`**: Full checkpoint governance across every phase gate and file overwrite.
@@ -160,7 +178,7 @@ npm run import:skills
    ```text
    Start a new project with Atlas and the AI Dev Crew: build a SaaS invoice tracker for freelancers.
    ```
-3. Open **Crew Dashboard** from the side pane **`+`** menu or left sidebar **AI Dev Crew** icon to monitor agents, resolve approval checkpoints, manage skills, and track the 5-hour quota guard.
+3. Open **Helion Crew Dashboard** from the side pane **`+`** menu or left sidebar **Helion Crew** icon to monitor agents, resolve approval checkpoints, manage skills, and click the **`⚙️` Settings** button to customize themes, token optimization, model routing, permission gates, and 5-hour quota thresholds.
 
 ---
 
@@ -168,31 +186,34 @@ npm run import:skills
 
 ```text
 ├── packages/
-│   ├── shared/              # Shared TypeScript types, Zod schemas, 10-agent catalog & safety rules
-│   ├── mcp-server/          # Stdio MCP orchestrator server, DAG, approvals, Skill Manager & hook runner
-│   └── dashboard-ui/        # React + TypeScript single-file MCP App Dashboard (Vite)
+│   ├── shared/              # Shared TypeScript types, Zod schemas, 10-agent catalog, Nov 2026 model tiers & safety rules
+│   ├── mcp-server/          # Stdio MCP orchestrator server (56 tools), DAG, approvals, Skill Manager/Slimmer & hook runner
+│   └── dashboard-ui/        # React + TypeScript single-file MCP App Dashboard, Settings Page & 4-theme CSS (Vite)
 ├── plugin-assets/
-│   ├── plugin.json          # Antigravity plugin manifest
+│   ├── plugin.json          # Antigravity plugin manifest (v2.2.0)
 │   ├── mcp_config.json      # Stdio MCP server declaration (${PLUGIN_ROOT}, ${PLUGIN_DATA})
 │   ├── hooks.json           # Lifecycle safety, audit, context & 5h quota hooks
-│   ├── rules/AGENTS.md      # Concise always-on crew guardrails
+│   ├── rules/AGENTS.md      # Token-lean always-on crew guardrails
 │   ├── agents/crew-*.md     # 10 core specialist agent definitions
 │   └── skills/              # atlas-orchestrator + 5 built-in on-demand specialist skills
 ├── scripts/
+│   ├── package-plugin.mjs   # Packages self-contained root Marketplace plugin bundle
 │   ├── install-plugin.mjs   # Deploys compiled plugin to ~/.gemini/config/plugins/ai-dev-crew
 │   ├── validate-plugin.mjs  # Validates manifest, hooks, rules, 10 agents & 6 built-in skills
-│   ├── smoke-test-mcp.mjs   # End-to-end JSON-RPC Stdio MCP server verification
-│   └── import-curated-skills.mjs # Optional curated GitHub skills importer
+│   ├── smoke-test-mcp.mjs   # End-to-end JSON-RPC Stdio MCP server verification (56 tools)
+│   ├── import-curated-skills.mjs  # Optional curated GitHub skills importer
+│   └── slim-installed-skills.mjs  # Non-destructively slims installed imported skills to <=3 KB
 └── archive/                 # Verbatim v1 24-agent backup & built-in skills backup
 ```
 
 ## Development Scripts
 
 ```bash
-npm run build            # Build shared, MCP server + hook runner, and single-file Dashboard UI
+npm run build            # Build shared, MCP server + hook runner, single-file Dashboard UI & root bundle
 npm run typecheck        # Strict TypeScript check across all 3 workspaces
-npm run test             # Run all 18 unit & integration tests
+npm run test             # Run all 26 unit & integration tests (4 shared + 22 mcp-server)
 npm run validate:plugin  # Validate Antigravity plugin manifest, hooks, rules, 10 agents & 6 skills
+node scripts/smoke-test-mcp.mjs  # Verify Stdio MCP server (56 tools) & dashboard HTML resource
 npm run install:plugin   # Deploy built bundle to ~/.gemini/config/plugins/ai-dev-crew
 ```
 

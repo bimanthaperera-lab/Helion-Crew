@@ -3,8 +3,8 @@ import {
   getAgentDefinition,
   type ApprovalRequest,
   type PermissionPreferences,
-  type PermissionProfile,
 } from '@ai-dev-crew/shared';
+import { IconSettings, IconShieldCheck } from './Icons.js';
 import { Pagination } from './Pagination.js';
 
 interface Props {
@@ -13,7 +13,7 @@ interface Props {
   busy: boolean;
   canNotifyChat: boolean;
   onResolve: (approvalId: string, decision: 'approved' | 'rejected', comment: string) => void;
-  onUpdatePermissions: (patch: Partial<PermissionPreferences> & { profile?: PermissionProfile }) => void;
+  onOpenSettings?: () => void;
 }
 
 export const ApprovalQueue: React.FC<Props> = ({
@@ -22,7 +22,7 @@ export const ApprovalQueue: React.FC<Props> = ({
   busy,
   canNotifyChat,
   onResolve,
-  onUpdatePermissions,
+  onOpenSettings,
 }) => {
   const [comments, setComments] = useState<Record<string, string>>({});
   const [historyPage, setHistoryPage] = useState(1);
@@ -39,81 +39,23 @@ export const ApprovalQueue: React.FC<Props> = ({
 
   return (
     <div>
-      {/* Permission Profile & Granular Preference Controls */}
+      {/* Compact Active Permission Summary Bar (Full Config in Settings) */}
       {preferences && (
-        <div className="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <div>
-              <h3 className="team-heading" style={{ margin: 0 }}>
-                Permission Preferences (Avoid Repeated Prompts)
-              </h3>
-              <div className="brand-sub">
-                Choose when the crew asks for permission. Catastrophic commands &amp; secret leaks are always blocked.
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {(
-                [
-                  ['essential', 'Essential Only (Recommended)'],
-                  ['autonomous', 'Autonomous (Deploy-Only)'],
-                  ['strict', 'Strict Checkpoints'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  disabled={busy}
-                  className={preferences.profile === key ? 'btn-primary' : ''}
-                  onClick={() => onUpdatePermissions({ profile: key })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+        <div className="compact-status-bar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <IconShieldCheck size={15} className="accent-icon" />
+            <span style={{ fontWeight: 600, fontSize: 12.5 }}>Permission profile:</span>
+            <span className="badge idle">{preferences.profile}</span>
+            <span className="brand-sub">
+              Catastrophic commands &amp; hardcoded secret writes remain permanently blocked.
+            </span>
           </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-              gap: 6,
-              marginTop: 10,
-              fontSize: 12,
-            }}
-          >
-            {(
-              [
-                ['confirmProductionDeploy', 'Production Deployments'],
-                ['confirmSensitiveFiles', 'Sensitive Files (.env, .key)'],
-                ['confirmDestructiveGit', 'Destructive Git (reset --hard)'],
-                ['confirmImportedSkillScripts', 'Imported Skill Scripts'],
-                ['confirmRiskyDependencies', 'Risky Global Installs'],
-                ['confirmPhaseCheckpoints', 'Every Phase Transition'],
-                ['confirmFileOverwrites', 'Existing File Overwrites'],
-              ] as const
-            ).map(([field, label]) => (
-              <label
-                key={field}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 6px',
-                  borderRadius: 6,
-                  background: 'var(--bg-primary)',
-                  border: '1px solid var(--border-secondary)',
-                  cursor: 'pointer',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={preferences[field]}
-                  disabled={busy}
-                  onChange={(e) => onUpdatePermissions({ [field]: e.target.checked })}
-                />
-                <span>{label}</span>
-              </label>
-            ))}
-          </div>
+          {onOpenSettings && (
+            <button type="button" className="btn-with-icon" onClick={onOpenSettings}>
+              <IconSettings size={13} />
+              <span>Configure in Settings</span>
+            </button>
+          )}
         </div>
       )}
       {!canNotifyChat && pending.length > 0 && (

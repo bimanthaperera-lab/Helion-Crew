@@ -26,6 +26,7 @@ import { MemoryPanel } from './components/MemoryPanel.js';
 import { SkillsManagerPanel } from './components/SkillsManagerPanel.js';
 import { CreateAgentForm, type NewAgentPayload } from './components/CreateAgentForm.js';
 import { ProjectUsagePanel } from './components/ProjectUsagePanel.js';
+import { SettingsPanel } from './components/SettingsPanel.js';
 import {
   AgentRoleIcon,
   IconActivity,
@@ -36,17 +37,15 @@ import {
   IconFolderKanban,
   IconGauge,
   IconLayers,
-  IconMinimize,
-  IconPalette,
   IconPlus,
   IconRefresh,
+  IconSettings,
   IconShieldAlert,
   IconShieldCheck,
   IconSparkles,
   IconTerminal,
   IconUsers,
   IconX,
-  IconZap,
 } from './components/Icons.js';
 import brandLogo from './assets/logo.svg';
 
@@ -90,6 +89,7 @@ export const AppRoot: React.FC = () => {
   const [agentFilter, setAgentFilter] = useState<'all' | 'active' | 'inactive' | 'working' | 'error'>('all');
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [showCreateAgent, setShowCreateAgent] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [theme, setTheme] = useState<DashboardTheme>(() => {
@@ -189,7 +189,10 @@ export const AppRoot: React.FC = () => {
         if (structured.project?.workspacePath) {
           setSelectedWorkspace(structured.project.workspacePath);
         }
-        if (structured.focusTab) {
+        if (structured.focusTab === 'settings') {
+          setShowSettings(true);
+        } else if (structured.focusTab) {
+          setShowSettings(false);
           setActiveTab(structured.focusTab);
         }
       }
@@ -271,7 +274,11 @@ export const AppRoot: React.FC = () => {
     }
   };
 
-  const handleResetQuota = async () => {
+  const handleUpdateQuota = async (patch: {
+    resetWindowNow?: boolean;
+    softWarningMinutes?: number;
+    hardStopMinutes?: number;
+  }) => {
     const app = appRef.current;
     if (!app) return;
     setBusy(true);
@@ -280,14 +287,20 @@ export const AppRoot: React.FC = () => {
         name: 'crew_ui_update_quota',
         arguments: {
           workspacePath: selectedWorkspace || undefined,
-          resetWindowNow: true,
+          ...patch,
         },
       });
       const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
       if (body?.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
-      showToast('5-hour rolling quota window synced & reset to 0m.');
+      if (patch.resetWindowNow) {
+        showToast('5-hour rolling quota window synced & reset to 0m.');
+      } else {
+        showToast('5-hour quota warning & safe-stop thresholds saved.');
+      }
+    } catch (err) {
+      showToast(`Quota update failed: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -460,6 +473,11 @@ export const AppRoot: React.FC = () => {
   const handleUpdateTokenSettings = async (patch: {
     mode?: TokenEfficiencyMode;
     modelRouting?: ModelRoutingPolicy;
+    compactSkillBodies?: boolean;
+    autoPruneProjectSkills?: boolean;
+    compactMcpResponses?: boolean;
+    mergeLightweightPhases?: boolean;
+    maxSubagentSummaryWords?: number;
   }) => {
     const app = appRef.current;
     if (!app) return;
@@ -481,6 +499,8 @@ export const AppRoot: React.FC = () => {
             ? 'Per-task dynamic model routing enabled (Gemini 4 Hydrogen + Selected Frontier).'
             : 'Locked all tasks to your selected Antigravity model (inherit).',
         );
+      } else {
+        showToast('Token optimization settings updated.');
       }
     } catch (err) {
       showToast(`Token settings error: ${String(err)}`);
@@ -678,10 +698,11 @@ export const AppRoot: React.FC = () => {
           tasks.length,
       )
     : 0;
+  const hasAutoPrunedSkills = (data?.tokenSavings?.autoPrunedSkillsCount ?? 0) > 0;
 
   return (
     <div className="app-shell">
-      {/* Header Command Bar */}
+      {/* Header Command Bar — Minimal Operational Essentials */}
       <div className="header-bar">
         <div className="brand-title">
           <div className="brand-logo-wrap">
@@ -702,66 +723,9 @@ export const AppRoot: React.FC = () => {
         </div>
 
         <div className="header-controls">
-          <div className="theme-picker" title="Dashboard Color Theme">
-            <IconPalette size={13} />
-            <select
-              aria-label="Dashboard Theme"
-              value={theme}
-              onChange={(e) => void handleThemeChange(e.target.value as DashboardTheme)}
-            >
-              <option value="helion-midnight">Theme: Helion Midnight</option>
-              <option value="helion-light">Theme: Helion Daylight</option>
-              <option value="graphite-slate">Theme: Graphite Slate</option>
-              <option value="host">Theme: Antigravity Host</option>
-            </select>
-          </div>
-          {data?.tokenOptimization && (
-            <>
-              <select
-                title="Token Efficiency Mode"
-                disabled={busy}
-                value={data.tokenOptimization.mode}
-                onChange={(e) =>
-                  void handleUpdateTokenSettings({
-                    mode: e.target.value as TokenEfficiencyMode,
-                  })
-                }
-              >
-                <option value="balanced">Tokens: Balanced (Default)</option>
-                <option value="economy">Tokens: Economy (Max Save)</option>
-                <option value="max_quality">Tokens: Max Quality</option>
-              </select>
-              <select
-                title="Per-Task Model Routing Preference (Nov 2026 Antigravity Lineup)"
-                disabled={busy || data.tokenOptimization.mode === 'max_quality'}
-                value={data.tokenOptimization.modelRouting}
-                onChange={(e) =>
-                  void handleUpdateTokenSettings({
-                    modelRouting: e.target.value as ModelRoutingPolicy,
-                  })
-                }
-              >
-                <option value="task_adaptive">Models: Task-Adaptive (Hydrogen + Selected)</option>
-                <option value="user_selected">Models: User Selected Only</option>
-              </select>
-            </>
-          )}
-          {data?.permissionPreferences && (
-            <select
-              title="Permission Mode"
-              disabled={busy}
-              value={data.permissionPreferences.profile}
-              onChange={(e) =>
-                void handleUpdatePermissions({ profile: e.target.value as PermissionProfile })
-              }
-            >
-              <option value="essential">Permissions: Essential Only</option>
-              <option value="autonomous">Permissions: Autonomous (Deploy-Only)</option>
-              <option value="strict">Permissions: Strict Checkpoints</option>
-            </select>
-          )}
           {data && data.projectsIndex.length > 0 && (
             <select
+              aria-label="Active Project Workspace"
               value={selectedWorkspace}
               onChange={(e) => {
                 setSelectedWorkspace(e.target.value);
@@ -783,11 +747,43 @@ export const AppRoot: React.FC = () => {
             <IconRefresh size={14} className={busy ? 'icon-spin' : ''} />
             <span>Refresh</span>
           </button>
+          <button
+            type="button"
+            className={`icon-only-btn ${showSettings ? 'btn-primary' : ''}`}
+            title={showSettings ? 'Back to Dashboard' : 'Helion Crew Settings'}
+            aria-label={showSettings ? 'Back to Dashboard' : 'Open Settings'}
+            aria-pressed={showSettings}
+            onClick={() => setShowSettings((v) => !v)}
+          >
+            <IconSettings size={15} />
+          </button>
         </div>
       </div>
 
       {toast && <div className="toast">{toast}</div>}
 
+      {showSettings ? (
+        <SettingsPanel
+          theme={theme}
+          tokenOptimization={data?.tokenOptimization}
+          tokenSavings={data?.tokenSavings}
+          permissionPreferences={data?.permissionPreferences}
+          rolloverMode={project?.rolloverMode ?? null}
+          quota={quota}
+          hasActiveProject={Boolean(project)}
+          hasAutoPrunedSkills={hasAutoPrunedSkills}
+          busy={busy}
+          onBack={() => setShowSettings(false)}
+          onThemeChange={(nextTheme) => void handleThemeChange(nextTheme)}
+          onUpdateTokenSettings={(patch) => void handleUpdateTokenSettings(patch)}
+          onSlimSkills={(skillId, restoreFull) => void handleSlimSkills(skillId, restoreFull)}
+          onSyncProjectSkills={(restoreAll) => void handleSyncProjectSkills(restoreAll)}
+          onUpdatePermissions={(patch) => void handleUpdatePermissions(patch)}
+          onRolloverChange={(mode) => void handleRolloverChange(mode)}
+          onUpdateQuota={(patch) => void handleUpdateQuota(patch)}
+        />
+      ) : (
+        <>
       {/* Unified Telemetry Strip */}
       <div className="telemetry-strip">
         <div className="telemetry-cell">
@@ -889,14 +885,12 @@ export const AppRoot: React.FC = () => {
               Isolated per-agent windows · {data?.contextHealth.stepCount ?? 0} steps
             </span>
             {project && (
-              <select
-                value={project.rolloverMode}
-                disabled={busy}
-                onChange={(e) => void handleRolloverChange(e.target.value as ContextRolloverMode)}
-              >
-                <option value="pause_and_prompt">Rollover: Pause + /compact</option>
-                <option value="auto_new_conversation">Rollover: Auto New Chat</option>
-              </select>
+              <span className="brand-sub">
+                Policy:{' '}
+                {project.rolloverMode === 'auto_new_conversation'
+                  ? 'Auto New Chat'
+                  : 'Pause + /compact'}
+              </span>
             )}
           </div>
         </div>
@@ -932,71 +926,17 @@ export const AppRoot: React.FC = () => {
                 ? `${quota.elapsedMinutes}/${quota.state.windowDurationMinutes}m (stop at ${quota.state.hardStopMinutes}m) · ${quota.state.invocationCount} calls`
                 : 'Tracking 5h rolling window'}
             </span>
-            <button className="btn-with-icon" disabled={busy} onClick={() => void handleResetQuota()}>
+            <button
+              className="btn-with-icon"
+              disabled={busy}
+              onClick={() => void handleUpdateQuota({ resetWindowNow: true })}
+            >
               <IconRefresh size={13} />
               <span>Sync / Reset 5h</span>
             </button>
           </div>
         </div>
       </div>
-
-      {/* Token Optimizer & Model Routing Strip (restored to primary Overview band) */}
-      {data?.tokenSavings && (
-        <div className="card token-strip">
-          <div className="token-strip-inner">
-            <div className="token-strip-info">
-              <div className="token-strip-badges">
-                <span className="card-title-icon">
-                  <IconZap size={15} className="violet-icon" />
-                  <span className="kpi-label">Token optimizer &amp; model routing (estimated)</span>
-                </span>
-                <span className="badge completed">
-                  -{data.tokenSavings.turnOverheadSavedPercent}% per-turn overhead
-                </span>
-                <span className="badge idle">
-                  Skills: {data.tokenSavings.activeSkillsCount}/{data.tokenSavings.totalSkillsCount} active
-                  {data.tokenSavings.skillsBytesSavedPercent > 0
-                    ? ` · -${data.tokenSavings.skillsBytesSavedPercent}% KB`
-                    : ''}
-                </span>
-                <span className="badge violet">
-                  {data.tokenSavings.modelRouting === 'task_adaptive'
-                    ? `Task-Adaptive (${data.tokenSavings.hydrogenTasksCount} Hydrogen · ${data.tokenSavings.frontierTasksCount} Neon/Carbon/Claude 5.5)`
-                    : 'User Selected Model Only (inherit)'}
-                </span>
-              </div>
-              <div className="brand-sub" style={{ marginTop: 5 }}>
-                Per-turn prompt baseline: ~{data.tokenSavings.activeTurnOverheadTokens} est. tokens
-                (down from ~{data.tokenSavings.baselineTurnOverheadTokens}) ·{' '}
-                {data.tokenSavings.slimmedSkillsCount} slimmed skill(s) ·{' '}
-                {data.tokenSavings.autoPrunedSkillsCount} stack-pruned skill(s)
-              </div>
-            </div>
-            <div className="token-strip-actions">
-              <button
-                className="btn-with-icon"
-                disabled={busy}
-                onClick={() => void handleSlimSkills(undefined, false)}
-                title="Distill SKILL.md bodies to <=3 KB while keeping full guides in references/full-guide.md"
-              >
-                <IconMinimize size={13} />
-                <span>Slim Skills</span>
-              </button>
-              {project && (
-                <button
-                  className="btn-with-icon"
-                  disabled={busy}
-                  onClick={() => void handleSyncProjectSkills(false)}
-                  title="Mute imported skills unrelated to this project's stack"
-                >
-                  <IconLayers size={13} />
-                  <span>Sync Stack Skills</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* 9-Phase Pipeline Bar */}
       {project && (
@@ -1243,7 +1183,7 @@ export const AppRoot: React.FC = () => {
             busy={busy}
             canNotifyChat={canMessage}
             onResolve={handleResolveApproval}
-            onUpdatePermissions={(patch) => void handleUpdatePermissions(patch)}
+            onOpenSettings={() => setShowSettings(true)}
           />
         </div>
       )}
@@ -1283,6 +1223,8 @@ export const AppRoot: React.FC = () => {
             onOpenFile={handleOpenFile}
           />
         </div>
+      )}
+        </>
       )}
 
       {selectedAgentId && (() => {

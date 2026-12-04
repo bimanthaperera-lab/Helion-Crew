@@ -26061,7 +26061,7 @@ server.registerTool(
     description: "Open or refresh the interactive Helion Crew monitoring dashboard showing all agents, tasks, pending approvals, activity logs, context health, token optimizer, and 5-hour quota guard.",
     inputSchema: {
       workspacePath: external_exports.string().optional().describe("Optional workspace directory path; defaults to latest project."),
-      focusTab: external_exports.enum(["overview", "projects", "agents", "approvals", "skills", "logs", "memory"]).optional().describe("Optional initial dashboard tab.")
+      focusTab: external_exports.enum(["overview", "projects", "agents", "approvals", "skills", "logs", "memory", "settings"]).optional().describe("Optional initial dashboard tab.")
     },
     _meta: {
       ui: { resourceUri: APP_URI },
