@@ -1,9 +1,6 @@
 ---
 name: third-party-integrations
-description: >-
-  On-demand specialist skill for resilient third-party API, OAuth, webhook,
-  payment gateway, email/SMS, and external SDK integrations. Activate for API,
-  Security, or DevOps when external services are integrated.
+description: Resilient third-party APIs, OAuth, signed webhooks, payments, and offline mock adapters.
 ---
 
 # Third-Party Integrations Specialist Skill

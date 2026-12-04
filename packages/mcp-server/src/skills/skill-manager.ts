@@ -2,13 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   AGENT_ID_SET,
+  isSkillRelevantForProject,
   resolveAgentId,
   type ImportedSkillRecord,
   type SkillDuplicateNotice,
   type SkillManagerReport,
 } from '@ai-dev-crew/shared';
 import { atomicWriteJson, readJsonSafe } from '../store/workspace-store.js';
-import { analyzeAndAdaptSkill, type RawSkillFile } from './skill-analyzer.js';
+import { analyzeAndAdaptSkill, parseYamlFrontmatter, type RawSkillFile } from './skill-analyzer.js';
+import { distillSkillMarkdown } from './skill-slimmer.js';
 import {
   fetchGitHubSkills,
   getGitHubHeadInfo,
@@ -138,6 +140,7 @@ export class SkillManager {
     assignToAgents?: string[];
     enableByDefault?: boolean;
     overwriteExisting?: boolean;
+    slimByDefault?: boolean;
   }): { record: ImportedSkillRecord | null; duplicate: SkillDuplicateNotice | null } {
     const analyzed = analyzeAndAdaptSkill(params.folderName, params.files);
     const reg = this.loadRegistry();
@@ -177,8 +180,39 @@ export class SkillManager {
     const adaptedDir = path.join(this.adaptedRoot, analyzed.id);
     if (fs.existsSync(adaptedDir)) fs.rmSync(adaptedDir, { recursive: true, force: true });
     fs.mkdirSync(adaptedDir, { recursive: true });
+
+    let activeDescription = analyzed.description;
+    let slimmingMeta: ImportedSkillRecord['slimming'] | undefined;
+
     if (analyzed.adaptedSkillMd) {
-      fs.writeFileSync(path.join(adaptedDir, 'SKILL.md'), analyzed.adaptedSkillMd, 'utf8');
+      const shouldSlim = params.slimByDefault ?? true;
+      if (shouldSlim) {
+        const distilled = distillSkillMarkdown(analyzed.adaptedSkillMd, {
+          skillNameOverride: `ext-${analyzed.id}`,
+        });
+        const refsDir = path.join(adaptedDir, 'references');
+        fs.mkdirSync(refsDir, { recursive: true });
+        fs.writeFileSync(path.join(refsDir, 'full-guide.md'), distilled.fullGuideMd, 'utf8');
+        fs.writeFileSync(path.join(adaptedDir, 'SKILL.md'), distilled.slimmedSkillMd, 'utf8');
+        activeDescription = distilled.conciseDescription;
+        slimmingMeta = {
+          isSlimmed: distilled.wasSlimmed,
+          originalSkillBytes: distilled.originalBytes,
+          activeSkillBytes: distilled.slimmedBytes,
+          hasFullGuideRef: true,
+          autoDisabledByProject: false,
+        };
+      } else {
+        const bytes = Buffer.byteLength(analyzed.adaptedSkillMd, 'utf8');
+        fs.writeFileSync(path.join(adaptedDir, 'SKILL.md'), analyzed.adaptedSkillMd, 'utf8');
+        slimmingMeta = {
+          isSlimmed: false,
+          originalSkillBytes: bytes,
+          activeSkillBytes: bytes,
+          hasFullGuideRef: false,
+          autoDisabledByProject: false,
+        };
+      }
     }
     fs.writeFileSync(
       path.join(adaptedDir, 'COMPATIBILITY_REPORT.md'),
@@ -209,7 +243,7 @@ export class SkillManager {
       id: analyzed.id,
       originalName: analyzed.originalName,
       displayName: analyzed.displayName,
-      description: analyzed.description,
+      description: activeDescription,
       contentHash: analyzed.contentHash,
       source: params.source,
       version: {
@@ -258,6 +292,7 @@ export class SkillManager {
         adaptedDir,
         activePluginSkillDir: null,
       },
+      ...(slimmingMeta ? { slimming: slimmingMeta } : {}),
     };
 
     record.paths.activePluginSkillDir = this.syncActiveSkillFolder(record);
@@ -406,9 +441,224 @@ export class SkillManager {
     }
 
     skill.enabled = enabled;
+    if (skill.slimming) {
+      skill.slimming.autoDisabledByProject = false;
+    }
     skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
     this.saveRegistry(reg);
     return skill;
+  }
+
+  /**
+   * Non-destructively slims a single skill (`SKILL.md <= ~3 KB` + concise frontmatter
+   * description) while archiving the full adapted guide in `references/full-guide.md`.
+   */
+  slimSkill(skillId: string): ImportedSkillRecord {
+    const reg = this.loadRegistry();
+    const skill = reg.skills.find((s) => s.id === skillId);
+    if (!skill) throw new Error(`Skill not found in registry: ${skillId}`);
+
+    const adaptedSkillPath = path.join(skill.paths.adaptedDir, 'SKILL.md');
+    const fullGuidePath = path.join(skill.paths.adaptedDir, 'references', 'full-guide.md');
+
+    let fullSourceMd = '';
+    if (fs.existsSync(fullGuidePath)) {
+      fullSourceMd = fs.readFileSync(fullGuidePath, 'utf8');
+    } else if (fs.existsSync(adaptedSkillPath)) {
+      fullSourceMd = fs.readFileSync(adaptedSkillPath, 'utf8');
+      fs.mkdirSync(path.dirname(fullGuidePath), { recursive: true });
+      fs.writeFileSync(fullGuidePath, fullSourceMd, 'utf8');
+    } else {
+      throw new Error(`Adapted SKILL.md not found for skill "${skillId}" at ${adaptedSkillPath}`);
+    }
+
+    const distilled = distillSkillMarkdown(fullSourceMd, {
+      skillNameOverride: `ext-${skill.id}`,
+    });
+    fs.writeFileSync(adaptedSkillPath, distilled.slimmedSkillMd, 'utf8');
+
+    skill.description = distilled.conciseDescription;
+    skill.slimming = {
+      isSlimmed: distilled.wasSlimmed,
+      originalSkillBytes: distilled.originalBytes,
+      activeSkillBytes: distilled.slimmedBytes,
+      hasFullGuideRef: true,
+      autoDisabledByProject: skill.slimming?.autoDisabledByProject ?? false,
+    };
+    skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+    this.saveRegistry(reg);
+    return skill;
+  }
+
+  slimAllSkills(): {
+    slimmedCount: number;
+    bytesBefore: number;
+    bytesAfter: number;
+    skills: ImportedSkillRecord[];
+  } {
+    const reg = this.loadRegistry();
+    let slimmedCount = 0;
+    let bytesBefore = 0;
+    let bytesAfter = 0;
+
+    for (const skill of reg.skills) {
+      if (skill.compatibility === 'incompatible') continue;
+      const adaptedSkillPath = path.join(skill.paths.adaptedDir, 'SKILL.md');
+      const fullGuidePath = path.join(skill.paths.adaptedDir, 'references', 'full-guide.md');
+
+      let fullSourceMd = '';
+      if (fs.existsSync(fullGuidePath)) {
+        fullSourceMd = fs.readFileSync(fullGuidePath, 'utf8');
+      } else if (fs.existsSync(adaptedSkillPath)) {
+        fullSourceMd = fs.readFileSync(adaptedSkillPath, 'utf8');
+        fs.mkdirSync(path.dirname(fullGuidePath), { recursive: true });
+        fs.writeFileSync(fullGuidePath, fullSourceMd, 'utf8');
+      } else {
+        continue;
+      }
+
+      const distilled = distillSkillMarkdown(fullSourceMd, {
+        skillNameOverride: `ext-${skill.id}`,
+      });
+      fs.writeFileSync(adaptedSkillPath, distilled.slimmedSkillMd, 'utf8');
+      bytesBefore += distilled.originalBytes;
+      bytesAfter += distilled.slimmedBytes;
+      if (distilled.wasSlimmed) slimmedCount += 1;
+
+      skill.description = distilled.conciseDescription;
+      skill.slimming = {
+        isSlimmed: distilled.wasSlimmed,
+        originalSkillBytes: distilled.originalBytes,
+        activeSkillBytes: distilled.slimmedBytes,
+        hasFullGuideRef: true,
+        autoDisabledByProject: skill.slimming?.autoDisabledByProject ?? false,
+      };
+      skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+    }
+
+    this.saveRegistry(reg);
+    return { slimmedCount, bytesBefore, bytesAfter, skills: reg.skills };
+  }
+
+  restoreFullSkills(skillId?: string): {
+    restoredCount: number;
+    skills: ImportedSkillRecord[];
+  } {
+    const reg = this.loadRegistry();
+    let restoredCount = 0;
+
+    for (const skill of reg.skills) {
+      if (skillId && skill.id !== skillId) continue;
+      const adaptedSkillPath = path.join(skill.paths.adaptedDir, 'SKILL.md');
+      const fullGuidePath = path.join(skill.paths.adaptedDir, 'references', 'full-guide.md');
+      if (!fs.existsSync(fullGuidePath)) continue;
+
+      const fullMd = fs.readFileSync(fullGuidePath, 'utf8');
+      fs.writeFileSync(adaptedSkillPath, fullMd, 'utf8');
+      const parsed = parseYamlFrontmatter(fullMd);
+      if (typeof parsed.fields.description === 'string' && parsed.fields.description.trim()) {
+        skill.description = parsed.fields.description.trim().replace(/^["']+|["']+$/g, '');
+      }
+      const fullBytes = Buffer.byteLength(fullMd, 'utf8');
+      skill.slimming = {
+        isSlimmed: false,
+        originalSkillBytes: fullBytes,
+        activeSkillBytes: fullBytes,
+        hasFullGuideRef: true,
+        autoDisabledByProject: skill.slimming?.autoDisabledByProject ?? false,
+      };
+      skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+      restoredCount += 1;
+    }
+
+    this.saveRegistry(reg);
+    return { restoredCount, skills: reg.skills };
+  }
+
+  /**
+   * Automatically prunes unrelated imported `ext-*` skills for the active project stack
+   * so Antigravity only injects relevant `<skills>` metadata per turn.
+   */
+  syncSkillsForProject(params: {
+    projectType: string;
+    activeAgentIds: string[];
+    ideaText?: string;
+  }): {
+    enabledIds: string[];
+    autoDisabledIds: string[];
+    skills: ImportedSkillRecord[];
+  } {
+    const reg = this.loadRegistry();
+    const enabledIds: string[] = [];
+    const autoDisabledIds: string[] = [];
+
+    for (const skill of reg.skills) {
+      if (skill.compatibility === 'incompatible') continue;
+
+      const relevant = isSkillRelevantForProject({
+        skillId: skill.id,
+        assignedAgents: skill.assignedAgents,
+        projectType: params.projectType,
+        activeAgentIds: params.activeAgentIds,
+        ideaText: params.ideaText,
+      });
+
+      if (!skill.slimming) {
+        const adaptedSkillPath = path.join(skill.paths.adaptedDir, 'SKILL.md');
+        const activeBytes = fs.existsSync(adaptedSkillPath)
+          ? fs.statSync(adaptedSkillPath).size
+          : 3_000;
+        skill.slimming = {
+          isSlimmed: false,
+          originalSkillBytes: activeBytes,
+          activeSkillBytes: activeBytes,
+          hasFullGuideRef: fs.existsSync(
+            path.join(skill.paths.adaptedDir, 'references', 'full-guide.md'),
+          ),
+          autoDisabledByProject: false,
+        };
+      }
+
+      if (relevant) {
+        if (!skill.enabled && skill.slimming.autoDisabledByProject) {
+          skill.enabled = true;
+          skill.slimming.autoDisabledByProject = false;
+          skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+        }
+        if (skill.enabled) enabledIds.push(skill.id);
+      } else if (skill.enabled) {
+        skill.enabled = false;
+        skill.slimming.autoDisabledByProject = true;
+        skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+        autoDisabledIds.push(skill.id);
+      } else if (skill.slimming.autoDisabledByProject) {
+        autoDisabledIds.push(skill.id);
+      }
+    }
+
+    this.saveRegistry(reg);
+    return { enabledIds, autoDisabledIds, skills: reg.skills };
+  }
+
+  restoreAutoPrunedSkills(): {
+    restoredIds: string[];
+    skills: ImportedSkillRecord[];
+  } {
+    const reg = this.loadRegistry();
+    const restoredIds: string[] = [];
+
+    for (const skill of reg.skills) {
+      if (skill.compatibility === 'incompatible') continue;
+      if (!skill.enabled && skill.slimming?.autoDisabledByProject) {
+        skill.enabled = true;
+        skill.slimming.autoDisabledByProject = false;
+        skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+        restoredIds.push(skill.id);
+      }
+    }
+
+    this.saveRegistry(reg);
+    return { restoredIds, skills: reg.skills };
   }
 
   getSkillsForAgent(agentId: string): ImportedSkillRecord[] {

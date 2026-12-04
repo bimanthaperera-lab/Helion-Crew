@@ -1,10 +1,6 @@
 ---
 name: mobile-development
-description: >-
-  On-demand specialist skill for iOS/Android cross-platform mobile development
-  (React Native, Expo, Flutter). Activate when Frontend or Architect builds
-  mobile screens, navigation stacks, secure device storage, offline sync, or
-  mobile tests.
+description: Cross-platform iOS/Android patterns (React Native, Expo, Flutter), navigation, secure storage, and offline sync.
 ---
 
 # Mobile Development Specialist Skill

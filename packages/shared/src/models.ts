@@ -56,6 +56,76 @@ export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 export const TaskPrioritySchema = z.enum(['low', 'medium', 'high', 'critical']);
 export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
 
+export const TaskComplexitySchema = z.enum(['trivial', 'standard', 'complex', 'critical']);
+export type TaskComplexity = z.infer<typeof TaskComplexitySchema>;
+
+/**
+ * Abstract runtime model tier keys accepted by Antigravity's `invoke_subagent`,
+ * `run_workflow` (`agent(model=...)`), and custom `agents/*.md` frontmatter.
+ */
+export const RuntimeModelTierSchema = z.enum(['inherit', 'flash_lite', 'flash', 'pro']);
+export type RuntimeModelTier = z.infer<typeof RuntimeModelTierSchema>;
+
+/**
+ * Active November/December 2026 Antigravity model catalog keys mapped to their
+ * underlying subagent runtime wire tiers.
+ */
+export const AntigravityModelKeySchema = z.enum([
+  'hydrogen_lite',
+  'hydrogen',
+  'neon_carbon',
+  'user_selected',
+]);
+export type AntigravityModelKey = z.infer<typeof AntigravityModelKeySchema>;
+
+export interface AntigravityModelTierInfo {
+  key: AntigravityModelKey;
+  runtimeModelTier: RuntimeModelTier;
+  displayLabel: string;
+  shortBadge: string;
+  family: 'gemini-4' | 'inherit';
+  description: string;
+}
+
+export const ANTIGRAVITY_MODEL_TIERS: Record<AntigravityModelKey, AntigravityModelTierInfo> = {
+  hydrogen_lite: {
+    key: 'hydrogen_lite',
+    runtimeModelTier: 'flash_lite',
+    displayLabel: 'Gemini 4 Hydrogen (Lite)',
+    shortBadge: 'Hydrogen Lite',
+    family: 'gemini-4',
+    description:
+      'Hyper-fast low-cost Gemini 4 Hydrogen worker for trivial checks, config templates, and doc formatting.',
+  },
+  hydrogen: {
+    key: 'hydrogen',
+    runtimeModelTier: 'flash',
+    displayLabel: 'Gemini 4 Hydrogen',
+    shortBadge: 'Hydrogen',
+    family: 'gemini-4',
+    description:
+      'Fast everyday Gemini 4 Hydrogen worker for standard UI/CRUD scaffolding, CSS tokens, unit tests, and DevOps.',
+  },
+  neon_carbon: {
+    key: 'neon_carbon',
+    runtimeModelTier: 'pro',
+    displayLabel: 'Gemini 4 Neon / Carbon',
+    shortBadge: 'Neon / Carbon',
+    family: 'gemini-4',
+    description:
+      'High-reasoning Gemini 4 Neon / Carbon tier for complex architecture and multi-module engineering.',
+  },
+  user_selected: {
+    key: 'user_selected',
+    runtimeModelTier: 'inherit',
+    displayLabel: 'User Selected (Neon / Carbon / Claude 5.5)',
+    shortBadge: 'User Selected',
+    family: 'inherit',
+    description:
+      'Uses the exact model and thinking level selected in Antigravity (Gemini 4 Neon, Carbon, Hydrogen, or Claude Sonnet/Opus 5.5).',
+  },
+};
+
 export const TaskSchema = z.object({
   id: z.string(),
   fingerprint: z.string(),
@@ -65,6 +135,9 @@ export const TaskSchema = z.object({
   assignedAgent: z.string(),
   status: TaskStatusSchema,
   priority: TaskPrioritySchema,
+  complexity: TaskComplexitySchema.optional(),
+  modelTierKey: AntigravityModelKeySchema.optional(),
+  recommendedModel: RuntimeModelTierSchema.optional(),
   dependsOn: z.array(z.string()),
   acceptanceCriteria: z.array(z.string()),
   deliverables: z.array(z.string()),
@@ -159,6 +232,11 @@ export const ContextHealthSchema = z.object({
   level: z.enum(['healthy', 'warning', 'critical']),
   rolloverMode: ContextRolloverModeSchema,
   metricSource: z.literal('estimated_transcript_steps'),
+  lastNotifiedLevel: z.enum(['healthy', 'warning', 'critical']).optional(),
+  lastNotifiedStepCount: z.number().int().min(0).optional(),
+  lastNotifiedQuotaStatus: z
+    .enum(['ok', 'warning', 'safe_stop_required', 'cooldown_paused'])
+    .optional(),
   updatedAt: z.string(),
 });
 export type ContextHealth = z.infer<typeof ContextHealthSchema>;
@@ -330,6 +408,91 @@ export interface ProjectUsageSummary {
   agentUsage: ProjectAgentUsageItem[];
 }
 
+export const TokenEfficiencyModeSchema = z.enum(['economy', 'balanced', 'max_quality']);
+export type TokenEfficiencyMode = z.infer<typeof TokenEfficiencyModeSchema>;
+
+export const ModelRoutingPolicySchema = z.enum(['task_adaptive', 'user_selected']);
+export type ModelRoutingPolicy = z.infer<typeof ModelRoutingPolicySchema>;
+
+export const TokenOptimizationConfigSchema = z.object({
+  mode: TokenEfficiencyModeSchema,
+  modelRouting: ModelRoutingPolicySchema,
+  compactSkillBodies: z.boolean(),
+  autoPruneProjectSkills: z.boolean(),
+  compactMcpResponses: z.boolean(),
+  mergeLightweightPhases: z.boolean(),
+  maxSubagentSummaryWords: z.number().int().min(80).max(600),
+  updatedAt: z.string(),
+});
+export type TokenOptimizationConfig = z.infer<typeof TokenOptimizationConfigSchema>;
+
+export function createTokenOptimizationPreset(
+  mode: TokenEfficiencyMode = 'balanced',
+): TokenOptimizationConfig {
+  const now = new Date().toISOString();
+  if (mode === 'economy') {
+    return {
+      mode: 'economy',
+      modelRouting: 'task_adaptive',
+      compactSkillBodies: true,
+      autoPruneProjectSkills: true,
+      compactMcpResponses: true,
+      mergeLightweightPhases: true,
+      maxSubagentSummaryWords: 140,
+      updatedAt: now,
+    };
+  }
+  if (mode === 'max_quality') {
+    return {
+      mode: 'max_quality',
+      modelRouting: 'user_selected',
+      compactSkillBodies: false,
+      autoPruneProjectSkills: false,
+      compactMcpResponses: false,
+      mergeLightweightPhases: false,
+      maxSubagentSummaryWords: 300,
+      updatedAt: now,
+    };
+  }
+  // Confirmed default: 'balanced'
+  return {
+    mode: 'balanced',
+    modelRouting: 'task_adaptive',
+    compactSkillBodies: true,
+    autoPruneProjectSkills: true,
+    compactMcpResponses: true,
+    mergeLightweightPhases: true,
+    maxSubagentSummaryWords: 180,
+    updatedAt: now,
+  };
+}
+
+export interface TokenSavingsSummary {
+  mode: TokenEfficiencyMode;
+  modelRouting: ModelRoutingPolicy;
+  baselineTurnOverheadTokens: number;
+  activeTurnOverheadTokens: number;
+  turnOverheadSavedPercent: number;
+  totalSkillsCount: number;
+  activeSkillsCount: number;
+  autoPrunedSkillsCount: number;
+  slimmedSkillsCount: number;
+  originalSkillsBytes: number;
+  activeSkillsBytes: number;
+  skillsBytesSavedPercent: number;
+  hydrogenTasksCount: number;
+  frontierTasksCount: number;
+  metricSource: 'estimated_bytes_4b_per_token';
+}
+
+export const DashboardThemeSchema = z.enum([
+  'helion-midnight',
+  'helion-light',
+  'graphite-slate',
+  'host',
+]);
+export type DashboardTheme = z.infer<typeof DashboardThemeSchema>;
+
 export interface DashboardSnapshot {
   project: ProjectConfig | null;
   projectsIndex: GlobalProjectEntry[];
@@ -345,5 +508,8 @@ export interface DashboardSnapshot {
   agentNotes: Record<string, string>;
   skillsReport?: SkillManagerReport;
   permissionPreferences?: PermissionPreferences;
+  tokenOptimization?: TokenOptimizationConfig;
+  tokenSavings?: TokenSavingsSummary;
+  dashboardTheme?: DashboardTheme;
   agentCatalog?: AgentDefinition[];
 }

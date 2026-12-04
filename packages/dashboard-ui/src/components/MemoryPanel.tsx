@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { Checkpoint } from '@ai-dev-crew/shared';
+import { Pagination } from './Pagination.js';
 
 interface Props {
   workspacePath: string | null;
@@ -19,6 +20,15 @@ export const MemoryPanel: React.FC<Props> = ({
   onOpenFile,
 }) => {
   const [note, setNote] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
+
+  const totalPages = Math.max(1, Math.ceil(checkpoints.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedCheckpoints = checkpoints.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize,
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -62,7 +72,7 @@ export const MemoryPanel: React.FC<Props> = ({
           {checkpoints.length === 0 ? (
             <div className="brand-sub">No checkpoints saved yet.</div>
           ) : (
-            checkpoints.map((cp) => (
+            paginatedCheckpoints.map((cp) => (
               <div key={cp.id} className="log-item">
                 <div>
                   <strong>{cp.id}</strong>{' '}
@@ -87,6 +97,15 @@ export const MemoryPanel: React.FC<Props> = ({
             ))
           )}
         </div>
+        <Pagination
+          totalItems={checkpoints.length}
+          currentPage={safePage}
+          pageSize={pageSize}
+          pageSizeOptions={[5, 10, 20]}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          itemLabel="checkpoints"
+        />
       </div>
 
       <div className="card">

@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   TEAM_LABELS,
   type AgentDefinition,
   type AgentTeam,
   type ProjectUsageSummary,
 } from '@ai-dev-crew/shared';
+import { Pagination } from './Pagination.js';
 
 export interface ProjectUsagePanelProps {
   projects: ProjectUsageSummary[];
@@ -37,8 +38,14 @@ export const ProjectUsagePanel: React.FC<ProjectUsagePanelProps> = ({
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [usedOnly, setUsedOnly] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  useEffect(() => {
+    setPage(1);
+  }, [projectFilter, normalizedQuery, viewMode]);
 
   const filteredProjects = useMemo(() => {
     return projects.filter((p) => {
@@ -232,9 +239,16 @@ export const ProjectUsagePanel: React.FC<ProjectUsagePanelProps> = ({
       </div>
 
       {/* View 1: Project-by-Project Breakdown */}
-      {viewMode === 'by_project' && (
+      {viewMode === 'by_project' && (() => {
+        const totalPages = Math.max(1, Math.ceil(filteredProjects.length / pageSize));
+        const safePage = Math.min(page, totalPages);
+        const paginatedProjects = filteredProjects.slice(
+          (safePage - 1) * pageSize,
+          safePage * pageSize,
+        );
+        return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {filteredProjects.map((proj) => {
+          {paginatedProjects.map((proj) => {
             const isSelected = proj.workspacePath === selectedWorkspace;
             const rows = proj.agentUsage.filter((item) => {
               if (usedOnly && !item.usedInProject) return false;
@@ -430,8 +444,18 @@ export const ProjectUsagePanel: React.FC<ProjectUsagePanelProps> = ({
               </div>
             );
           })}
+          <Pagination
+            totalItems={filteredProjects.length}
+            currentPage={safePage}
+            pageSize={pageSize}
+            pageSizeOptions={[5, 10, 20]}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            itemLabel="projects"
+          />
         </div>
-      )}
+        );
+      })()}
 
       {/* View 2: Agent × Project Cross-Workspace Matrix */}
       {viewMode === 'matrix' && (

@@ -3258,8 +3258,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path11) {
-      let input = path11;
+    function removeDotSegments(path12) {
+      let input = path12;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3333,11 +3333,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path11) {
-      if (path11 === "" || path11[0] === "/") {
-        return removeDotSegments(path11);
+    function removeDotSegmentsRelative(path12) {
+      if (path12 === "" || path12[0] === "/") {
+        return removeDotSegments(path12);
       }
-      const segments = path11.split("/");
+      const segments = path12.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3700,8 +3700,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path11 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0;
+        const path12 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path12 && path12 !== "/" ? path12 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7238,12 +7238,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs8, exportName) {
+    function addFormats(ajv, list, fs9, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs8[f]);
+        ajv.addFormat(f, fs9[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7252,9 +7252,9 @@ var require_dist = __commonJS({
 });
 
 // src/index.ts
-import fs7 from "node:fs";
+import fs8 from "node:fs";
 import os from "node:os";
-import path10 from "node:path";
+import path11 from "node:path";
 
 // ../../node_modules/zod/v3/external.js
 var external_exports = {};
@@ -7734,8 +7734,8 @@ function getErrorMap() {
 
 // ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path11, errorMaps, issueData } = params;
-  const fullPath = [...path11, ...issueData.path || []];
+  const { data, path: path12, errorMaps, issueData } = params;
+  const fullPath = [...path12, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7851,11 +7851,11 @@ var errorUtil;
 
 // ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path11, key) {
+  constructor(parent, value, path12, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path11;
+    this._path = path12;
     this._key = key;
   }
   get path() {
@@ -11493,10 +11493,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path11) {
-  if (!path11)
+function getElementAtPath(obj, path12) {
+  if (!path12)
     return obj;
-  return path11.reduce((acc, key) => acc?.[key], obj);
+  return path12.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -11816,11 +11816,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path11, issues) {
+function prefixIssues(path12, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path11);
+    iss.path.unshift(path12);
     return iss;
   });
 }
@@ -15233,11 +15233,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path11) {
-  if (path11.length === 0) {
+function getDotPath(path12) {
+  if (path12.length === 0) {
     return "object root";
   }
-  return path11.reduce((acc, seg, index) => {
+  return path12.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -21754,6 +21754,48 @@ var TaskStatusSchema2 = external_exports.enum([
   "cancelled"
 ]);
 var TaskPrioritySchema = external_exports.enum(["low", "medium", "high", "critical"]);
+var TaskComplexitySchema = external_exports.enum(["trivial", "standard", "complex", "critical"]);
+var RuntimeModelTierSchema = external_exports.enum(["inherit", "flash_lite", "flash", "pro"]);
+var AntigravityModelKeySchema = external_exports.enum([
+  "hydrogen_lite",
+  "hydrogen",
+  "neon_carbon",
+  "user_selected"
+]);
+var ANTIGRAVITY_MODEL_TIERS = {
+  hydrogen_lite: {
+    key: "hydrogen_lite",
+    runtimeModelTier: "flash_lite",
+    displayLabel: "Gemini 4 Hydrogen (Lite)",
+    shortBadge: "Hydrogen Lite",
+    family: "gemini-4",
+    description: "Hyper-fast low-cost Gemini 4 Hydrogen worker for trivial checks, config templates, and doc formatting."
+  },
+  hydrogen: {
+    key: "hydrogen",
+    runtimeModelTier: "flash",
+    displayLabel: "Gemini 4 Hydrogen",
+    shortBadge: "Hydrogen",
+    family: "gemini-4",
+    description: "Fast everyday Gemini 4 Hydrogen worker for standard UI/CRUD scaffolding, CSS tokens, unit tests, and DevOps."
+  },
+  neon_carbon: {
+    key: "neon_carbon",
+    runtimeModelTier: "pro",
+    displayLabel: "Gemini 4 Neon / Carbon",
+    shortBadge: "Neon / Carbon",
+    family: "gemini-4",
+    description: "High-reasoning Gemini 4 Neon / Carbon tier for complex architecture and multi-module engineering."
+  },
+  user_selected: {
+    key: "user_selected",
+    runtimeModelTier: "inherit",
+    displayLabel: "User Selected (Neon / Carbon / Claude 5.5)",
+    shortBadge: "User Selected",
+    family: "inherit",
+    description: "Uses the exact model and thinking level selected in Antigravity (Gemini 4 Neon, Carbon, Hydrogen, or Claude Sonnet/Opus 5.5)."
+  }
+};
 var TaskSchema2 = external_exports.object({
   id: external_exports.string(),
   fingerprint: external_exports.string(),
@@ -21763,6 +21805,9 @@ var TaskSchema2 = external_exports.object({
   assignedAgent: external_exports.string(),
   status: TaskStatusSchema2,
   priority: TaskPrioritySchema,
+  complexity: TaskComplexitySchema.optional(),
+  modelTierKey: AntigravityModelKeySchema.optional(),
+  recommendedModel: RuntimeModelTierSchema.optional(),
   dependsOn: external_exports.array(external_exports.string()),
   acceptanceCriteria: external_exports.array(external_exports.string()),
   deliverables: external_exports.array(external_exports.string()),
@@ -21843,6 +21888,9 @@ var ContextHealthSchema = external_exports.object({
   level: external_exports.enum(["healthy", "warning", "critical"]),
   rolloverMode: ContextRolloverModeSchema,
   metricSource: external_exports.literal("estimated_transcript_steps"),
+  lastNotifiedLevel: external_exports.enum(["healthy", "warning", "critical"]).optional(),
+  lastNotifiedStepCount: external_exports.number().int().min(0).optional(),
+  lastNotifiedQuotaStatus: external_exports.enum(["ok", "warning", "safe_stop_required", "cooldown_paused"]).optional(),
   updatedAt: external_exports.string()
 });
 var QuotaWindowStateSchema = external_exports.object({
@@ -21952,6 +22000,61 @@ function createPermissionPreset(profile) {
     updatedAt: now
   };
 }
+var TokenEfficiencyModeSchema = external_exports.enum(["economy", "balanced", "max_quality"]);
+var ModelRoutingPolicySchema = external_exports.enum(["task_adaptive", "user_selected"]);
+var TokenOptimizationConfigSchema = external_exports.object({
+  mode: TokenEfficiencyModeSchema,
+  modelRouting: ModelRoutingPolicySchema,
+  compactSkillBodies: external_exports.boolean(),
+  autoPruneProjectSkills: external_exports.boolean(),
+  compactMcpResponses: external_exports.boolean(),
+  mergeLightweightPhases: external_exports.boolean(),
+  maxSubagentSummaryWords: external_exports.number().int().min(80).max(600),
+  updatedAt: external_exports.string()
+});
+function createTokenOptimizationPreset(mode = "balanced") {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  if (mode === "economy") {
+    return {
+      mode: "economy",
+      modelRouting: "task_adaptive",
+      compactSkillBodies: true,
+      autoPruneProjectSkills: true,
+      compactMcpResponses: true,
+      mergeLightweightPhases: true,
+      maxSubagentSummaryWords: 140,
+      updatedAt: now
+    };
+  }
+  if (mode === "max_quality") {
+    return {
+      mode: "max_quality",
+      modelRouting: "user_selected",
+      compactSkillBodies: false,
+      autoPruneProjectSkills: false,
+      compactMcpResponses: false,
+      mergeLightweightPhases: false,
+      maxSubagentSummaryWords: 300,
+      updatedAt: now
+    };
+  }
+  return {
+    mode: "balanced",
+    modelRouting: "task_adaptive",
+    compactSkillBodies: true,
+    autoPruneProjectSkills: true,
+    compactMcpResponses: true,
+    mergeLightweightPhases: true,
+    maxSubagentSummaryWords: 180,
+    updatedAt: now
+  };
+}
+var DashboardThemeSchema = external_exports.enum([
+  "helion-midnight",
+  "helion-light",
+  "graphite-slate",
+  "host"
+]);
 
 // ../shared/dist/safety.js
 var SECRET_PATTERNS = [
@@ -22065,8 +22168,67 @@ var ImportedSkillRecordSchema = external_exports.object({
     originalDir: external_exports.string(),
     adaptedDir: external_exports.string(),
     activePluginSkillDir: external_exports.string().nullable()
-  })
+  }),
+  slimming: external_exports.object({
+    isSlimmed: external_exports.boolean(),
+    originalSkillBytes: external_exports.number().int().min(0),
+    activeSkillBytes: external_exports.number().int().min(0),
+    hasFullGuideRef: external_exports.boolean(),
+    autoDisabledByProject: external_exports.boolean().default(false)
+  }).optional()
 });
+var UNIVERSAL_WORKFLOW_SKILLS = /* @__PURE__ */ new Set([
+  "verification-before-completion",
+  "test-driven-development",
+  "systematic-debugging",
+  "security-review",
+  "requesting-code-review"
+]);
+var FRONTEND_SKILLS = /* @__PURE__ */ new Set([
+  "frontend-design",
+  "frontend-patterns",
+  "frontend-a11y",
+  "ui-ux-pro-max"
+]);
+var BACKEND_SKILLS = /* @__PURE__ */ new Set(["api-design", "backend-patterns"]);
+var DATABASE_SKILLS = /* @__PURE__ */ new Set(["postgres-patterns", "database-migrations"]);
+var DEVOPS_GIT_SKILLS = /* @__PURE__ */ new Set(["deployment-patterns", "git-workflow"]);
+var PLANNING_SKILLS = /* @__PURE__ */ new Set([
+  "brainstorming",
+  "writing-plans",
+  "subagent-driven-development",
+  "receiving-code-review"
+]);
+function isSkillRelevantForProject(params) {
+  const id = params.skillId.replace(/^ext-/, "").toLowerCase();
+  const pt = params.projectType.toLowerCase();
+  const idea = (params.ideaText || "").toLowerCase();
+  const activeSet = new Set(params.activeAgentIds);
+  if (UNIVERSAL_WORKFLOW_SKILLS.has(id))
+    return true;
+  const isFrontendProject = pt.includes("frontend") || pt.includes("web") || pt.includes("fullstack") || pt.includes("mobile") || pt.includes("ui") || activeSet.has("crew-frontend") || activeSet.has("crew-pixel");
+  const isBackendProject = pt.includes("backend") || pt.includes("api") || pt.includes("fullstack") || pt.includes("service") || pt.includes("microservice") || activeSet.has("crew-api");
+  const isDatabaseProject = pt.includes("fullstack") || pt.includes("database") || pt.includes("data") || pt.includes("backend") && !pt.includes("stateless") || activeSet.has("crew-data") || /\b(postgres|sql|prisma|drizzle|supabase|mongodb|database|schema)\b/.test(idea);
+  if (FRONTEND_SKILLS.has(id))
+    return isFrontendProject;
+  if (BACKEND_SKILLS.has(id))
+    return isBackendProject;
+  if (DATABASE_SKILLS.has(id))
+    return isDatabaseProject;
+  if (DEVOPS_GIT_SKILLS.has(id)) {
+    return activeSet.has("crew-devops") || pt.includes("fullstack") || pt.includes("backend");
+  }
+  if (PLANNING_SKILLS.has(id)) {
+    if (id === "subagent-driven-development" || id === "brainstorming") {
+      return pt.includes("fullstack") || activeSet.size >= 7;
+    }
+    return true;
+  }
+  if (params.assignedAgents.length === 0 || params.assignedAgents.includes("all")) {
+    return true;
+  }
+  return params.assignedAgents.some((a) => activeSet.has(a));
+}
 var CLAUDE_TO_ANTIGRAVITY_TOOL_MAP = {
   Read: "read_file",
   Glob: "read_file / run_command",
@@ -22087,7 +22249,7 @@ var CLAUDE_TO_ANTIGRAVITY_TOOL_MAP = {
 
 // src/tools/orchestrator-service.ts
 import crypto7 from "node:crypto";
-import path9 from "node:path";
+import path10 from "node:path";
 
 // src/store/workspace-store.ts
 import fs from "node:fs";
@@ -23405,6 +23567,203 @@ description: "${safeDesc}"
   };
 }
 
+// src/skills/skill-slimmer.ts
+var DEFAULT_SLIM_MAX_BYTES = 2950;
+var DEFAULT_DESCRIPTION_MAX_CHARS = 120;
+function compressSkillDescription(rawDescription, maxChars = DEFAULT_DESCRIPTION_MAX_CHARS) {
+  const clean = rawDescription.replace(/\r?\n/g, " ").replace(/\s+/g, " ").replace(/^["']+|["']+$/g, "").trim();
+  if (clean.length <= maxChars) {
+    return clean;
+  }
+  const slice = clean.slice(0, maxChars - 1);
+  const sentenceBreak = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("; "), slice.lastIndexOf(" \u2014 "));
+  if (sentenceBreak >= Math.floor(maxChars * 0.55)) {
+    return slice.slice(0, sentenceBreak).replace(/[.,;:\s-]+$/, "");
+  }
+  const wordBreak = slice.lastIndexOf(" ");
+  const cut = wordBreak > 40 ? slice.slice(0, wordBreak) : slice;
+  return `${cut.replace(/[.,;:\s-]+$/, "")}\u2026`;
+}
+function distillSkillMarkdown(fullAdaptedMd, options) {
+  const maxBytes = options?.maxBytes ?? DEFAULT_SLIM_MAX_BYTES;
+  const maxDescChars = options?.maxDescriptionChars ?? DEFAULT_DESCRIPTION_MAX_CHARS;
+  const thresholdBytes = options?.forceSlimThresholdBytes ?? 3100;
+  const originalBytes = Buffer.byteLength(fullAdaptedMd, "utf8");
+  const parsed = parseYamlFrontmatter(fullAdaptedMd);
+  const rawName = options?.skillNameOverride || (typeof parsed.fields.name === "string" ? parsed.fields.name.trim() : "") || "skill";
+  const rawDesc = typeof parsed.fields.description === "string" ? parsed.fields.description : Array.isArray(parsed.fields.description) ? parsed.fields.description.join(" ") : "Reusable workflow skill.";
+  const conciseDescription = compressSkillDescription(rawDesc, maxDescChars);
+  const safeDesc = conciseDescription.replace(/"/g, "'");
+  const header = `---
+name: ${rawName}
+description: "${safeDesc}"
+---
+
+`;
+  if (originalBytes <= thresholdBytes) {
+    const normalized = `${header}${parsed.body.trim()}
+`;
+    const normBytes = Buffer.byteLength(normalized, "utf8");
+    if (normBytes <= maxBytes) {
+      return {
+        slimmedSkillMd: normalized,
+        fullGuideMd: fullAdaptedMd,
+        conciseDescription,
+        originalBytes,
+        slimmedBytes: normBytes,
+        wasSlimmed: normBytes < originalBytes
+      };
+    }
+  }
+  const compatIdx = parsed.body.indexOf("## Antigravity Compatibility Layer");
+  const mainBody = compatIdx >= 0 ? parsed.body.slice(0, compatIdx) : parsed.body;
+  const compatSection = compatIdx >= 0 ? parsed.body.slice(compatIdx) : "";
+  const essentialCompatLines = [];
+  if (compatSection) {
+    for (const line of compatSection.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("- **Tool Translation**:") || trimmed.startsWith("- **Mandatory Script Approval Gate**:") || trimmed.startsWith("- **Mandatory Dependency Approval Gate**:")) {
+        essentialCompatLines.push(trimmed);
+      }
+    }
+  }
+  const footerLines = ["", "---"];
+  if (essentialCompatLines.length > 0) {
+    footerLines.push("## Safety & Tool Gates", ...essentialCompatLines);
+  }
+  footerLines.push(
+    "> Extended examples & full reference: read `references/full-guide.md` in this skill folder only when edge-case detail is needed.",
+    ""
+  );
+  const footer = footerLines.join("\n");
+  const bodyBudgetBytes = Math.max(
+    600,
+    maxBytes - Buffer.byteLength(header, "utf8") - Buffer.byteLength(footer, "utf8")
+  );
+  const rawLines = mainBody.split(/\r?\n/);
+  const blocks = [];
+  let i = 0;
+  while (i < rawLines.length) {
+    const line = rawLines[i];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed === "---") {
+      i += 1;
+      continue;
+    }
+    if (trimmed.startsWith("```")) {
+      const fenceLines = [line];
+      i += 1;
+      while (i < rawLines.length) {
+        fenceLines.push(rawLines[i]);
+        if (rawLines[i].trim().startsWith("```")) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      if (fenceLines.length <= 8) {
+        blocks.push({ kind: "code", text: fenceLines.join("\n"), priority: 2 });
+      }
+      continue;
+    }
+    if (trimmed.startsWith("|")) {
+      const tableLines = [];
+      while (i < rawLines.length && rawLines[i].trim().startsWith("|")) {
+        if (tableLines.length < 8) {
+          tableLines.push(rawLines[i].trim());
+        }
+        i += 1;
+      }
+      if (tableLines.length >= 2) {
+        blocks.push({ kind: "table", text: tableLines.join("\n"), priority: 2 });
+      }
+      continue;
+    }
+    if (/^#\s+/.test(trimmed)) {
+      blocks.push({ kind: "h1", text: trimmed, priority: 4 });
+      i += 1;
+      continue;
+    }
+    if (/^##\s+/.test(trimmed)) {
+      blocks.push({ kind: "h2", text: trimmed, priority: 4 });
+      i += 1;
+      continue;
+    }
+    if (/^###\s+/.test(trimmed)) {
+      blocks.push({ kind: "h3", text: trimmed, priority: 3 });
+      i += 1;
+      continue;
+    }
+    if (/^([-*]\s+|\d+\.\s+|>\s+)/.test(trimmed)) {
+      const compactLine = trimmed.length > 210 ? `${trimmed.slice(0, 205).replace(/\s+\S*$/, "")}\u2026` : trimmed;
+      blocks.push({ kind: "rule", text: compactLine, priority: 4 });
+      i += 1;
+      continue;
+    }
+    if (/^\*\*[^*]+\*\*/.test(trimmed)) {
+      const compactBold = trimmed.length > 210 ? `${trimmed.slice(0, 205).replace(/\s+\S*$/, "")}\u2026` : trimmed;
+      blocks.push({ kind: "rule", text: compactBold, priority: 3 });
+      i += 1;
+      continue;
+    }
+    const paraLines = [trimmed];
+    i += 1;
+    while (i < rawLines.length && rawLines[i].trim() && !/^(#|[-*]\s|\d+\.\s|```|\||>|\*\*)/.test(rawLines[i].trim())) {
+      paraLines.push(rawLines[i].trim());
+      i += 1;
+    }
+    if (blocks.length <= 3) {
+      const joined = paraLines.join(" ");
+      const firstSentence = joined.split(/(?<=[.!?])\s+/)[0] ?? joined;
+      if (firstSentence.length <= 200) {
+        blocks.push({ kind: "para", text: firstSentence, priority: 3 });
+      }
+    }
+  }
+  const chosen = [];
+  let usedBytes = 0;
+  for (let idx = 0; idx < blocks.length; idx++) {
+    const b = blocks[idx];
+    if (usedBytes > bodyBudgetBytes * 0.65 && b.priority < 3) {
+      continue;
+    }
+    const separator = chosen.length === 0 ? "" : b.kind.startsWith("h") ? "\n\n" : "\n";
+    const candidateBytes = Buffer.byteLength(separator + b.text, "utf8");
+    if (usedBytes + candidateBytes > bodyBudgetBytes) {
+      break;
+    }
+    chosen.push(b);
+    usedBytes += candidateBytes;
+  }
+  while (chosen.length > 1 && (chosen[chosen.length - 1].kind === "h2" || chosen[chosen.length - 1].kind === "h3")) {
+    chosen.pop();
+  }
+  let assembledBody = "";
+  for (const b of chosen) {
+    if (!assembledBody) {
+      assembledBody = b.text;
+    } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3" || b.kind === "table" || b.kind === "code") {
+      assembledBody += `
+
+${b.text}`;
+    } else {
+      assembledBody += `
+${b.text}`;
+    }
+  }
+  const slimmedSkillMd = `${header}${assembledBody.trim()}
+${footer}`;
+  const slimmedBytes = Buffer.byteLength(slimmedSkillMd, "utf8");
+  return {
+    slimmedSkillMd,
+    fullGuideMd: fullAdaptedMd,
+    conciseDescription,
+    originalBytes,
+    slimmedBytes,
+    wasSlimmed: true
+  };
+}
+
 // src/skills/github-fetcher.ts
 import path5 from "node:path";
 var MAX_FILES_PER_SKILL = 40;
@@ -23650,8 +24009,37 @@ var SkillManager = class {
     const adaptedDir = path6.join(this.adaptedRoot, analyzed.id);
     if (fs4.existsSync(adaptedDir)) fs4.rmSync(adaptedDir, { recursive: true, force: true });
     fs4.mkdirSync(adaptedDir, { recursive: true });
+    let activeDescription = analyzed.description;
+    let slimmingMeta;
     if (analyzed.adaptedSkillMd) {
-      fs4.writeFileSync(path6.join(adaptedDir, "SKILL.md"), analyzed.adaptedSkillMd, "utf8");
+      const shouldSlim = params.slimByDefault ?? true;
+      if (shouldSlim) {
+        const distilled = distillSkillMarkdown(analyzed.adaptedSkillMd, {
+          skillNameOverride: `ext-${analyzed.id}`
+        });
+        const refsDir = path6.join(adaptedDir, "references");
+        fs4.mkdirSync(refsDir, { recursive: true });
+        fs4.writeFileSync(path6.join(refsDir, "full-guide.md"), distilled.fullGuideMd, "utf8");
+        fs4.writeFileSync(path6.join(adaptedDir, "SKILL.md"), distilled.slimmedSkillMd, "utf8");
+        activeDescription = distilled.conciseDescription;
+        slimmingMeta = {
+          isSlimmed: distilled.wasSlimmed,
+          originalSkillBytes: distilled.originalBytes,
+          activeSkillBytes: distilled.slimmedBytes,
+          hasFullGuideRef: true,
+          autoDisabledByProject: false
+        };
+      } else {
+        const bytes = Buffer.byteLength(analyzed.adaptedSkillMd, "utf8");
+        fs4.writeFileSync(path6.join(adaptedDir, "SKILL.md"), analyzed.adaptedSkillMd, "utf8");
+        slimmingMeta = {
+          isSlimmed: false,
+          originalSkillBytes: bytes,
+          activeSkillBytes: bytes,
+          hasFullGuideRef: false,
+          autoDisabledByProject: false
+        };
+      }
     }
     fs4.writeFileSync(
       path6.join(adaptedDir, "COMPATIBILITY_REPORT.md"),
@@ -23672,7 +24060,7 @@ var SkillManager = class {
       id: analyzed.id,
       originalName: analyzed.originalName,
       displayName: analyzed.displayName,
-      description: analyzed.description,
+      description: activeDescription,
       contentHash: analyzed.contentHash,
       source: params.source,
       version: {
@@ -23714,7 +24102,8 @@ var SkillManager = class {
         originalDir,
         adaptedDir,
         activePluginSkillDir: null
-      }
+      },
+      ...slimmingMeta ? { slimming: slimmingMeta } : {}
     };
     record2.paths.activePluginSkillDir = this.syncActiveSkillFolder(record2);
     const idx = reg.skills.findIndex((s) => s.id === record2.id);
@@ -23828,9 +24217,179 @@ var SkillManager = class {
       );
     }
     skill.enabled = enabled;
+    if (skill.slimming) {
+      skill.slimming.autoDisabledByProject = false;
+    }
     skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
     this.saveRegistry(reg);
     return skill;
+  }
+  /**
+   * Non-destructively slims a single skill (`SKILL.md <= ~3 KB` + concise frontmatter
+   * description) while archiving the full adapted guide in `references/full-guide.md`.
+   */
+  slimSkill(skillId) {
+    const reg = this.loadRegistry();
+    const skill = reg.skills.find((s) => s.id === skillId);
+    if (!skill) throw new Error(`Skill not found in registry: ${skillId}`);
+    const adaptedSkillPath = path6.join(skill.paths.adaptedDir, "SKILL.md");
+    const fullGuidePath = path6.join(skill.paths.adaptedDir, "references", "full-guide.md");
+    let fullSourceMd = "";
+    if (fs4.existsSync(fullGuidePath)) {
+      fullSourceMd = fs4.readFileSync(fullGuidePath, "utf8");
+    } else if (fs4.existsSync(adaptedSkillPath)) {
+      fullSourceMd = fs4.readFileSync(adaptedSkillPath, "utf8");
+      fs4.mkdirSync(path6.dirname(fullGuidePath), { recursive: true });
+      fs4.writeFileSync(fullGuidePath, fullSourceMd, "utf8");
+    } else {
+      throw new Error(`Adapted SKILL.md not found for skill "${skillId}" at ${adaptedSkillPath}`);
+    }
+    const distilled = distillSkillMarkdown(fullSourceMd, {
+      skillNameOverride: `ext-${skill.id}`
+    });
+    fs4.writeFileSync(adaptedSkillPath, distilled.slimmedSkillMd, "utf8");
+    skill.description = distilled.conciseDescription;
+    skill.slimming = {
+      isSlimmed: distilled.wasSlimmed,
+      originalSkillBytes: distilled.originalBytes,
+      activeSkillBytes: distilled.slimmedBytes,
+      hasFullGuideRef: true,
+      autoDisabledByProject: skill.slimming?.autoDisabledByProject ?? false
+    };
+    skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+    this.saveRegistry(reg);
+    return skill;
+  }
+  slimAllSkills() {
+    const reg = this.loadRegistry();
+    let slimmedCount = 0;
+    let bytesBefore = 0;
+    let bytesAfter = 0;
+    for (const skill of reg.skills) {
+      if (skill.compatibility === "incompatible") continue;
+      const adaptedSkillPath = path6.join(skill.paths.adaptedDir, "SKILL.md");
+      const fullGuidePath = path6.join(skill.paths.adaptedDir, "references", "full-guide.md");
+      let fullSourceMd = "";
+      if (fs4.existsSync(fullGuidePath)) {
+        fullSourceMd = fs4.readFileSync(fullGuidePath, "utf8");
+      } else if (fs4.existsSync(adaptedSkillPath)) {
+        fullSourceMd = fs4.readFileSync(adaptedSkillPath, "utf8");
+        fs4.mkdirSync(path6.dirname(fullGuidePath), { recursive: true });
+        fs4.writeFileSync(fullGuidePath, fullSourceMd, "utf8");
+      } else {
+        continue;
+      }
+      const distilled = distillSkillMarkdown(fullSourceMd, {
+        skillNameOverride: `ext-${skill.id}`
+      });
+      fs4.writeFileSync(adaptedSkillPath, distilled.slimmedSkillMd, "utf8");
+      bytesBefore += distilled.originalBytes;
+      bytesAfter += distilled.slimmedBytes;
+      if (distilled.wasSlimmed) slimmedCount += 1;
+      skill.description = distilled.conciseDescription;
+      skill.slimming = {
+        isSlimmed: distilled.wasSlimmed,
+        originalSkillBytes: distilled.originalBytes,
+        activeSkillBytes: distilled.slimmedBytes,
+        hasFullGuideRef: true,
+        autoDisabledByProject: skill.slimming?.autoDisabledByProject ?? false
+      };
+      skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+    }
+    this.saveRegistry(reg);
+    return { slimmedCount, bytesBefore, bytesAfter, skills: reg.skills };
+  }
+  restoreFullSkills(skillId) {
+    const reg = this.loadRegistry();
+    let restoredCount = 0;
+    for (const skill of reg.skills) {
+      if (skillId && skill.id !== skillId) continue;
+      const adaptedSkillPath = path6.join(skill.paths.adaptedDir, "SKILL.md");
+      const fullGuidePath = path6.join(skill.paths.adaptedDir, "references", "full-guide.md");
+      if (!fs4.existsSync(fullGuidePath)) continue;
+      const fullMd = fs4.readFileSync(fullGuidePath, "utf8");
+      fs4.writeFileSync(adaptedSkillPath, fullMd, "utf8");
+      const parsed = parseYamlFrontmatter(fullMd);
+      if (typeof parsed.fields.description === "string" && parsed.fields.description.trim()) {
+        skill.description = parsed.fields.description.trim().replace(/^["']+|["']+$/g, "");
+      }
+      const fullBytes = Buffer.byteLength(fullMd, "utf8");
+      skill.slimming = {
+        isSlimmed: false,
+        originalSkillBytes: fullBytes,
+        activeSkillBytes: fullBytes,
+        hasFullGuideRef: true,
+        autoDisabledByProject: skill.slimming?.autoDisabledByProject ?? false
+      };
+      skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+      restoredCount += 1;
+    }
+    this.saveRegistry(reg);
+    return { restoredCount, skills: reg.skills };
+  }
+  /**
+   * Automatically prunes unrelated imported `ext-*` skills for the active project stack
+   * so Antigravity only injects relevant `<skills>` metadata per turn.
+   */
+  syncSkillsForProject(params) {
+    const reg = this.loadRegistry();
+    const enabledIds = [];
+    const autoDisabledIds = [];
+    for (const skill of reg.skills) {
+      if (skill.compatibility === "incompatible") continue;
+      const relevant = isSkillRelevantForProject({
+        skillId: skill.id,
+        assignedAgents: skill.assignedAgents,
+        projectType: params.projectType,
+        activeAgentIds: params.activeAgentIds,
+        ideaText: params.ideaText
+      });
+      if (!skill.slimming) {
+        const adaptedSkillPath = path6.join(skill.paths.adaptedDir, "SKILL.md");
+        const activeBytes = fs4.existsSync(adaptedSkillPath) ? fs4.statSync(adaptedSkillPath).size : 3e3;
+        skill.slimming = {
+          isSlimmed: false,
+          originalSkillBytes: activeBytes,
+          activeSkillBytes: activeBytes,
+          hasFullGuideRef: fs4.existsSync(
+            path6.join(skill.paths.adaptedDir, "references", "full-guide.md")
+          ),
+          autoDisabledByProject: false
+        };
+      }
+      if (relevant) {
+        if (!skill.enabled && skill.slimming.autoDisabledByProject) {
+          skill.enabled = true;
+          skill.slimming.autoDisabledByProject = false;
+          skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+        }
+        if (skill.enabled) enabledIds.push(skill.id);
+      } else if (skill.enabled) {
+        skill.enabled = false;
+        skill.slimming.autoDisabledByProject = true;
+        skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+        autoDisabledIds.push(skill.id);
+      } else if (skill.slimming.autoDisabledByProject) {
+        autoDisabledIds.push(skill.id);
+      }
+    }
+    this.saveRegistry(reg);
+    return { enabledIds, autoDisabledIds, skills: reg.skills };
+  }
+  restoreAutoPrunedSkills() {
+    const reg = this.loadRegistry();
+    const restoredIds = [];
+    for (const skill of reg.skills) {
+      if (skill.compatibility === "incompatible") continue;
+      if (!skill.enabled && skill.slimming?.autoDisabledByProject) {
+        skill.enabled = true;
+        skill.slimming.autoDisabledByProject = false;
+        skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+        restoredIds.push(skill.id);
+      }
+    }
+    this.saveRegistry(reg);
+    return { restoredIds, skills: reg.skills };
   }
   getSkillsForAgent(agentId) {
     const resolved = resolveAgentId(agentId);
@@ -23958,18 +24517,85 @@ var PreferencesStore = class {
   constructor(dataDir2) {
     this.filePath = path7.join(path7.resolve(dataDir2), "preferences.json");
   }
+  readRaw() {
+    return readJsonSafe(this.filePath, null);
+  }
   load() {
-    const existing = readJsonSafe(this.filePath, null);
+    const existing = this.readRaw();
     if (existing && existing.profile) {
-      return existing;
+      const { tokenOptimization: _tok, dashboardTheme: _theme, ...perms } = existing;
+      return perms;
     }
     return createPermissionPreset("essential");
   }
   save(prefs) {
+    const raw = this.readRaw();
     fs5.mkdirSync(path7.dirname(this.filePath), { recursive: true });
     prefs.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    atomicWriteJson(this.filePath, prefs);
+    const toWrite = {
+      ...prefs,
+      ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
+      ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
+    };
+    atomicWriteJson(this.filePath, toWrite);
     return prefs;
+  }
+  loadDashboardTheme() {
+    const raw = this.readRaw();
+    if (raw?.dashboardTheme === "helion-midnight" || raw?.dashboardTheme === "helion-light" || raw?.dashboardTheme === "graphite-slate" || raw?.dashboardTheme === "host") {
+      return raw.dashboardTheme;
+    }
+    return "helion-midnight";
+  }
+  saveDashboardTheme(theme) {
+    const raw = this.readRaw();
+    const perms = this.load();
+    fs5.mkdirSync(path7.dirname(this.filePath), { recursive: true });
+    const toWrite = {
+      ...perms,
+      ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
+      dashboardTheme: theme
+    };
+    atomicWriteJson(this.filePath, toWrite);
+    return theme;
+  }
+  loadTokenOptimization() {
+    const raw = this.readRaw();
+    const tok = raw?.tokenOptimization;
+    if (tok && tok.mode && tok.modelRouting) {
+      return tok;
+    }
+    return createTokenOptimizationPreset("balanced");
+  }
+  saveTokenOptimization(config2) {
+    const raw = this.readRaw();
+    const perms = this.load();
+    fs5.mkdirSync(path7.dirname(this.filePath), { recursive: true });
+    const next = {
+      ...config2,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    const toWrite = {
+      ...perms,
+      tokenOptimization: next,
+      ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
+    };
+    atomicWriteJson(this.filePath, toWrite);
+    return next;
+  }
+  updateTokenOptimization(input) {
+    const base = input.mode ? createTokenOptimizationPreset(input.mode) : this.loadTokenOptimization();
+    const merged = {
+      ...base,
+      ...input.modelRouting !== void 0 ? { modelRouting: input.modelRouting } : {},
+      ...input.compactSkillBodies !== void 0 ? { compactSkillBodies: input.compactSkillBodies } : {},
+      ...input.autoPruneProjectSkills !== void 0 ? { autoPruneProjectSkills: input.autoPruneProjectSkills } : {},
+      ...input.compactMcpResponses !== void 0 ? { compactMcpResponses: input.compactMcpResponses } : {},
+      ...input.mergeLightweightPhases !== void 0 ? { mergeLightweightPhases: input.mergeLightweightPhases } : {},
+      ...input.maxSubagentSummaryWords !== void 0 ? { maxSubagentSummaryWords: input.maxSubagentSummaryWords } : {},
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    return this.saveTokenOptimization(merged);
   }
   update(input) {
     const base = input.profile ? createPermissionPreset(input.profile) : this.load();
@@ -23988,9 +24614,305 @@ var PreferencesStore = class {
   }
 };
 
-// src/engine/agent-registry.ts
+// src/engine/token-optimizer.ts
 import fs6 from "node:fs";
 import path8 from "node:path";
+var V21_BASELINE_TURN_BYTES = 11950;
+var V21_BASELINE_TURN_TOKENS = Math.round(V21_BASELINE_TURN_BYTES / 4);
+var CRITICAL_TASK_PATTERN = /\b(auth|authentication|oauth|jwt|rbac|permission|access[- ]control|encryption|crypto|secret|vulnerability|owasp|stride|threat[- ]model|sql[- ]injection|xss|csrf|payment|stripe|billing|production[- ]deploy|zero[- ]downtime|migration|rollback)\b/i;
+var COMPLEX_TASK_PATTERN = /\b(architecture|system[- ]design|schema|er[- ]diagram|state[- ]machine|websocket|realtime|concurrency|race[- ]condition|deadlock|root[- ]cause|debug|diagnos|refactor|webhook|performance|n\+1|memory[- ]leak|dag|orchestrat|multi[- ]tenant|offline[- ]sync)\b/i;
+var TRIVIAL_TASK_PATTERN = /\b(readme|changelog|env\.example|gitignore|license|typo|badge|smoke[- ]check|format|lint|status[- ]summary|seed[- ]data|mock[- ]data|fixture|copywriting|placeholder|boilerplate[- ]types)\b/i;
+function classifyTaskComplexity(params) {
+  if (params.explicitComplexity) {
+    return params.explicitComplexity;
+  }
+  const agent = resolveAgentId(params.assignedAgent);
+  const text = `${params.title} ${params.description} ${(params.deliverables ?? []).join(" ")}`;
+  const deliverableCount = params.deliverables?.length ?? 0;
+  if (params.priority === "critical" || CRITICAL_TASK_PATTERN.test(text)) {
+    return "critical";
+  }
+  if (agent === "crew-security" && (params.phase === 3 || params.phase === 7 || params.phase === 8)) {
+    return "critical";
+  }
+  if (agent === "crew-architect" && params.phase === 3) {
+    return "critical";
+  }
+  if (COMPLEX_TASK_PATTERN.test(text)) {
+    return "complex";
+  }
+  if (agent === "crew-architect" && params.phase === 5) {
+    return "complex";
+  }
+  if (params.priority === "high" && (params.phase === 3 || params.phase === 5 || params.phase === 6 || params.phase === 7) && deliverableCount >= 3) {
+    return "complex";
+  }
+  if (deliverableCount >= 5) {
+    return "complex";
+  }
+  if (TRIVIAL_TASK_PATTERN.test(text)) {
+    return "trivial";
+  }
+  if (params.phase === 9 && params.priority !== "high") {
+    return "trivial";
+  }
+  if (params.priority === "low" && deliverableCount <= 1) {
+    return "trivial";
+  }
+  return "standard";
+}
+function recommendModelForTask(params) {
+  const agent = resolveAgentId(params.assignedAgent);
+  if (params.config.modelRouting === "user_selected" || params.config.mode === "max_quality") {
+    const tier2 = ANTIGRAVITY_MODEL_TIERS.user_selected;
+    return {
+      complexity: params.complexity,
+      modelTierKey: tier2.key,
+      recommendedModel: tier2.runtimeModelTier,
+      displayLabel: tier2.displayLabel,
+      shortBadge: tier2.shortBadge,
+      reason: "Locked to User Selected model in Antigravity (inherit)."
+    };
+  }
+  if (params.complexity === "critical") {
+    const tier2 = ANTIGRAVITY_MODEL_TIERS.user_selected;
+    return {
+      complexity: params.complexity,
+      modelTierKey: tier2.key,
+      recommendedModel: tier2.runtimeModelTier,
+      displayLabel: tier2.displayLabel,
+      shortBadge: tier2.shortBadge,
+      reason: "Critical architecture/security/auth/migration task pinned to User Selected frontier model (Neon / Carbon / Claude 5.5)."
+    };
+  }
+  if (params.complexity === "complex") {
+    if (params.config.mode === "economy" && agent !== "crew-architect" && agent !== "crew-security") {
+      const tier3 = ANTIGRAVITY_MODEL_TIERS.hydrogen;
+      return {
+        complexity: params.complexity,
+        modelTierKey: tier3.key,
+        recommendedModel: tier3.runtimeModelTier,
+        displayLabel: tier3.displayLabel,
+        shortBadge: tier3.shortBadge,
+        reason: "Economy mode offloads moderate-complex implementation to Gemini 4 Hydrogen."
+      };
+    }
+    const tier2 = ANTIGRAVITY_MODEL_TIERS.user_selected;
+    return {
+      complexity: params.complexity,
+      modelTierKey: tier2.key,
+      recommendedModel: tier2.runtimeModelTier,
+      displayLabel: tier2.displayLabel,
+      shortBadge: tier2.shortBadge,
+      reason: "Complex engineering task kept on User Selected model in Balanced mode."
+    };
+  }
+  if (params.complexity === "trivial") {
+    const tier2 = ANTIGRAVITY_MODEL_TIERS.hydrogen_lite;
+    return {
+      complexity: params.complexity,
+      modelTierKey: tier2.key,
+      recommendedModel: tier2.runtimeModelTier,
+      displayLabel: tier2.displayLabel,
+      shortBadge: tier2.shortBadge,
+      reason: "Trivial doc/config/check task routed to Gemini 4 Hydrogen (Lite) to preserve frontier quota."
+    };
+  }
+  const tier = ANTIGRAVITY_MODEL_TIERS.hydrogen;
+  return {
+    complexity: params.complexity,
+    modelTierKey: tier.key,
+    recommendedModel: tier.runtimeModelTier,
+    displayLabel: tier.displayLabel,
+    shortBadge: tier.shortBadge,
+    reason: "Standard task offloaded to Gemini 4 Hydrogen worker, saving Neon / Carbon / Claude 5.5 quota."
+  };
+}
+function getFastTrackPhasePlan(params) {
+  if (!params.config.mergeLightweightPhases || params.config.mode === "max_quality") {
+    return {
+      mergePhase1And2: false,
+      mergePhase8And9: false,
+      summary: "Full 9-phase separation active (no phase merging)."
+    };
+  }
+  const isMassiveEnterprise = params.config.mode === "balanced" && params.activeAgentsCount >= 9 && /enterprise|distributed|microservices/i.test(params.projectType);
+  if (isMassiveEnterprise) {
+    return {
+      mergePhase1And2: false,
+      mergePhase8And9: true,
+      summary: "Large scope: keep P1 & P2 separate; merge P8 + P9 into one DevOps/Docs pass."
+    };
+  }
+  return {
+    mergePhase1And2: true,
+    mergePhase8And9: true,
+    summary: "Fast-Track active: combine Phase 1+2 in a single Sherlock pass and Phase 8+9 in a single DevOps/Docs pass."
+  };
+}
+function measurePluginStaticBytes(pluginRoot2) {
+  if (!pluginRoot2 || !fs6.existsSync(pluginRoot2)) {
+    return {
+      rulesBytes: 900,
+      agentsFrontmatterBytes: 1100,
+      builtInSkillsCount: 6,
+      builtInFrontmatterBytes: 780,
+      builtInOriginalBytes: 29500,
+      builtInActiveBytes: 15e3
+    };
+  }
+  let rulesBytes = 0;
+  const rulesFile = path8.join(pluginRoot2, "rules", "AGENTS.md");
+  if (fs6.existsSync(rulesFile)) {
+    try {
+      rulesBytes = fs6.statSync(rulesFile).size;
+    } catch {
+      rulesBytes = 900;
+    }
+  }
+  let agentsFrontmatterBytes = 0;
+  const agentsDir = path8.join(pluginRoot2, "agents");
+  if (fs6.existsSync(agentsDir)) {
+    try {
+      for (const f of fs6.readdirSync(agentsDir)) {
+        if (!f.endsWith(".md")) continue;
+        const raw = fs6.readFileSync(path8.join(agentsDir, f), "utf8");
+        const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+        agentsFrontmatterBytes += m ? Buffer.byteLength(m[1], "utf8") : 120;
+      }
+    } catch {
+      agentsFrontmatterBytes = 1100;
+    }
+  }
+  let builtInSkillsCount = 0;
+  let builtInFrontmatterBytes = 0;
+  let builtInActiveBytes = 0;
+  let builtInOriginalBytes = 0;
+  const skillsDir = path8.join(pluginRoot2, "skills");
+  if (fs6.existsSync(skillsDir)) {
+    try {
+      for (const entry of fs6.readdirSync(skillsDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith("ext-")) continue;
+        const skillMd = path8.join(skillsDir, entry.name, "SKILL.md");
+        if (!fs6.existsSync(skillMd)) continue;
+        builtInSkillsCount += 1;
+        const raw = fs6.readFileSync(skillMd, "utf8");
+        const activeB = Buffer.byteLength(raw, "utf8");
+        builtInActiveBytes += activeB;
+        const fullRef = path8.join(skillsDir, entry.name, "references", "full-guide.md");
+        if (fs6.existsSync(fullRef)) {
+          builtInOriginalBytes += fs6.statSync(fullRef).size;
+        } else {
+          builtInOriginalBytes += activeB;
+        }
+        const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+        builtInFrontmatterBytes += m ? Buffer.byteLength(m[1], "utf8") : 130;
+      }
+    } catch {
+      builtInSkillsCount = 6;
+      builtInFrontmatterBytes = 780;
+    }
+  }
+  return {
+    rulesBytes,
+    agentsFrontmatterBytes,
+    builtInSkillsCount,
+    builtInFrontmatterBytes,
+    builtInOriginalBytes,
+    builtInActiveBytes
+  };
+}
+function computeTokenSavingsSummary(params) {
+  const staticStats = measurePluginStaticBytes(params.pluginRoot);
+  const enabledExt = params.skills.filter(
+    (s) => s.enabled && s.compatibility !== "incompatible"
+  );
+  const autoPrunedCount = params.skills.filter(
+    (s) => !s.enabled && s.slimming?.autoDisabledByProject
+  ).length;
+  const slimmedCount = params.skills.filter((s) => s.slimming?.isSlimmed).length;
+  let extFrontmatterBytes = 0;
+  let extOriginalBytes = 0;
+  let extActiveBytes = 0;
+  for (const s of params.skills) {
+    const origB = s.slimming?.originalSkillBytes ?? Math.max(3500, s.description.length * 25);
+    const actB = s.slimming?.activeSkillBytes ?? origB;
+    extOriginalBytes += origB;
+    if (s.enabled && s.compatibility !== "incompatible") {
+      extActiveBytes += actB;
+      extFrontmatterBytes += Buffer.byteLength(`name: ext-${s.id}
+description: ${s.description}`, "utf8");
+    }
+  }
+  const activeTurnBytes = staticStats.rulesBytes + staticStats.agentsFrontmatterBytes + staticStats.builtInFrontmatterBytes + extFrontmatterBytes;
+  const activeTurnOverheadTokens = Math.max(1, Math.round(activeTurnBytes / 4));
+  const turnOverheadSavedPercent = Math.max(
+    0,
+    Math.min(
+      95,
+      Math.round(
+        (V21_BASELINE_TURN_TOKENS - activeTurnOverheadTokens) / V21_BASELINE_TURN_TOKENS * 100
+      )
+    )
+  );
+  const originalSkillsBytes = staticStats.builtInOriginalBytes + extOriginalBytes;
+  const activeSkillsBytes = staticStats.builtInActiveBytes + extActiveBytes;
+  const skillsBytesSavedPercent = originalSkillsBytes > 0 ? Math.max(
+    0,
+    Math.min(
+      95,
+      Math.round((originalSkillsBytes - activeSkillsBytes) / originalSkillsBytes * 100)
+    )
+  ) : 0;
+  let hydrogenTasksCount = 0;
+  let frontierTasksCount = 0;
+  for (const t of params.tasks) {
+    if (t.recommendedModel === "flash" || t.recommendedModel === "flash_lite") {
+      hydrogenTasksCount += 1;
+    } else {
+      frontierTasksCount += 1;
+    }
+  }
+  return {
+    mode: params.config.mode,
+    modelRouting: params.config.modelRouting,
+    baselineTurnOverheadTokens: V21_BASELINE_TURN_TOKENS,
+    activeTurnOverheadTokens,
+    turnOverheadSavedPercent,
+    totalSkillsCount: staticStats.builtInSkillsCount + params.skills.length,
+    activeSkillsCount: staticStats.builtInSkillsCount + enabledExt.length,
+    autoPrunedSkillsCount: autoPrunedCount,
+    slimmedSkillsCount: slimmedCount,
+    originalSkillsBytes,
+    activeSkillsBytes,
+    skillsBytesSavedPercent,
+    hydrogenTasksCount,
+    frontierTasksCount,
+    metricSource: "estimated_bytes_4b_per_token"
+  };
+}
+function buildUiToolResult(text, structured) {
+  return {
+    content: [{ type: "text", text }],
+    structuredContent: structured
+  };
+}
+function buildModelToolResult(text, structured, options) {
+  const compact = options?.compactMcpResponses ?? true;
+  if (compact && !options?.verbose) {
+    return {
+      content: [{ type: "text", text }]
+    };
+  }
+  return {
+    content: [{ type: "text", text }],
+    structuredContent: structured
+  };
+}
+
+// src/engine/agent-registry.ts
+import fs7 from "node:fs";
+import path9 from "node:path";
 var VALID_NATIVE_TOOLS = /* @__PURE__ */ new Set([
   "read_file",
   "edit_file",
@@ -24000,11 +24922,11 @@ var VALID_NATIVE_TOOLS = /* @__PURE__ */ new Set([
   "search_web"
 ]);
 function readInstructionsFile(filePath) {
-  const resolved = path8.resolve(filePath);
-  if (!fs6.existsSync(resolved)) {
+  const resolved = path9.resolve(filePath);
+  if (!fs7.existsSync(resolved)) {
     throw new Error(`Instructions markdown file not found: ${resolved}`);
   }
-  const raw = fs6.readFileSync(resolved, "utf8");
+  const raw = fs7.readFileSync(resolved, "utf8");
   const stripped = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
   return stripped || raw.trim();
 }
@@ -24053,8 +24975,8 @@ var AgentRegistryStore = class {
   filePath;
   pluginAgentsDir;
   constructor(dataDir2, pluginRoot2) {
-    this.filePath = path8.join(path8.resolve(dataDir2), "agents-registry.json");
-    this.pluginAgentsDir = pluginRoot2 ? path8.join(path8.resolve(pluginRoot2), "agents") : null;
+    this.filePath = path9.join(path9.resolve(dataDir2), "agents-registry.json");
+    this.pluginAgentsDir = pluginRoot2 ? path9.join(path9.resolve(pluginRoot2), "agents") : null;
   }
   loadFile() {
     const existing = readJsonSafe(this.filePath, null);
@@ -24080,17 +25002,17 @@ var AgentRegistryStore = class {
     return seeded;
   }
   saveFile(data) {
-    fs6.mkdirSync(path8.dirname(this.filePath), { recursive: true });
+    fs7.mkdirSync(path9.dirname(this.filePath), { recursive: true });
     data.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     atomicWriteJson(this.filePath, data);
   }
   syncAgentMarkdown(def, isRenameOnly = false) {
     if (!this.pluginAgentsDir) return;
     try {
-      fs6.mkdirSync(this.pluginAgentsDir, { recursive: true });
-      const mdPath = path8.join(this.pluginAgentsDir, `${def.id}.md`);
-      if (isRenameOnly && !def.isCustom && fs6.existsSync(mdPath)) {
-        let content = fs6.readFileSync(mdPath, "utf8");
+      fs7.mkdirSync(this.pluginAgentsDir, { recursive: true });
+      const mdPath = path9.join(this.pluginAgentsDir, `${def.id}.md`);
+      if (isRenameOnly && !def.isCustom && fs7.existsSync(mdPath)) {
+        let content = fs7.readFileSync(mdPath, "utf8");
         content = content.replace(
           /^You are \*\*[^*]+\*\*, [^\r\n]+$/m,
           `You are **${def.name}**, ${def.role} on the **AI Software Development Crew**, reporting to **Atlas**.`
@@ -24110,10 +25032,10 @@ ${def.customInstructions.trim()}
         } else {
           content += "\n";
         }
-        fs6.writeFileSync(mdPath, content, "utf8");
+        fs7.writeFileSync(mdPath, content, "utf8");
         return;
       }
-      fs6.writeFileSync(mdPath, buildAgentMarkdown(def), "utf8");
+      fs7.writeFileSync(mdPath, buildAgentMarkdown(def), "utf8");
     } catch {
     }
   }
@@ -24212,8 +25134,8 @@ ${def.customInstructions.trim()}
     this.saveFile(reg);
     if (this.pluginAgentsDir) {
       try {
-        const mdPath = path8.join(this.pluginAgentsDir, `${target.id}.md`);
-        if (fs6.existsSync(mdPath)) fs6.rmSync(mdPath, { force: true });
+        const mdPath = path9.join(this.pluginAgentsDir, `${target.id}.md`);
+        if (fs7.existsSync(mdPath)) fs7.rmSync(mdPath, { force: true });
       } catch {
       }
     }
@@ -24243,7 +25165,7 @@ var OrchestratorService = class {
   agentRegistry;
   resolveWorkspace(workspacePath) {
     if (workspacePath && workspacePath.trim().length > 0) {
-      return path9.resolve(workspacePath);
+      return path10.resolve(workspacePath);
     }
     return this.globalIndex.getLatestWorkspace();
   }
@@ -24324,11 +25246,21 @@ var OrchestratorService = class {
     }
     store.saveProject(project);
     this.globalIndex.upsertProject(project);
+    const tokConfig = this.preferences.loadTokenOptimization();
+    let prunedCount = 0;
+    if (tokConfig.autoPruneProjectSkills && tokConfig.mode !== "max_quality") {
+      const sync = this.skillManager.syncSkillsForProject({
+        projectType: project.projectType,
+        activeAgentIds: [...activeSet],
+        ideaText: project.idea
+      });
+      prunedCount = sync.autoDisabledIds.length;
+    }
     store.appendAudit({
       category: "lifecycle",
       agentId: "crew-atlas",
-      summary: `Selected ${activeSet.size} active agents for project`,
-      details: { activeAgents: [...activeSet], rationale: input.rationale ?? null }
+      summary: `Selected ${activeSet.size} active agents for project${prunedCount > 0 ? ` (auto-pruned ${prunedCount} unrelated stack skill(s))` : ""}`,
+      details: { activeAgents: [...activeSet], rationale: input.rationale ?? null, prunedCount }
     });
     return project;
   }
@@ -24379,6 +25311,22 @@ var OrchestratorService = class {
     if (detectDependencyCycle(tasks, id, dependsOn)) {
       throw new Error(`Dependency cycle detected when creating task "${input.title}".`);
     }
+    const tokConfig = this.preferences.loadTokenOptimization();
+    const complexity = classifyTaskComplexity({
+      phase: input.phase,
+      priority: input.priority,
+      assignedAgent: resolvedAgent,
+      title: input.title,
+      description: input.description,
+      deliverables: input.deliverables,
+      explicitComplexity: input.complexity
+    });
+    const modelRec = recommendModelForTask({
+      complexity,
+      assignedAgent: resolvedAgent,
+      phase: input.phase,
+      config: tokConfig
+    });
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const task = {
       id,
@@ -24389,6 +25337,9 @@ var OrchestratorService = class {
       assignedAgent: resolvedAgent,
       status: "pending",
       priority: input.priority ?? "medium",
+      complexity,
+      modelTierKey: modelRec.modelTierKey,
+      recommendedModel: modelRec.recommendedModel,
       dependsOn,
       acceptanceCriteria: input.acceptanceCriteria ?? [],
       deliverables: input.deliverables ?? [],
@@ -24412,8 +25363,15 @@ var OrchestratorService = class {
     store.appendAudit({
       category: "task",
       agentId: "crew-atlas",
-      summary: `Created task ${task.id} (${task.title}) -> ${task.assignedAgent}`,
-      details: { taskId: task.id, phase: task.phase, dependsOn }
+      summary: `Created task ${task.id} (${task.title}) -> ${task.assignedAgent} [${modelRec.shortBadge}]`,
+      details: {
+        taskId: task.id,
+        phase: task.phase,
+        complexity,
+        modelTierKey: modelRec.modelTierKey,
+        recommendedModel: modelRec.recommendedModel,
+        dependsOn
+      }
     });
     return { task, deduplicated: false };
   }
@@ -24490,6 +25448,24 @@ var OrchestratorService = class {
     const previousAgent = task.assignedAgent;
     task.reassignedFrom.push(previousAgent);
     task.assignedAgent = resolvedNewAgent;
+    const tokConfig = this.preferences.loadTokenOptimization();
+    const complexity = task.complexity ?? classifyTaskComplexity({
+      phase: task.phase,
+      priority: task.priority,
+      assignedAgent: resolvedNewAgent,
+      title: task.title,
+      description: task.description,
+      deliverables: task.deliverables
+    });
+    const modelRec = recommendModelForTask({
+      complexity,
+      assignedAgent: resolvedNewAgent,
+      phase: task.phase,
+      config: tokConfig
+    });
+    task.complexity = complexity;
+    task.modelTierKey = modelRec.modelTierKey;
+    task.recommendedModel = modelRec.recommendedModel;
     task.status = escalatedToUser ? "blocked" : "pending";
     task.lastError = input.reason;
     task.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -24619,6 +25595,101 @@ var OrchestratorService = class {
   setPermissionPreferences(input) {
     return this.preferences.update(input);
   }
+  getTokenOptimizationConfig() {
+    return this.preferences.loadTokenOptimization();
+  }
+  getTokenOptimizationSettings(workspacePath) {
+    const config2 = this.preferences.loadTokenOptimization();
+    const resolved = this.resolveWorkspace(workspacePath);
+    const store = resolved ? new WorkspaceStore(resolved) : null;
+    const project = store?.exists() ? store.getProject() : null;
+    const tasks = store?.exists() ? store.getTasks() : [];
+    const activeAgentsCount = project ? Object.values(project.agents).filter((a) => a.active).length : 5;
+    const savings = computeTokenSavingsSummary({
+      config: config2,
+      tasks,
+      skills: this.skillManager.listSkills(),
+      pluginRoot: this.pluginRoot
+    });
+    const fastTrack = getFastTrackPhasePlan({
+      projectType: project?.projectType ?? "fullstack-web",
+      activeAgentsCount,
+      config: config2
+    });
+    return { config: config2, savings, fastTrack };
+  }
+  setTokenOptimizationSettings(input) {
+    const { workspacePath, ...prefUpdates } = input;
+    const config2 = this.preferences.updateTokenOptimization(prefUpdates);
+    const resolved = this.resolveWorkspace(workspacePath);
+    if (resolved) {
+      const store = new WorkspaceStore(resolved);
+      const project = store.exists() ? store.getProject() : null;
+      if (project) {
+        const tasks = store.getTasks();
+        let changed = false;
+        for (const t of tasks) {
+          if (t.status === "completed" || t.status === "cancelled") continue;
+          const complexity = t.complexity ?? classifyTaskComplexity({
+            phase: t.phase,
+            priority: t.priority,
+            assignedAgent: t.assignedAgent,
+            title: t.title,
+            description: t.description,
+            deliverables: t.deliverables
+          });
+          const rec = recommendModelForTask({
+            complexity,
+            assignedAgent: t.assignedAgent,
+            phase: t.phase,
+            config: config2
+          });
+          t.complexity = complexity;
+          t.modelTierKey = rec.modelTierKey;
+          t.recommendedModel = rec.recommendedModel;
+          changed = true;
+        }
+        if (changed) store.saveTasks(tasks);
+        if (config2.autoPruneProjectSkills && config2.mode !== "max_quality") {
+          const activeIds = Object.values(project.agents).filter((a) => a.active).map((a) => a.id);
+          this.skillManager.syncSkillsForProject({
+            projectType: project.projectType,
+            activeAgentIds: activeIds,
+            ideaText: project.idea
+          });
+        } else {
+          this.skillManager.restoreAutoPrunedSkills();
+        }
+      }
+    } else if (!config2.autoPruneProjectSkills || config2.mode === "max_quality") {
+      this.skillManager.restoreAutoPrunedSkills();
+    }
+    return this.getTokenOptimizationSettings(workspacePath);
+  }
+  syncProjectSkills(options) {
+    if (options?.restoreAll) {
+      const res2 = this.skillManager.restoreAutoPrunedSkills();
+      return {
+        enabledIds: res2.skills.filter((s) => s.enabled).map((s) => s.id),
+        autoDisabledIds: [],
+        restoredIds: res2.restoredIds
+      };
+    }
+    const store = this.getStore(options?.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error("Project not initialized in workspace.");
+    const activeIds = Object.values(project.agents).filter((a) => a.active).map((a) => a.id);
+    const res = this.skillManager.syncSkillsForProject({
+      projectType: project.projectType,
+      activeAgentIds: activeIds,
+      ideaText: project.idea
+    });
+    return {
+      enabledIds: res.enabledIds,
+      autoDisabledIds: res.autoDisabledIds,
+      restoredIds: []
+    };
+  }
   listAgents() {
     return this.agentRegistry.listAgents();
   }
@@ -24706,8 +25777,8 @@ var OrchestratorService = class {
     }
     let entries = [...indexedProjects];
     if (options?.workspacePath && options.workspacePath.trim().length > 0) {
-      const targetPath = path9.resolve(options.workspacePath);
-      const matching = entries.filter((e) => path9.resolve(e.workspacePath) === targetPath);
+      const targetPath = path10.resolve(options.workspacePath);
+      const matching = entries.filter((e) => path10.resolve(e.workspacePath) === targetPath);
       if (matching.length > 0) {
         entries = matching;
       } else {
@@ -24836,6 +25907,12 @@ var OrchestratorService = class {
       };
     });
   }
+  getDashboardTheme() {
+    return this.preferences.loadDashboardTheme();
+  }
+  setDashboardTheme(theme) {
+    return this.preferences.saveDashboardTheme(theme);
+  }
   getDashboardSnapshot(workspacePath) {
     const projectsIndex = this.globalIndex.listProjects();
     const projectUsage = this.getProjectAgentUsage();
@@ -24843,8 +25920,16 @@ var OrchestratorService = class {
     const quotaState = this.quotaGuard.load();
     const skillsReport = this.skillManager.getReport();
     const permissionPreferences = this.preferences.load();
+    const tokenOptimization = this.preferences.loadTokenOptimization();
+    const dashboardTheme = this.preferences.loadDashboardTheme();
     const agentCatalog = this.agentRegistry.listAgents();
     if (!resolved) {
+      const tokenSavings2 = computeTokenSavingsSummary({
+        config: tokenOptimization,
+        tasks: [],
+        skills: this.skillManager.listSkills(),
+        pluginRoot: this.pluginRoot
+      });
       return {
         project: null,
         projectsIndex,
@@ -24869,15 +25954,25 @@ var OrchestratorService = class {
         agentNotes: {},
         skillsReport,
         permissionPreferences,
+        tokenOptimization,
+        tokenSavings: tokenSavings2,
+        dashboardTheme,
         agentCatalog
       };
     }
     const store = new WorkspaceStore(resolved);
+    const tasks = store.getTasks();
+    const tokenSavings = computeTokenSavingsSummary({
+      config: tokenOptimization,
+      tasks,
+      skills: this.skillManager.listSkills(),
+      pluginRoot: this.pluginRoot
+    });
     return {
       project: store.getProject(),
       projectsIndex,
       projectUsage,
-      tasks: store.getTasks(),
+      tasks,
       approvals: store.getApprovals(),
       messages: store.getMessages(200),
       auditLog: store.getAuditLog(200),
@@ -24888,6 +25983,9 @@ var OrchestratorService = class {
       agentNotes: store.getAllAgentNotes(),
       skillsReport,
       permissionPreferences,
+      tokenOptimization,
+      tokenSavings,
+      dashboardTheme,
       agentCatalog
     };
   }
@@ -24900,9 +25998,9 @@ function parseArg(flag) {
   const hit = process.argv.find((a) => a.startsWith(prefix));
   return hit ? hit.slice(prefix.length) : void 0;
 }
-var dataDir = parseArg("--data-dir") || process.env.PLUGIN_DATA || path10.join(os.homedir(), ".gemini", "config", "plugins", "ai-dev-crew", "data");
+var dataDir = parseArg("--data-dir") || process.env.PLUGIN_DATA || path11.join(os.homedir(), ".gemini", "config", "plugins", "ai-dev-crew", "data");
 var pluginRoot = parseArg("--plugin-root") || process.env.PLUGIN_ROOT || null;
-var dashboardHtmlPath = parseArg("--dashboard-html") || process.env.AI_DEV_CREW_DASHBOARD_HTML || path10.join(path10.dirname(process.argv[1] || "."), "dashboard.html");
+var dashboardHtmlPath = parseArg("--dashboard-html") || process.env.AI_DEV_CREW_DASHBOARD_HTML || path11.join(path11.dirname(process.argv[1] || "."), "dashboard.html");
 var service = new OrchestratorService(dataDir, pluginRoot);
 var server = new McpServer(
   {
@@ -24931,8 +26029,8 @@ server.registerResource(
   },
   async () => {
     let html = "<!doctype html><html><body><h2>Helion Crew Dashboard build not found.</h2></body></html>";
-    if (fs7.existsSync(dashboardHtmlPath)) {
-      html = fs7.readFileSync(dashboardHtmlPath, "utf8");
+    if (fs8.existsSync(dashboardHtmlPath)) {
+      html = fs8.readFileSync(dashboardHtmlPath, "utf8");
     }
     return {
       contents: [
@@ -24945,17 +26043,22 @@ server.registerResource(
     };
   }
 );
-function jsonResult(text, structured) {
-  return {
-    content: [{ type: "text", text }],
-    structuredContent: structured
-  };
+function uiResult(text, structured) {
+  return buildUiToolResult(text, structured);
 }
+function modelResult(text, structured, verbose) {
+  const tok = service.getTokenOptimizationConfig();
+  return buildModelToolResult(text, structured, {
+    compactMcpResponses: tok.compactMcpResponses,
+    verbose
+  });
+}
+var jsonResult = modelResult;
 server.registerTool(
   "crew_open_dashboard",
   {
     title: "Helion Crew Dashboard",
-    description: "Open or refresh the interactive Helion Crew monitoring dashboard showing all agents, tasks, pending approvals, activity logs, context health, and 5-hour quota guard.",
+    description: "Open or refresh the interactive Helion Crew monitoring dashboard showing all agents, tasks, pending approvals, activity logs, context health, token optimizer, and 5-hour quota guard.",
     inputSchema: {
       workspacePath: external_exports.string().optional().describe("Optional workspace directory path; defaults to latest project."),
       focusTab: external_exports.enum(["overview", "projects", "agents", "approvals", "skills", "logs", "memory"]).optional().describe("Optional initial dashboard tab.")
@@ -24973,8 +26076,8 @@ server.registerTool(
   async ({ workspacePath, focusTab }) => {
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const pendingCount = snapshot.approvals.filter((a) => a.status === "pending").length;
-    const summary = snapshot.project ? `Opened Helion Crew Dashboard for "${snapshot.project.name}" (Phase ${snapshot.project.currentPhase}, ${snapshot.tasks.length} tasks, ${pendingCount} pending approvals).` : "Opened Helion Crew Dashboard (no active project initialized yet).";
-    return jsonResult(summary, {
+    const summary = snapshot.project ? `Opened Helion Crew Dashboard for "${snapshot.project.name}" (P${snapshot.project.currentPhase}/9, ${snapshot.tasks.length} tasks, ${pendingCount} pending approvals).` : "Opened Helion Crew Dashboard (no active project initialized yet).";
+    return uiResult(summary, {
       ...snapshot,
       focusTab: focusTab ?? "overview"
     });
@@ -25043,7 +26146,7 @@ server.registerTool(
   "crew_create_task",
   {
     title: "Create Crew Task",
-    description: "Create a task in the DAG scheduler with dependency and duplicate detection.",
+    description: "Create a task in the DAG scheduler with dependency/duplicate detection and per-task Antigravity model routing (Gemini 4 Hydrogen vs Neon/Carbon/Claude 5.5).",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
       phase: PhaseNumberSchema,
@@ -25051,6 +26154,7 @@ server.registerTool(
       description: external_exports.string(),
       assignedAgent: external_exports.string(),
       priority: TaskPrioritySchema.optional(),
+      complexity: TaskComplexitySchema.optional(),
       dependsOn: external_exports.array(external_exports.string()).optional(),
       acceptanceCriteria: external_exports.array(external_exports.string()).optional(),
       deliverables: external_exports.array(external_exports.string()).optional()
@@ -25058,8 +26162,10 @@ server.registerTool(
   },
   async (args) => {
     const res = service.createTask(args);
-    const msg = res.deduplicated ? `Duplicate task prevented \u2014 returning existing task ${res.task.id} (${res.task.title}).` : `Created task ${res.task.id} assigned to ${res.task.assignedAgent}.`;
-    return jsonResult(msg, res);
+    const tierInfo = ANTIGRAVITY_MODEL_TIERS[res.task.modelTierKey ?? "user_selected"];
+    const modelTag = `complexity=${res.task.complexity ?? "standard"}, Model="${res.task.recommendedModel ?? "inherit"}" (${tierInfo.shortBadge})`;
+    const msg = res.deduplicated ? `Duplicate prevented \u2014 existing ${res.task.id} (${res.task.title}) [${modelTag}].` : `Created ${res.task.id} -> ${res.task.assignedAgent} [${modelTag}].`;
+    return modelResult(msg, res);
   }
 );
 server.registerTool(
@@ -25107,17 +26213,22 @@ server.registerTool(
   "crew_get_ready_tasks",
   {
     title: "Get Ready Tasks & Parallel Batches",
-    description: "List pending tasks whose dependencies are complete, plus topological parallel batches.",
+    description: "List pending tasks whose dependencies are complete, including recommended per-task Model tiers.",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
-      phase: PhaseNumberSchema.optional()
+      phase: PhaseNumberSchema.optional(),
+      verbose: external_exports.boolean().optional()
     }
   },
-  async ({ workspacePath, phase }) => {
+  async ({ workspacePath, phase, verbose }) => {
     const res = service.getReadyTasks(workspacePath, phase);
-    return jsonResult(
-      `Ready tasks: ${res.readyTasks.length} (Overall project progress: ${res.overallProgressPercent}%).`,
-      res
+    const brief = res.readyTasks.map(
+      (t) => `${t.id}->${t.assignedAgent}[Model="${t.recommendedModel ?? "inherit"}" (${ANTIGRAVITY_MODEL_TIERS[t.modelTierKey ?? "user_selected"].shortBadge})]: ${t.title}`
+    ).join(" | ");
+    return modelResult(
+      `Ready (${res.readyTasks.length}, progress ${res.overallProgressPercent}%): ${brief || "none"}`,
+      res,
+      verbose
     );
   }
 );
@@ -25321,25 +26432,33 @@ server.registerTool(
   "crew_get_resume_state",
   {
     title: "Get Resume State & Quota Status",
-    description: "Load latest checkpoint, pending tasks/approvals, context health, and 5-hour quota status.",
+    description: "Load latest checkpoint, pending tasks/approvals, token settings, context health, and 5-hour quota status.",
     inputSchema: {
-      workspacePath: external_exports.string().optional()
+      workspacePath: external_exports.string().optional(),
+      verbose: external_exports.boolean().optional()
     }
   },
-  async ({ workspacePath }) => {
+  async ({ workspacePath, verbose }) => {
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quota = service.getQuotaStatus();
     const latestCheckpoint = snapshot.checkpoints[0] ?? null;
-    return jsonResult(
-      snapshot.project ? `Project "${snapshot.project.name}" at Phase ${snapshot.project.currentPhase}. Latest checkpoint: ${latestCheckpoint?.id ?? "none"}. 5h quota: ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min (${quota.state.status}).` : "No active project found.",
+    const pendingTasks = snapshot.tasks.filter(
+      (t) => t.status === "pending" || t.status === "in_progress"
+    );
+    const pendingApprovals = snapshot.approvals.filter((a) => a.status === "pending");
+    const tok = snapshot.tokenOptimization;
+    return modelResult(
+      snapshot.project ? `Project "${snapshot.project.name}" P${snapshot.project.currentPhase}/9 (${snapshot.project.status}) | Checkpoint: ${latestCheckpoint?.id ?? "none"} | Pending tasks: ${pendingTasks.length} (${pendingTasks.map((t) => `${t.id}->${t.assignedAgent}[${t.recommendedModel ?? "inherit"}]`).slice(0, 6).join(", ") || "none"}) | Pending approvals: ${pendingApprovals.length} | Token: ${tok?.mode ?? "balanced"}/${tok?.modelRouting ?? "task_adaptive"} | 5h: ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes}m (${quota.state.status}).` : "No active project found.",
       {
         project: snapshot.project,
         latestCheckpoint,
-        pendingTasks: snapshot.tasks.filter((t) => t.status === "pending" || t.status === "in_progress"),
-        pendingApprovals: snapshot.approvals.filter((a) => a.status === "pending"),
+        pendingTasks,
+        pendingApprovals,
+        tokenOptimization: tok,
         contextHealth: snapshot.contextHealth,
         quota
-      }
+      },
+      verbose
     );
   }
 );
@@ -25657,9 +26776,100 @@ server.registerTool(
   },
   async ({ skillId }) => {
     const removed = service.skillManager.removeSkill(skillId);
-    return jsonResult(
+    return modelResult(
       removed ? `Removed skill "${skillId}" from registry.` : `Skill "${skillId}" was not found.`,
       { skillId, removed }
+    );
+  }
+);
+server.registerTool(
+  "crew_get_token_settings",
+  {
+    title: "Get Token Optimization & Model Routing Settings",
+    description: "Read active Token Efficiency Mode (economy, balanced, max_quality), Per-Task Model Routing preference (task_adaptive vs user_selected), Fast-Track phase plan, and estimated token savings.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      verbose: external_exports.boolean().optional()
+    }
+  },
+  async ({ workspacePath, verbose }) => {
+    const res = service.getTokenOptimizationSettings(workspacePath);
+    const { config: c, savings: s, fastTrack } = res;
+    return modelResult(
+      `Token Mode: ${c.mode} | Model Routing: ${c.modelRouting} | Per-turn overhead: ~${s.activeTurnOverheadTokens} est. tokens (-${s.turnOverheadSavedPercent}% vs baseline) | Active skills: ${s.activeSkillsCount}/${s.totalSkillsCount} (${s.slimmedSkillsCount} slimmed, -${s.skillsBytesSavedPercent}% bytes) | ${fastTrack.summary}`,
+      res,
+      verbose
+    );
+  }
+);
+server.registerTool(
+  "crew_set_token_settings",
+  {
+    title: "Configure Token Efficiency & Model Routing",
+    description: "Update Token Efficiency Mode (economy, balanced, max_quality) or toggle Per-Task Dynamic Model Routing (task_adaptive = Gemini 4 Hydrogen for routine + Neon/Carbon/Claude 5.5 for complex; user_selected = 100% locked to user selected model).",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      mode: TokenEfficiencyModeSchema.optional(),
+      modelRouting: ModelRoutingPolicySchema.optional(),
+      compactSkillBodies: external_exports.boolean().optional(),
+      autoPruneProjectSkills: external_exports.boolean().optional(),
+      compactMcpResponses: external_exports.boolean().optional(),
+      mergeLightweightPhases: external_exports.boolean().optional(),
+      maxSubagentSummaryWords: external_exports.number().int().min(80).max(600).optional()
+    }
+  },
+  async (args) => {
+    const res = service.setTokenOptimizationSettings(args);
+    return modelResult(
+      `Updated Token Settings -> mode=${res.config.mode}, modelRouting=${res.config.modelRouting}, activeSkills=${res.savings.activeSkillsCount}/${res.savings.totalSkillsCount}.`,
+      res
+    );
+  }
+);
+server.registerTool(
+  "crew_skill_slim",
+  {
+    title: "Slim or Restore Imported Skills",
+    description: "Non-destructively slim imported SKILL.md files (<=3 KB checklist + full guide preserved in references/full-guide.md and originals/), or restore full SKILL.md bodies.",
+    inputSchema: {
+      skillId: external_exports.string().optional().describe("Optional single skill ID; omit to process all skills."),
+      restoreFull: external_exports.boolean().optional().describe("Set true to restore full SKILL.md from references/full-guide.md.")
+    }
+  },
+  async ({ skillId, restoreFull }) => {
+    if (restoreFull) {
+      const res2 = service.skillManager.restoreFullSkills(skillId);
+      return modelResult(`Restored full SKILL.md for ${res2.restoredCount} skill(s).`, res2);
+    }
+    if (skillId) {
+      const skill = service.skillManager.slimSkill(skillId);
+      return modelResult(
+        `Slimmed skill "${skill.id}" (${skill.slimming?.originalSkillBytes ?? 0}B -> ${skill.slimming?.activeSkillBytes ?? 0}B).`,
+        { skill }
+      );
+    }
+    const res = service.skillManager.slimAllSkills();
+    return modelResult(
+      `Slimmed ${res.slimmedCount} skill(s): ${(res.bytesBefore / 1024).toFixed(1)} KB -> ${(res.bytesAfter / 1024).toFixed(1)} KB (originals & references/full-guide.md preserved).`,
+      res
+    );
+  }
+);
+server.registerTool(
+  "crew_sync_project_skills",
+  {
+    title: "Auto-Prune or Restore Project Skills",
+    description: "Automatically enable stack-relevant imported skills for the active project and mute unrelated stack skills from per-turn <skills> metadata (or pass restoreAll=true to re-enable all).",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      restoreAll: external_exports.boolean().optional()
+    }
+  },
+  async ({ workspacePath, restoreAll }) => {
+    const res = service.syncProjectSkills({ workspacePath, restoreAll });
+    return modelResult(
+      restoreAll ? `Restored ${res.restoredIds.length} auto-pruned skill(s); ${res.enabledIds.length} enabled.` : `Synced project skills: ${res.enabledIds.length} active, ${res.autoDisabledIds.length} unrelated stack skill(s) muted.`,
+      res
     );
   }
 );
@@ -25677,7 +26887,7 @@ server.registerTool(
   async ({ workspacePath }) => {
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Snapshot loaded", { ...snapshot, quotaSummary });
+    return uiResult("Snapshot loaded", { ...snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25697,7 +26907,7 @@ server.registerTool(
     const approval = service.resolveApproval(args);
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult(`Approval ${approval.status}`, { approval, snapshot, quotaSummary });
+    return uiResult(`Approval ${approval.status}`, { approval, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25716,7 +26926,7 @@ server.registerTool(
   async (args) => {
     const quotaSummary = service.configureQuota(args);
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
-    return jsonResult("Quota updated", { quotaSummary, snapshot });
+    return uiResult("Quota updated", { quotaSummary, snapshot });
   }
 );
 server.registerTool(
@@ -25734,7 +26944,7 @@ server.registerTool(
     const project = service.setRolloverMode(workspacePath, mode);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Rollover mode updated", { project, snapshot, quotaSummary });
+    return uiResult("Rollover mode updated", { project, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25757,7 +26967,7 @@ server.registerTool(
     });
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Checkpoint saved", { checkpoint, snapshot, quotaSummary });
+    return uiResult("Checkpoint saved", { checkpoint, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25781,7 +26991,7 @@ server.registerTool(
     });
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("GitHub skills imported", { outcome, snapshot, quotaSummary });
+    return uiResult("GitHub skills imported", { outcome, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25800,7 +27010,7 @@ server.registerTool(
     const skill = service.skillManager.setSkillEnabled(skillId, enabled);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Skill toggled", { skill, snapshot, quotaSummary });
+    return uiResult("Skill toggled", { skill, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25819,7 +27029,7 @@ server.registerTool(
     const skill = service.skillManager.assignSkill({ skillId, agentIds, mode: "replace" });
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Skill assigned", { skill, snapshot, quotaSummary });
+    return uiResult("Skill assigned", { skill, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25837,7 +27047,7 @@ server.registerTool(
     const skill = await service.skillManager.updateSkill(skillId);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Skill updated", { skill, snapshot, quotaSummary });
+    return uiResult("Skill updated", { skill, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25862,7 +27072,90 @@ server.registerTool(
     const permissionPreferences = service.setPermissionPreferences(opts);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Permissions updated", { permissionPreferences, snapshot, quotaSummary });
+    return uiResult("Permissions updated", { permissionPreferences, snapshot, quotaSummary });
+  }
+);
+server.registerTool(
+  "crew_ui_set_theme",
+  {
+    title: "UI Set Dashboard Theme",
+    description: "App-only tool to persist the user-selected Dashboard color theme.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      theme: DashboardThemeSchema
+    },
+    _meta: APP_ONLY
+  },
+  async ({ workspacePath, theme }) => {
+    const dashboardTheme = service.setDashboardTheme(theme);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Theme updated to ${dashboardTheme}`, {
+      dashboardTheme,
+      snapshot,
+      quotaSummary
+    });
+  }
+);
+server.registerTool(
+  "crew_ui_set_token_settings",
+  {
+    title: "UI Set Token Optimization Settings",
+    description: "App-only tool to switch Token Efficiency Mode or Per-Task Model Routing preference from the Dashboard.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      mode: TokenEfficiencyModeSchema.optional(),
+      modelRouting: ModelRoutingPolicySchema.optional(),
+      compactSkillBodies: external_exports.boolean().optional(),
+      autoPruneProjectSkills: external_exports.boolean().optional(),
+      compactMcpResponses: external_exports.boolean().optional(),
+      mergeLightweightPhases: external_exports.boolean().optional(),
+      maxSubagentSummaryWords: external_exports.number().int().min(80).max(600).optional()
+    },
+    _meta: APP_ONLY
+  },
+  async (args) => {
+    const tokenSettings = service.setTokenOptimizationSettings(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult("Token settings updated", { tokenSettings, snapshot, quotaSummary });
+  }
+);
+server.registerTool(
+  "crew_ui_skill_slim",
+  {
+    title: "UI Slim or Restore Skills",
+    description: "App-only tool to slim one/all imported skills or restore full SKILL.md bodies from the Dashboard.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      skillId: external_exports.string().optional(),
+      restoreFull: external_exports.boolean().optional()
+    },
+    _meta: APP_ONLY
+  },
+  async ({ workspacePath, skillId, restoreFull }) => {
+    const result = restoreFull ? service.skillManager.restoreFullSkills(skillId) : skillId ? { skill: service.skillManager.slimSkill(skillId) } : service.skillManager.slimAllSkills();
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult("Skill slimming updated", { result, snapshot, quotaSummary });
+  }
+);
+server.registerTool(
+  "crew_ui_sync_project_skills",
+  {
+    title: "UI Sync Project Skills",
+    description: "App-only tool to auto-prune unrelated stack skills for the active project or restore all skills.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      restoreAll: external_exports.boolean().optional()
+    },
+    _meta: APP_ONLY
+  },
+  async ({ workspacePath, restoreAll }) => {
+    const result = service.syncProjectSkills({ workspacePath, restoreAll });
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult("Project skills synced", { result, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25886,7 +27179,7 @@ server.registerTool(
     const agent = service.createAgent(args);
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Agent created", { agent, snapshot, quotaSummary });
+    return uiResult("Agent created", { agent, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25909,7 +27202,7 @@ server.registerTool(
     const agent = service.updateAgent(args);
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Agent updated", { agent, snapshot, quotaSummary });
+    return uiResult("Agent updated", { agent, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25927,7 +27220,7 @@ server.registerTool(
     const deleted = service.deleteAgent(agentId, workspacePath);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Agent deleted", { deleted, snapshot, quotaSummary });
+    return uiResult("Agent deleted", { deleted, snapshot, quotaSummary });
   }
 );
 server.registerTool(
@@ -25945,7 +27238,7 @@ server.registerTool(
     const removed = service.skillManager.removeSkill(skillId);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult("Skill removed", { removed, snapshot, quotaSummary });
+    return uiResult("Skill removed", { removed, snapshot, quotaSummary });
   }
 );
 async function main() {

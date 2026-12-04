@@ -1,9 +1,6 @@
 ---
 name: interactive-prototyping
-description: >-
-  On-demand specialist skill for building interactive clickable UI prototypes
-  and component sandboxes to validate user flows and visual design prior to
-  full implementation. Activate for Pixel or Frontend during Phase 4.
+description: Clickable UI prototypes and component sandboxes for Pixel/Frontend flow validation in Phase 4.
 ---
 
 # Interactive Prototyping Specialist Skill

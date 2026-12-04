@@ -11,13 +11,19 @@ import {
   type ContextRolloverMode,
   type CrewTask,
   type DashboardSnapshot,
+  type DashboardTheme,
+  type ModelRoutingPolicy,
   type PermissionPreferences,
   type PermissionProfile,
   type ProjectAgentUsageItem,
   type ProjectConfig,
   type ProjectUsageSummary,
+  type TaskComplexity,
   type TaskPriority,
   type TaskStatus,
+  type TokenEfficiencyMode,
+  type TokenOptimizationConfig,
+  type TokenSavingsSummary,
 } from '@ai-dev-crew/shared';
 import {
   WorkspaceStore,
@@ -38,6 +44,12 @@ import { ContextCheckpointManager } from '../engine/context-monitor.js';
 import { QuotaGuard, type QuotaSummary } from '../engine/quota-guard.js';
 import { SkillManager } from '../skills/skill-manager.js';
 import { PreferencesStore } from '../engine/preferences-store.js';
+import {
+  classifyTaskComplexity,
+  computeTokenSavingsSummary,
+  getFastTrackPhasePlan,
+  recommendModelForTask,
+} from '../engine/token-optimizer.js';
 import {
   AgentRegistryStore,
   type CreateCustomAgentInput,
@@ -162,11 +174,23 @@ export class OrchestratorService {
 
     store.saveProject(project);
     this.globalIndex.upsertProject(project);
+
+    const tokConfig = this.preferences.loadTokenOptimization();
+    let prunedCount = 0;
+    if (tokConfig.autoPruneProjectSkills && tokConfig.mode !== 'max_quality') {
+      const sync = this.skillManager.syncSkillsForProject({
+        projectType: project.projectType,
+        activeAgentIds: [...activeSet],
+        ideaText: project.idea,
+      });
+      prunedCount = sync.autoDisabledIds.length;
+    }
+
     store.appendAudit({
       category: 'lifecycle',
       agentId: 'crew-atlas',
-      summary: `Selected ${activeSet.size} active agents for project`,
-      details: { activeAgents: [...activeSet], rationale: input.rationale ?? null },
+      summary: `Selected ${activeSet.size} active agents for project${prunedCount > 0 ? ` (auto-pruned ${prunedCount} unrelated stack skill(s))` : ''}`,
+      details: { activeAgents: [...activeSet], rationale: input.rationale ?? null, prunedCount },
     });
     return project;
   }
@@ -212,6 +236,7 @@ export class OrchestratorService {
     description: string;
     assignedAgent: string;
     priority?: TaskPriority;
+    complexity?: TaskComplexity;
     dependsOn?: string[];
     acceptanceCriteria?: string[];
     deliverables?: string[];
@@ -237,6 +262,23 @@ export class OrchestratorService {
       throw new Error(`Dependency cycle detected when creating task "${input.title}".`);
     }
 
+    const tokConfig = this.preferences.loadTokenOptimization();
+    const complexity = classifyTaskComplexity({
+      phase: input.phase,
+      priority: input.priority,
+      assignedAgent: resolvedAgent,
+      title: input.title,
+      description: input.description,
+      deliverables: input.deliverables,
+      explicitComplexity: input.complexity,
+    });
+    const modelRec = recommendModelForTask({
+      complexity,
+      assignedAgent: resolvedAgent,
+      phase: input.phase,
+      config: tokConfig,
+    });
+
     const now = new Date().toISOString();
     const task: CrewTask = {
       id,
@@ -247,6 +289,9 @@ export class OrchestratorService {
       assignedAgent: resolvedAgent,
       status: 'pending',
       priority: input.priority ?? 'medium',
+      complexity,
+      modelTierKey: modelRec.modelTierKey,
+      recommendedModel: modelRec.recommendedModel,
       dependsOn,
       acceptanceCriteria: input.acceptanceCriteria ?? [],
       deliverables: input.deliverables ?? [],
@@ -274,8 +319,15 @@ export class OrchestratorService {
     store.appendAudit({
       category: 'task',
       agentId: 'crew-atlas',
-      summary: `Created task ${task.id} (${task.title}) -> ${task.assignedAgent}`,
-      details: { taskId: task.id, phase: task.phase, dependsOn },
+      summary: `Created task ${task.id} (${task.title}) -> ${task.assignedAgent} [${modelRec.shortBadge}]`,
+      details: {
+        taskId: task.id,
+        phase: task.phase,
+        complexity,
+        modelTierKey: modelRec.modelTierKey,
+        recommendedModel: modelRec.recommendedModel,
+        dependsOn,
+      },
     });
     return { task, deduplicated: false };
   }
@@ -376,6 +428,26 @@ export class OrchestratorService {
     const previousAgent = task.assignedAgent;
     task.reassignedFrom.push(previousAgent);
     task.assignedAgent = resolvedNewAgent;
+    const tokConfig = this.preferences.loadTokenOptimization();
+    const complexity =
+      task.complexity ??
+      classifyTaskComplexity({
+        phase: task.phase,
+        priority: task.priority,
+        assignedAgent: resolvedNewAgent,
+        title: task.title,
+        description: task.description,
+        deliverables: task.deliverables,
+      });
+    const modelRec = recommendModelForTask({
+      complexity,
+      assignedAgent: resolvedNewAgent,
+      phase: task.phase,
+      config: tokConfig,
+    });
+    task.complexity = complexity;
+    task.modelTierKey = modelRec.modelTierKey;
+    task.recommendedModel = modelRec.recommendedModel;
     task.status = escalatedToUser ? 'blocked' : 'pending';
     task.lastError = input.reason;
     task.updatedAt = new Date().toISOString();
@@ -579,6 +651,142 @@ export class OrchestratorService {
     confirmProductionDeploy?: boolean;
   }): PermissionPreferences {
     return this.preferences.update(input);
+  }
+
+  getTokenOptimizationConfig(): TokenOptimizationConfig {
+    return this.preferences.loadTokenOptimization();
+  }
+
+  getTokenOptimizationSettings(workspacePath?: string): {
+    config: TokenOptimizationConfig;
+    savings: TokenSavingsSummary;
+    fastTrack: ReturnType<typeof getFastTrackPhasePlan>;
+  } {
+    const config = this.preferences.loadTokenOptimization();
+    const resolved = this.resolveWorkspace(workspacePath);
+    const store = resolved ? new WorkspaceStore(resolved) : null;
+    const project = store?.exists() ? store.getProject() : null;
+    const tasks = store?.exists() ? store.getTasks() : [];
+    const activeAgentsCount = project
+      ? Object.values(project.agents).filter((a) => a.active).length
+      : 5;
+
+    const savings = computeTokenSavingsSummary({
+      config,
+      tasks,
+      skills: this.skillManager.listSkills(),
+      pluginRoot: this.pluginRoot,
+    });
+    const fastTrack = getFastTrackPhasePlan({
+      projectType: project?.projectType ?? 'fullstack-web',
+      activeAgentsCount,
+      config,
+    });
+    return { config, savings, fastTrack };
+  }
+
+  setTokenOptimizationSettings(input: {
+    workspacePath?: string;
+    mode?: TokenEfficiencyMode;
+    modelRouting?: ModelRoutingPolicy;
+    compactSkillBodies?: boolean;
+    autoPruneProjectSkills?: boolean;
+    compactMcpResponses?: boolean;
+    mergeLightweightPhases?: boolean;
+    maxSubagentSummaryWords?: number;
+  }): {
+    config: TokenOptimizationConfig;
+    savings: TokenSavingsSummary;
+    fastTrack: ReturnType<typeof getFastTrackPhasePlan>;
+  } {
+    const { workspacePath, ...prefUpdates } = input;
+    const config = this.preferences.updateTokenOptimization(prefUpdates);
+
+    // Re-evaluate pending/in-progress task model recommendations & project skill pruning immediately
+    const resolved = this.resolveWorkspace(workspacePath);
+    if (resolved) {
+      const store = new WorkspaceStore(resolved);
+      const project = store.exists() ? store.getProject() : null;
+      if (project) {
+        const tasks = store.getTasks();
+        let changed = false;
+        for (const t of tasks) {
+          if (t.status === 'completed' || t.status === 'cancelled') continue;
+          const complexity =
+            t.complexity ??
+            classifyTaskComplexity({
+              phase: t.phase,
+              priority: t.priority,
+              assignedAgent: t.assignedAgent,
+              title: t.title,
+              description: t.description,
+              deliverables: t.deliverables,
+            });
+          const rec = recommendModelForTask({
+            complexity,
+            assignedAgent: t.assignedAgent,
+            phase: t.phase,
+            config,
+          });
+          t.complexity = complexity;
+          t.modelTierKey = rec.modelTierKey;
+          t.recommendedModel = rec.recommendedModel;
+          changed = true;
+        }
+        if (changed) store.saveTasks(tasks);
+
+        if (config.autoPruneProjectSkills && config.mode !== 'max_quality') {
+          const activeIds = Object.values(project.agents)
+            .filter((a) => a.active)
+            .map((a) => a.id);
+          this.skillManager.syncSkillsForProject({
+            projectType: project.projectType,
+            activeAgentIds: activeIds,
+            ideaText: project.idea,
+          });
+        } else {
+          this.skillManager.restoreAutoPrunedSkills();
+        }
+      }
+    } else if (!config.autoPruneProjectSkills || config.mode === 'max_quality') {
+      this.skillManager.restoreAutoPrunedSkills();
+    }
+
+    return this.getTokenOptimizationSettings(workspacePath);
+  }
+
+  syncProjectSkills(options?: {
+    workspacePath?: string;
+    restoreAll?: boolean;
+  }): {
+    enabledIds: string[];
+    autoDisabledIds: string[];
+    restoredIds: string[];
+  } {
+    if (options?.restoreAll) {
+      const res = this.skillManager.restoreAutoPrunedSkills();
+      return {
+        enabledIds: res.skills.filter((s) => s.enabled).map((s) => s.id),
+        autoDisabledIds: [],
+        restoredIds: res.restoredIds,
+      };
+    }
+    const store = this.getStore(options?.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+    const activeIds = Object.values(project.agents)
+      .filter((a) => a.active)
+      .map((a) => a.id);
+    const res = this.skillManager.syncSkillsForProject({
+      projectType: project.projectType,
+      activeAgentIds: activeIds,
+      ideaText: project.idea,
+    });
+    return {
+      enabledIds: res.enabledIds,
+      autoDisabledIds: res.autoDisabledIds,
+      restoredIds: [],
+    };
   }
 
   listAgents(): AgentDefinition[] {
@@ -826,6 +1034,14 @@ export class OrchestratorService {
     });
   }
 
+  getDashboardTheme(): DashboardTheme {
+    return this.preferences.loadDashboardTheme();
+  }
+
+  setDashboardTheme(theme: DashboardTheme): DashboardTheme {
+    return this.preferences.saveDashboardTheme(theme);
+  }
+
   getDashboardSnapshot(workspacePath?: string): DashboardSnapshot {
     const projectsIndex = this.globalIndex.listProjects();
     const projectUsage = this.getProjectAgentUsage();
@@ -833,9 +1049,17 @@ export class OrchestratorService {
     const quotaState = this.quotaGuard.load();
     const skillsReport = this.skillManager.getReport();
     const permissionPreferences = this.preferences.load();
+    const tokenOptimization = this.preferences.loadTokenOptimization();
+    const dashboardTheme = this.preferences.loadDashboardTheme();
     const agentCatalog = this.agentRegistry.listAgents();
 
     if (!resolved) {
+      const tokenSavings = computeTokenSavingsSummary({
+        config: tokenOptimization,
+        tasks: [],
+        skills: this.skillManager.listSkills(),
+        pluginRoot: this.pluginRoot,
+      });
       return {
         project: null,
         projectsIndex,
@@ -860,16 +1084,26 @@ export class OrchestratorService {
         agentNotes: {},
         skillsReport,
         permissionPreferences,
+        tokenOptimization,
+        tokenSavings,
+        dashboardTheme,
         agentCatalog,
       };
     }
 
     const store = new WorkspaceStore(resolved);
+    const tasks = store.getTasks();
+    const tokenSavings = computeTokenSavingsSummary({
+      config: tokenOptimization,
+      tasks,
+      skills: this.skillManager.listSkills(),
+      pluginRoot: this.pluginRoot,
+    });
     return {
       project: store.getProject(),
       projectsIndex,
       projectUsage,
-      tasks: store.getTasks(),
+      tasks,
       approvals: store.getApprovals(),
       messages: store.getMessages(200),
       auditLog: store.getAuditLog(200),
@@ -880,6 +1114,9 @@ export class OrchestratorService {
       agentNotes: store.getAllAgentNotes(),
       skillsReport,
       permissionPreferences,
+      tokenOptimization,
+      tokenSavings,
+      dashboardTheme,
       agentCatalog,
     };
   }

@@ -5,6 +5,7 @@ import {
   type PermissionPreferences,
   type PermissionProfile,
 } from '@ai-dev-crew/shared';
+import { Pagination } from './Pagination.js';
 
 interface Props {
   approvals: ApprovalRequest[];
@@ -24,9 +25,17 @@ export const ApprovalQueue: React.FC<Props> = ({
   onUpdatePermissions,
 }) => {
   const [comments, setComments] = useState<Record<string, string>>({});
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState(6);
 
   const pending = approvals.filter((a) => a.status === 'pending');
   const resolved = approvals.filter((a) => a.status !== 'pending').reverse();
+  const totalHistoryPages = Math.max(1, Math.ceil(resolved.length / historyPageSize));
+  const safeHistoryPage = Math.min(historyPage, totalHistoryPages);
+  const paginatedResolved = resolved.slice(
+    (safeHistoryPage - 1) * historyPageSize,
+    safeHistoryPage * historyPageSize,
+  );
 
   return (
     <div>
@@ -184,24 +193,35 @@ export const ApprovalQueue: React.FC<Props> = ({
       {resolved.length === 0 ? (
         <div className="brand-sub">No resolved approvals yet.</div>
       ) : (
-        resolved.map((apr) => (
-          <div key={apr.id} className="approval-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>
-                <strong>{apr.action}</strong>{' '}
-                <span className="brand-sub">({apr.gateType})</span>
-              </span>
-              <span className={`badge ${apr.status}`}>
-                {apr.status === 'rejected' ? 'REJECTED (Immutable)' : 'APPROVED'}
-              </span>
-            </div>
-            {apr.userComment && (
-              <div className="brand-sub" style={{ marginTop: 4 }}>
-                Note: {apr.userComment}
+        <>
+          {paginatedResolved.map((apr) => (
+            <div key={apr.id} className="approval-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>
+                  <strong>{apr.action}</strong>{' '}
+                  <span className="brand-sub">({apr.gateType})</span>
+                </span>
+                <span className={`badge ${apr.status}`}>
+                  {apr.status === 'rejected' ? 'REJECTED (Immutable)' : 'APPROVED'}
+                </span>
               </div>
-            )}
-          </div>
-        ))
+              {apr.userComment && (
+                <div className="brand-sub" style={{ marginTop: 4 }}>
+                  Note: {apr.userComment}
+                </div>
+              )}
+            </div>
+          ))}
+          <Pagination
+            totalItems={resolved.length}
+            currentPage={safeHistoryPage}
+            pageSize={historyPageSize}
+            pageSizeOptions={[6, 12, 24]}
+            onPageChange={setHistoryPage}
+            onPageSizeChange={setHistoryPageSize}
+            itemLabel="decisions"
+          />
+        </>
       )}
     </div>
   );

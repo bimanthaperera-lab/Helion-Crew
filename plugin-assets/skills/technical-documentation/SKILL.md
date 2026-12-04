@@ -1,9 +1,6 @@
 ---
 name: technical-documentation
-description: >-
-  On-demand specialist skill for developer documentation, README setup guides,
-  API references, synchronized Mermaid architecture/ERD diagrams, ADRs, and
-  final project completion reports. Activate during Phase 9 or checkpoints.
+description: Verified README guides, API references, Mermaid diagrams, ADRs, and Phase 9 completion reports.
 ---
 
 # Technical Documentation & Knowledge Specialist Skill

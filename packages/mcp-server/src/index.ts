@@ -5,14 +5,20 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import {
+  ANTIGRAVITY_MODEL_TIERS,
   ApprovalGateTypeSchema,
   ContextRolloverModeSchema,
+  DashboardThemeSchema,
+  ModelRoutingPolicySchema,
   PermissionProfileSchema,
   PhaseNumberSchema,
+  TaskComplexitySchema,
   TaskPrioritySchema,
   TaskStatusSchema,
+  TokenEfficiencyModeSchema,
 } from '@ai-dev-crew/shared';
 import { OrchestratorService } from './tools/orchestrator-service.js';
+import { buildModelToolResult, buildUiToolResult } from './engine/token-optimizer.js';
 
 const APP_URI = 'ui://ai-dev-crew/dashboard.html';
 
@@ -83,12 +89,20 @@ server.registerResource(
   },
 );
 
-function jsonResult(text: string, structured: unknown) {
-  return {
-    content: [{ type: 'text' as const, text }],
-    structuredContent: structured as Record<string, unknown>,
-  };
+function uiResult(text: string, structured: unknown) {
+  return buildUiToolResult(text, structured);
 }
+
+function modelResult(text: string, structured: unknown, verbose?: boolean) {
+  const tok = service.getTokenOptimizationConfig();
+  return buildModelToolResult(text, structured, {
+    compactMcpResponses: tok.compactMcpResponses,
+    verbose,
+  });
+}
+
+// Default model-facing helper omits redundant structuredContent when compactMcpResponses is active
+const jsonResult = modelResult;
 
 // 2. Dashboard Entrypoint Tool (aux_pane + global sidebar + model callable)
 server.registerTool(
@@ -96,7 +110,7 @@ server.registerTool(
   {
     title: 'Helion Crew Dashboard',
     description:
-      'Open or refresh the interactive Helion Crew monitoring dashboard showing all agents, tasks, pending approvals, activity logs, context health, and 5-hour quota guard.',
+      'Open or refresh the interactive Helion Crew monitoring dashboard showing all agents, tasks, pending approvals, activity logs, context health, token optimizer, and 5-hour quota guard.',
     inputSchema: {
       workspacePath: z.string().optional().describe('Optional workspace directory path; defaults to latest project.'),
       focusTab: z
@@ -118,9 +132,9 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const pendingCount = snapshot.approvals.filter((a) => a.status === 'pending').length;
     const summary = snapshot.project
-      ? `Opened Helion Crew Dashboard for "${snapshot.project.name}" (Phase ${snapshot.project.currentPhase}, ${snapshot.tasks.length} tasks, ${pendingCount} pending approvals).`
+      ? `Opened Helion Crew Dashboard for "${snapshot.project.name}" (P${snapshot.project.currentPhase}/9, ${snapshot.tasks.length} tasks, ${pendingCount} pending approvals).`
       : 'Opened Helion Crew Dashboard (no active project initialized yet).';
-    return jsonResult(summary, {
+    return uiResult(summary, {
       ...snapshot,
       focusTab: focusTab ?? 'overview',
     });
@@ -196,7 +210,8 @@ server.registerTool(
   'crew_create_task',
   {
     title: 'Create Crew Task',
-    description: 'Create a task in the DAG scheduler with dependency and duplicate detection.',
+    description:
+      'Create a task in the DAG scheduler with dependency/duplicate detection and per-task Antigravity model routing (Gemini 4 Hydrogen vs Neon/Carbon/Claude 5.5).',
     inputSchema: {
       workspacePath: z.string().optional(),
       phase: PhaseNumberSchema,
@@ -204,6 +219,7 @@ server.registerTool(
       description: z.string(),
       assignedAgent: z.string(),
       priority: TaskPrioritySchema.optional(),
+      complexity: TaskComplexitySchema.optional(),
       dependsOn: z.array(z.string()).optional(),
       acceptanceCriteria: z.array(z.string()).optional(),
       deliverables: z.array(z.string()).optional(),
@@ -211,10 +227,12 @@ server.registerTool(
   },
   async (args) => {
     const res = service.createTask(args);
+    const tierInfo = ANTIGRAVITY_MODEL_TIERS[res.task.modelTierKey ?? 'user_selected'];
+    const modelTag = `complexity=${res.task.complexity ?? 'standard'}, Model="${res.task.recommendedModel ?? 'inherit'}" (${tierInfo.shortBadge})`;
     const msg = res.deduplicated
-      ? `Duplicate task prevented — returning existing task ${res.task.id} (${res.task.title}).`
-      : `Created task ${res.task.id} assigned to ${res.task.assignedAgent}.`;
-    return jsonResult(msg, res);
+      ? `Duplicate prevented — existing ${res.task.id} (${res.task.title}) [${modelTag}].`
+      : `Created ${res.task.id} -> ${res.task.assignedAgent} [${modelTag}].`;
+    return modelResult(msg, res);
   },
 );
 
@@ -267,17 +285,25 @@ server.registerTool(
   'crew_get_ready_tasks',
   {
     title: 'Get Ready Tasks & Parallel Batches',
-    description: 'List pending tasks whose dependencies are complete, plus topological parallel batches.',
+    description: 'List pending tasks whose dependencies are complete, including recommended per-task Model tiers.',
     inputSchema: {
       workspacePath: z.string().optional(),
       phase: PhaseNumberSchema.optional(),
+      verbose: z.boolean().optional(),
     },
   },
-  async ({ workspacePath, phase }) => {
+  async ({ workspacePath, phase, verbose }) => {
     const res = service.getReadyTasks(workspacePath, phase);
-    return jsonResult(
-      `Ready tasks: ${res.readyTasks.length} (Overall project progress: ${res.overallProgressPercent}%).`,
+    const brief = res.readyTasks
+      .map(
+        (t) =>
+          `${t.id}->${t.assignedAgent}[Model="${t.recommendedModel ?? 'inherit'}" (${ANTIGRAVITY_MODEL_TIERS[t.modelTierKey ?? 'user_selected'].shortBadge})]: ${t.title}`,
+      )
+      .join(' | ');
+    return modelResult(
+      `Ready (${res.readyTasks.length}, progress ${res.overallProgressPercent}%): ${brief || 'none'}`,
       res,
+      verbose,
     );
   },
 );
@@ -496,27 +522,35 @@ server.registerTool(
   'crew_get_resume_state',
   {
     title: 'Get Resume State & Quota Status',
-    description: 'Load latest checkpoint, pending tasks/approvals, context health, and 5-hour quota status.',
+    description: 'Load latest checkpoint, pending tasks/approvals, token settings, context health, and 5-hour quota status.',
     inputSchema: {
       workspacePath: z.string().optional(),
+      verbose: z.boolean().optional(),
     },
   },
-  async ({ workspacePath }) => {
+  async ({ workspacePath, verbose }) => {
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quota = service.getQuotaStatus();
     const latestCheckpoint = snapshot.checkpoints[0] ?? null;
-    return jsonResult(
+    const pendingTasks = snapshot.tasks.filter(
+      (t) => t.status === 'pending' || t.status === 'in_progress',
+    );
+    const pendingApprovals = snapshot.approvals.filter((a) => a.status === 'pending');
+    const tok = snapshot.tokenOptimization;
+    return modelResult(
       snapshot.project
-        ? `Project "${snapshot.project.name}" at Phase ${snapshot.project.currentPhase}. Latest checkpoint: ${latestCheckpoint?.id ?? 'none'}. 5h quota: ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min (${quota.state.status}).`
+        ? `Project "${snapshot.project.name}" P${snapshot.project.currentPhase}/9 (${snapshot.project.status}) | Checkpoint: ${latestCheckpoint?.id ?? 'none'} | Pending tasks: ${pendingTasks.length} (${pendingTasks.map((t) => `${t.id}->${t.assignedAgent}[${t.recommendedModel ?? 'inherit'}]`).slice(0, 6).join(', ') || 'none'}) | Pending approvals: ${pendingApprovals.length} | Token: ${tok?.mode ?? 'balanced'}/${tok?.modelRouting ?? 'task_adaptive'} | 5h: ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes}m (${quota.state.status}).`
         : 'No active project found.',
       {
         project: snapshot.project,
         latestCheckpoint,
-        pendingTasks: snapshot.tasks.filter((t) => t.status === 'pending' || t.status === 'in_progress'),
-        pendingApprovals: snapshot.approvals.filter((a) => a.status === 'pending'),
+        pendingTasks,
+        pendingApprovals,
+        tokenOptimization: tok,
         contextHealth: snapshot.contextHealth,
         quota,
       },
+      verbose,
     );
   },
 );
@@ -885,9 +919,110 @@ server.registerTool(
   },
   async ({ skillId }) => {
     const removed = service.skillManager.removeSkill(skillId);
-    return jsonResult(
+    return modelResult(
       removed ? `Removed skill "${skillId}" from registry.` : `Skill "${skillId}" was not found.`,
       { skillId, removed },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_get_token_settings',
+  {
+    title: 'Get Token Optimization & Model Routing Settings',
+    description:
+      'Read active Token Efficiency Mode (economy, balanced, max_quality), Per-Task Model Routing preference (task_adaptive vs user_selected), Fast-Track phase plan, and estimated token savings.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      verbose: z.boolean().optional(),
+    },
+  },
+  async ({ workspacePath, verbose }) => {
+    const res = service.getTokenOptimizationSettings(workspacePath);
+    const { config: c, savings: s, fastTrack } = res;
+    return modelResult(
+      `Token Mode: ${c.mode} | Model Routing: ${c.modelRouting} | Per-turn overhead: ~${s.activeTurnOverheadTokens} est. tokens (-${s.turnOverheadSavedPercent}% vs baseline) | Active skills: ${s.activeSkillsCount}/${s.totalSkillsCount} (${s.slimmedSkillsCount} slimmed, -${s.skillsBytesSavedPercent}% bytes) | ${fastTrack.summary}`,
+      res,
+      verbose,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_set_token_settings',
+  {
+    title: 'Configure Token Efficiency & Model Routing',
+    description:
+      'Update Token Efficiency Mode (economy, balanced, max_quality) or toggle Per-Task Dynamic Model Routing (task_adaptive = Gemini 4 Hydrogen for routine + Neon/Carbon/Claude 5.5 for complex; user_selected = 100% locked to user selected model).',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      mode: TokenEfficiencyModeSchema.optional(),
+      modelRouting: ModelRoutingPolicySchema.optional(),
+      compactSkillBodies: z.boolean().optional(),
+      autoPruneProjectSkills: z.boolean().optional(),
+      compactMcpResponses: z.boolean().optional(),
+      mergeLightweightPhases: z.boolean().optional(),
+      maxSubagentSummaryWords: z.number().int().min(80).max(600).optional(),
+    },
+  },
+  async (args) => {
+    const res = service.setTokenOptimizationSettings(args);
+    return modelResult(
+      `Updated Token Settings -> mode=${res.config.mode}, modelRouting=${res.config.modelRouting}, activeSkills=${res.savings.activeSkillsCount}/${res.savings.totalSkillsCount}.`,
+      res,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_skill_slim',
+  {
+    title: 'Slim or Restore Imported Skills',
+    description:
+      'Non-destructively slim imported SKILL.md files (<=3 KB checklist + full guide preserved in references/full-guide.md and originals/), or restore full SKILL.md bodies.',
+    inputSchema: {
+      skillId: z.string().optional().describe('Optional single skill ID; omit to process all skills.'),
+      restoreFull: z.boolean().optional().describe('Set true to restore full SKILL.md from references/full-guide.md.'),
+    },
+  },
+  async ({ skillId, restoreFull }) => {
+    if (restoreFull) {
+      const res = service.skillManager.restoreFullSkills(skillId);
+      return modelResult(`Restored full SKILL.md for ${res.restoredCount} skill(s).`, res);
+    }
+    if (skillId) {
+      const skill = service.skillManager.slimSkill(skillId);
+      return modelResult(
+        `Slimmed skill "${skill.id}" (${skill.slimming?.originalSkillBytes ?? 0}B -> ${skill.slimming?.activeSkillBytes ?? 0}B).`,
+        { skill },
+      );
+    }
+    const res = service.skillManager.slimAllSkills();
+    return modelResult(
+      `Slimmed ${res.slimmedCount} skill(s): ${(res.bytesBefore / 1024).toFixed(1)} KB -> ${(res.bytesAfter / 1024).toFixed(1)} KB (originals & references/full-guide.md preserved).`,
+      res,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_sync_project_skills',
+  {
+    title: 'Auto-Prune or Restore Project Skills',
+    description:
+      'Automatically enable stack-relevant imported skills for the active project and mute unrelated stack skills from per-turn <skills> metadata (or pass restoreAll=true to re-enable all).',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      restoreAll: z.boolean().optional(),
+    },
+  },
+  async ({ workspacePath, restoreAll }) => {
+    const res = service.syncProjectSkills({ workspacePath, restoreAll });
+    return modelResult(
+      restoreAll
+        ? `Restored ${res.restoredIds.length} auto-pruned skill(s); ${res.enabledIds.length} enabled.`
+        : `Synced project skills: ${res.enabledIds.length} active, ${res.autoDisabledIds.length} unrelated stack skill(s) muted.`,
+      res,
     );
   },
 );
@@ -908,7 +1043,7 @@ server.registerTool(
   async ({ workspacePath }) => {
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Snapshot loaded', { ...snapshot, quotaSummary });
+    return uiResult('Snapshot loaded', { ...snapshot, quotaSummary });
   },
 );
 
@@ -929,7 +1064,7 @@ server.registerTool(
     const approval = service.resolveApproval(args);
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult(`Approval ${approval.status}`, { approval, snapshot, quotaSummary });
+    return uiResult(`Approval ${approval.status}`, { approval, snapshot, quotaSummary });
   },
 );
 
@@ -949,7 +1084,7 @@ server.registerTool(
   async (args) => {
     const quotaSummary = service.configureQuota(args);
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
-    return jsonResult('Quota updated', { quotaSummary, snapshot });
+    return uiResult('Quota updated', { quotaSummary, snapshot });
   },
 );
 
@@ -968,7 +1103,7 @@ server.registerTool(
     const project = service.setRolloverMode(workspacePath, mode);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Rollover mode updated', { project, snapshot, quotaSummary });
+    return uiResult('Rollover mode updated', { project, snapshot, quotaSummary });
   },
 );
 
@@ -992,7 +1127,7 @@ server.registerTool(
     });
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Checkpoint saved', { checkpoint, snapshot, quotaSummary });
+    return uiResult('Checkpoint saved', { checkpoint, snapshot, quotaSummary });
   },
 );
 
@@ -1017,7 +1152,7 @@ server.registerTool(
     });
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('GitHub skills imported', { outcome, snapshot, quotaSummary });
+    return uiResult('GitHub skills imported', { outcome, snapshot, quotaSummary });
   },
 );
 
@@ -1037,7 +1172,7 @@ server.registerTool(
     const skill = service.skillManager.setSkillEnabled(skillId, enabled);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Skill toggled', { skill, snapshot, quotaSummary });
+    return uiResult('Skill toggled', { skill, snapshot, quotaSummary });
   },
 );
 
@@ -1057,7 +1192,7 @@ server.registerTool(
     const skill = service.skillManager.assignSkill({ skillId, agentIds, mode: 'replace' });
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Skill assigned', { skill, snapshot, quotaSummary });
+    return uiResult('Skill assigned', { skill, snapshot, quotaSummary });
   },
 );
 
@@ -1076,7 +1211,7 @@ server.registerTool(
     const skill = await service.skillManager.updateSkill(skillId);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Skill updated', { skill, snapshot, quotaSummary });
+    return uiResult('Skill updated', { skill, snapshot, quotaSummary });
   },
 );
 
@@ -1102,7 +1237,98 @@ server.registerTool(
     const permissionPreferences = service.setPermissionPreferences(opts);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Permissions updated', { permissionPreferences, snapshot, quotaSummary });
+    return uiResult('Permissions updated', { permissionPreferences, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_set_theme',
+  {
+    title: 'UI Set Dashboard Theme',
+    description: 'App-only tool to persist the user-selected Dashboard color theme.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      theme: DashboardThemeSchema,
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, theme }) => {
+    const dashboardTheme = service.setDashboardTheme(theme);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Theme updated to ${dashboardTheme}`, {
+      dashboardTheme,
+      snapshot,
+      quotaSummary,
+    });
+  },
+);
+
+server.registerTool(
+  'crew_ui_set_token_settings',
+  {
+    title: 'UI Set Token Optimization Settings',
+    description: 'App-only tool to switch Token Efficiency Mode or Per-Task Model Routing preference from the Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      mode: TokenEfficiencyModeSchema.optional(),
+      modelRouting: ModelRoutingPolicySchema.optional(),
+      compactSkillBodies: z.boolean().optional(),
+      autoPruneProjectSkills: z.boolean().optional(),
+      compactMcpResponses: z.boolean().optional(),
+      mergeLightweightPhases: z.boolean().optional(),
+      maxSubagentSummaryWords: z.number().int().min(80).max(600).optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (args) => {
+    const tokenSettings = service.setTokenOptimizationSettings(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult('Token settings updated', { tokenSettings, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_skill_slim',
+  {
+    title: 'UI Slim or Restore Skills',
+    description: 'App-only tool to slim one/all imported skills or restore full SKILL.md bodies from the Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      skillId: z.string().optional(),
+      restoreFull: z.boolean().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, skillId, restoreFull }) => {
+    const result = restoreFull
+      ? service.skillManager.restoreFullSkills(skillId)
+      : skillId
+        ? { skill: service.skillManager.slimSkill(skillId) }
+        : service.skillManager.slimAllSkills();
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult('Skill slimming updated', { result, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_sync_project_skills',
+  {
+    title: 'UI Sync Project Skills',
+    description: 'App-only tool to auto-prune unrelated stack skills for the active project or restore all skills.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      restoreAll: z.boolean().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, restoreAll }) => {
+    const result = service.syncProjectSkills({ workspacePath, restoreAll });
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult('Project skills synced', { result, snapshot, quotaSummary });
   },
 );
 
@@ -1130,7 +1356,7 @@ server.registerTool(
     const agent = service.createAgent(args);
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Agent created', { agent, snapshot, quotaSummary });
+    return uiResult('Agent created', { agent, snapshot, quotaSummary });
   },
 );
 
@@ -1154,7 +1380,7 @@ server.registerTool(
     const agent = service.updateAgent(args);
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Agent updated', { agent, snapshot, quotaSummary });
+    return uiResult('Agent updated', { agent, snapshot, quotaSummary });
   },
 );
 
@@ -1173,7 +1399,7 @@ server.registerTool(
     const deleted = service.deleteAgent(agentId, workspacePath);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Agent deleted', { deleted, snapshot, quotaSummary });
+    return uiResult('Agent deleted', { deleted, snapshot, quotaSummary });
   },
 );
 
@@ -1192,7 +1418,7 @@ server.registerTool(
     const removed = service.skillManager.removeSkill(skillId);
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
-    return jsonResult('Skill removed', { removed, snapshot, quotaSummary });
+    return uiResult('Skill removed', { removed, snapshot, quotaSummary });
   },
 );
 

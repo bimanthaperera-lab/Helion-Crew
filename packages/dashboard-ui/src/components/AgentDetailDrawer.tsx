@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type {
-  AgentDefinition,
-  AgentMessage,
-  AgentState,
-  AuditEvent,
-  CrewTask,
+import {
+  ANTIGRAVITY_MODEL_TIERS,
+  type AgentDefinition,
+  type AgentMessage,
+  type AgentState,
+  type AuditEvent,
+  type CrewTask,
 } from '@ai-dev-crew/shared';
+import { Pagination } from './Pagination.js';
 
 interface Props {
   agentDef: AgentDefinition;
@@ -45,6 +47,9 @@ export const AgentDetailDrawer: React.FC<Props> = ({
   const [summaryInput, setSummaryInput] = useState(agentDef.summary);
   const [instructionsInput, setInstructionsInput] = useState(agentDef.customInstructions ?? '');
   const [loadedMdName, setLoadedMdName] = useState<string | null>(null);
+  const [tasksPage, setTasksPage] = useState(1);
+  const [msgsPage, setMsgsPage] = useState(1);
+  const [eventsPage, setEventsPage] = useState(1);
 
   useEffect(() => {
     setNameInput(agentDef.name);
@@ -53,6 +58,9 @@ export const AgentDetailDrawer: React.FC<Props> = ({
     setInstructionsInput(agentDef.customInstructions ?? '');
     setLoadedMdName(null);
     setEditing(false);
+    setTasksPage(1);
+    setMsgsPage(1);
+    setEventsPage(1);
   }, [agentDef.id, agentDef.name, agentDef.role, agentDef.summary, agentDef.customInstructions]);
 
   const handleLoadMd = async (file: File | undefined) => {
@@ -66,9 +74,31 @@ export const AgentDetailDrawer: React.FC<Props> = ({
   const agentTasks = tasks.filter((t) => t.assignedAgent === agentDef.id);
   const agentMsgs = messages
     .filter((m) => m.fromAgent === agentDef.id || m.toAgent === agentDef.id)
-    .slice(-25)
+    .slice()
     .reverse();
-  const agentEvents = auditLog.filter((e) => e.agentId === agentDef.id).slice(-25).reverse();
+  const agentEvents = auditLog.filter((e) => e.agentId === agentDef.id).slice().reverse();
+
+  const TASKS_PAGE_SIZE = 6;
+  const MSGS_PAGE_SIZE = 6;
+  const EVENTS_PAGE_SIZE = 8;
+  const safeTasksPage = Math.min(tasksPage, Math.max(1, Math.ceil(agentTasks.length / TASKS_PAGE_SIZE)));
+  const safeMsgsPage = Math.min(msgsPage, Math.max(1, Math.ceil(agentMsgs.length / MSGS_PAGE_SIZE)));
+  const safeEventsPage = Math.min(
+    eventsPage,
+    Math.max(1, Math.ceil(agentEvents.length / EVENTS_PAGE_SIZE)),
+  );
+  const paginatedTasks = agentTasks.slice(
+    (safeTasksPage - 1) * TASKS_PAGE_SIZE,
+    safeTasksPage * TASKS_PAGE_SIZE,
+  );
+  const paginatedMsgs = agentMsgs.slice(
+    (safeMsgsPage - 1) * MSGS_PAGE_SIZE,
+    safeMsgsPage * MSGS_PAGE_SIZE,
+  );
+  const paginatedEvents = agentEvents.slice(
+    (safeEventsPage - 1) * EVENTS_PAGE_SIZE,
+    safeEventsPage * EVENTS_PAGE_SIZE,
+  );
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
@@ -236,22 +266,35 @@ export const AgentDetailDrawer: React.FC<Props> = ({
           {agentTasks.length === 0 ? (
             <div className="brand-sub">No tasks assigned yet.</div>
           ) : (
-            <div className="log-list">
-              {agentTasks.map((t) => (
-                <div key={t.id} className="log-item">
-                  <div>
-                    <strong>{t.title}</strong>
-                    <div className="brand-sub">
-                      Phase {t.phase} • {t.id} • {t.progressPercent}%
+            <>
+              <div className="log-list">
+                {paginatedTasks.map((t) => {
+                  const tier = ANTIGRAVITY_MODEL_TIERS[t.modelTierKey ?? 'user_selected'];
+                  return (
+                    <div key={t.id} className="log-item">
+                      <div>
+                        <strong>{t.title}</strong>
+                        <div className="brand-sub">
+                          Phase {t.phase} • {t.id} • {t.progressPercent}%
+                          {t.complexity ? ` • ${t.complexity}` : ''} • Model: {tier.shortBadge}
+                        </div>
+                        {t.lastError && (
+                          <div style={{ color: 'var(--danger)', fontSize: 11 }}>{t.lastError}</div>
+                        )}
+                      </div>
+                      <span className={`badge ${t.status}`}>{t.status}</span>
                     </div>
-                    {t.lastError && (
-                      <div style={{ color: 'var(--danger)', fontSize: 11 }}>{t.lastError}</div>
-                    )}
-                  </div>
-                  <span className={`badge ${t.status}`}>{t.status}</span>
-                </div>
-              ))}
-            </div>
+                  );
+                })}
+              </div>
+              <Pagination
+                totalItems={agentTasks.length}
+                currentPage={safeTasksPage}
+                pageSize={TASKS_PAGE_SIZE}
+                onPageChange={setTasksPage}
+                itemLabel="tasks"
+              />
+            </>
           )}
         </div>
 
@@ -265,20 +308,29 @@ export const AgentDetailDrawer: React.FC<Props> = ({
           {agentMsgs.length === 0 ? (
             <div className="brand-sub">No messages exchanged yet.</div>
           ) : (
-            <div className="log-list">
-              {agentMsgs.map((m) => (
-                <div key={m.id} className="log-item">
-                  <div>
-                    <strong>
-                      {m.fromAgent} → {m.toAgent}
-                    </strong>{' '}
-                    <span className="badge">{m.kind}</span>
-                    <div>{m.subject}</div>
-                    <div className="brand-sub">{m.body}</div>
+            <>
+              <div className="log-list">
+                {paginatedMsgs.map((m) => (
+                  <div key={m.id} className="log-item">
+                    <div>
+                      <strong>
+                        {m.fromAgent} → {m.toAgent}
+                      </strong>{' '}
+                      <span className="badge">{m.kind}</span>
+                      <div>{m.subject}</div>
+                      <div className="brand-sub">{m.body}</div>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+              <Pagination
+                totalItems={agentMsgs.length}
+                currentPage={safeMsgsPage}
+                pageSize={MSGS_PAGE_SIZE}
+                onPageChange={setMsgsPage}
+                itemLabel="messages"
+              />
+            </>
           )}
         </div>
 
@@ -287,14 +339,23 @@ export const AgentDetailDrawer: React.FC<Props> = ({
           {agentEvents.length === 0 ? (
             <div className="brand-sub">No activity recorded yet.</div>
           ) : (
-            <div className="log-list">
-              {agentEvents.map((e) => (
-                <div key={e.id} className="log-item">
-                  <span>{e.summary}</span>
-                  <span className="brand-sub">{new Date(e.timestamp).toLocaleTimeString()}</span>
-                </div>
-              ))}
-            </div>
+            <>
+              <div className="log-list">
+                {paginatedEvents.map((e) => (
+                  <div key={e.id} className="log-item">
+                    <span>{e.summary}</span>
+                    <span className="brand-sub">{new Date(e.timestamp).toLocaleTimeString()}</span>
+                  </div>
+                ))}
+              </div>
+              <Pagination
+                totalItems={agentEvents.length}
+                currentPage={safeEventsPage}
+                pageSize={EVENTS_PAGE_SIZE}
+                onPageChange={setEventsPage}
+                itemLabel="events"
+              />
+            </>
           )}
         </div>
       </div>

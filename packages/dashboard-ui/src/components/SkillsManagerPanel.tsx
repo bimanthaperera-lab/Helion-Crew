@@ -1,20 +1,36 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AGENT_CATALOG,
   type AgentDefinition,
   type ImportedSkillRecord,
   type SkillManagerReport,
 } from '@ai-dev-crew/shared';
+import { Pagination } from './Pagination.js';
+import {
+  IconAlertTriangle,
+  IconCheckCircle,
+  IconDownload,
+  IconLayers,
+  IconMinimize,
+  IconRefresh,
+  IconShieldAlert,
+  IconSliders,
+  IconSparkles,
+  IconTrash,
+} from './Icons.js';
 
 interface Props {
   report: SkillManagerReport | undefined;
   agentCatalog?: readonly AgentDefinition[];
+  hasActiveProject?: boolean;
   busy: boolean;
   onImportGitHub: (repoUrl: string, skillPaths?: string[]) => void;
   onToggleSkill: (skillId: string, enabled: boolean) => void;
   onAssignSkill: (skillId: string, agentIds: string[]) => void;
   onUpdateSkill: (skillId: string) => void;
   onRemoveSkill: (skillId: string) => void;
+  onSlimSkills?: (skillId?: string, restoreFull?: boolean) => void;
+  onSyncProjectSkills?: (restoreAll?: boolean) => void;
 }
 
 const POPULAR_REPOS = [
@@ -27,12 +43,15 @@ const POPULAR_REPOS = [
 export const SkillsManagerPanel: React.FC<Props> = ({
   report,
   agentCatalog,
+  hasActiveProject,
   busy,
   onImportGitHub,
   onToggleSkill,
   onAssignSkill,
   onUpdateSkill,
   onRemoveSkill,
+  onSlimSkills,
+  onSyncProjectSkills,
 }) => {
   const catalog = agentCatalog && agentCatalog.length > 0 ? agentCatalog : AGENT_CATALOG;
   const [repoUrl, setRepoUrl] = useState('');
@@ -42,6 +61,8 @@ export const SkillsManagerPanel: React.FC<Props> = ({
   >('all');
   const [editingAgentsFor, setEditingAgentsFor] = useState<string | null>(null);
   const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(6);
 
   const allSkills: ImportedSkillRecord[] = report
     ? [...report.compatible, ...report.partiallyCompatible, ...report.incompatible]
@@ -50,6 +71,14 @@ export const SkillsManagerPanel: React.FC<Props> = ({
   const filtered = allSkills.filter((s) =>
     compatFilter === 'all' ? true : s.compatibility === compatFilter,
   );
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedSkills = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [compatFilter]);
 
   const toggleAgentAssignment = (skill: ImportedSkillRecord, agentId: string) => {
     const current = new Set(skill.assignedAgents);
@@ -69,7 +98,8 @@ export const SkillsManagerPanel: React.FC<Props> = ({
       {/* Import from GitHub Card */}
       <div className="card">
         <h3 className="team-heading" style={{ marginBottom: 8 }}>
-          Import Reusable Skills from GitHub (Claude SKILL.md & Antigravity)
+          <IconDownload size={14} />
+          <span>Import reusable skills from GitHub (Claude SKILL.md &amp; Antigravity)</span>
         </h3>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
           <input
@@ -85,7 +115,7 @@ export const SkillsManagerPanel: React.FC<Props> = ({
             onChange={(e) => setSkillFilterInput(e.target.value)}
           />
           <button
-            className="btn-primary"
+            className="btn-primary btn-with-icon"
             disabled={busy || !repoUrl.trim()}
             onClick={() => {
               const paths = skillFilterInput
@@ -95,7 +125,8 @@ export const SkillsManagerPanel: React.FC<Props> = ({
               onImportGitHub(repoUrl.trim(), paths.length ? paths : undefined);
             }}
           >
-            {busy ? 'Analyzing...' : 'Import & Analyze'}
+            <IconDownload size={14} />
+            <span>{busy ? 'Analyzing...' : 'Import & Analyze'}</span>
           </button>
         </div>
 
@@ -116,31 +147,53 @@ export const SkillsManagerPanel: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Report Summary KPIs */}
-      <div className="kpi-grid">
-        <div className="card">
-          <div className="kpi-label">Compatible</div>
+      {/* Report Summary Telemetry Strip */}
+      <div className="telemetry-strip">
+        <div className="telemetry-cell">
+          <div className="telemetry-head">
+            <span className="telemetry-icon success">
+              <IconCheckCircle size={14} />
+            </span>
+            <span className="kpi-label">Compatible</span>
+          </div>
           <div className="kpi-value" style={{ color: 'var(--success)' }}>
             {report?.compatible.length ?? 0}
           </div>
           <div className="kpi-meta">{report?.enabledCount ?? 0} enabled</div>
         </div>
-        <div className="card">
-          <div className="kpi-label">Partially Compatible</div>
+        <div className="telemetry-cell">
+          <div className="telemetry-head">
+            <span className="telemetry-icon warning">
+              <IconSparkles size={14} />
+            </span>
+            <span className="kpi-label">Partially compatible</span>
+          </div>
           <div className="kpi-value" style={{ color: 'var(--warning)' }}>
             {report?.partiallyCompatible.length ?? 0}
           </div>
           <div className="kpi-meta">{report?.requiredAdaptations.length ?? 0} adaptations</div>
         </div>
-        <div className="card">
-          <div className="kpi-label">Incompatible</div>
+        <div className="telemetry-cell">
+          <div className="telemetry-head">
+            <span className="telemetry-icon danger">
+              <IconAlertTriangle size={14} />
+            </span>
+            <span className="kpi-label">Incompatible</span>
+          </div>
           <div className="kpi-value" style={{ color: 'var(--danger)' }}>
             {report?.incompatible.length ?? 0}
           </div>
           <div className="kpi-meta">Blocked from auto-enable</div>
         </div>
-        <div className="card">
-          <div className="kpi-label">Security Warnings</div>
+        <div className="telemetry-cell">
+          <div className="telemetry-head">
+            <span
+              className={`telemetry-icon ${(report?.securityWarnings.length ?? 0) > 0 ? 'warning' : 'success'}`}
+            >
+              <IconShieldAlert size={14} />
+            </span>
+            <span className="kpi-label">Security warnings</span>
+          </div>
           <div
             className="kpi-value"
             style={{
@@ -149,28 +202,73 @@ export const SkillsManagerPanel: React.FC<Props> = ({
           >
             {report?.securityWarnings.length ?? 0}
           </div>
-          <div className="kpi-meta">Scripts & deps gated</div>
+          <div className="kpi-meta">Scripts &amp; deps gated</div>
         </div>
       </div>
 
-      {/* Compatibility Filters */}
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        {(
-          [
-            ['all', `All (${allSkills.length})`],
-            ['compatible', `Compatible (${report?.compatible.length ?? 0})`],
-            ['partially_compatible', `Partially Compatible (${report?.partiallyCompatible.length ?? 0})`],
-            ['incompatible', `Incompatible (${report?.incompatible.length ?? 0})`],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            className={`tab-btn ${compatFilter === key ? 'active' : ''}`}
-            onClick={() => setCompatFilter(key)}
-          >
-            {label}
-          </button>
-        ))}
+      {/* Compatibility Filters & Token Slimming Actions */}
+      <div className="toolbar-row">
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {(
+            [
+              ['all', `All (${allSkills.length})`],
+              ['compatible', `Compatible (${report?.compatible.length ?? 0})`],
+              [
+                'partially_compatible',
+                `Partially Compatible (${report?.partiallyCompatible.length ?? 0})`,
+              ],
+              ['incompatible', `Incompatible (${report?.incompatible.length ?? 0})`],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              className={`filter-pill ${compatFilter === key ? 'active' : ''}`}
+              onClick={() => setCompatFilter(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
+          {onSlimSkills && allSkills.length > 0 && (
+            <>
+              <button
+                className="btn-primary btn-with-icon"
+                disabled={busy}
+                onClick={() => onSlimSkills(undefined, false)}
+                title="Distill all SKILL.md bodies to <=3 KB while keeping full guides in references/full-guide.md"
+              >
+                <IconMinimize size={13} />
+                <span>Slim All (&le;3 KB)</span>
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => onSlimSkills(undefined, true)}
+                title="Restore full verbose SKILL.md files from references/full-guide.md"
+              >
+                Restore Full Guides
+              </button>
+            </>
+          )}
+          {onSyncProjectSkills && hasActiveProject && (
+            <button
+              className="btn-with-icon"
+              disabled={busy}
+              onClick={() => onSyncProjectSkills(false)}
+              title="Keep only skills matching the active project stack enabled"
+            >
+              <IconLayers size={13} />
+              <span>Sync Stack</span>
+            </button>
+          )}
+          {onSyncProjectSkills &&
+            allSkills.some((s) => !s.enabled && s.slimming?.autoDisabledByProject) && (
+              <button disabled={busy} onClick={() => onSyncProjectSkills(true)}>
+                Restore Auto-Pruned
+              </button>
+            )}
+        </div>
       </div>
 
       {/* Skill Registry List */}
@@ -180,7 +278,8 @@ export const SkillsManagerPanel: React.FC<Props> = ({
           skill pack) to import, validate compatibility, scan security, and assign skills to agents.
         </div>
       ) : (
-        filtered.map((skill) => {
+        <>
+          {paginatedSkills.map((skill) => {
           const isExpanded = Boolean(expandedDetails[skill.id]);
           const isEditingAgents = editingAgentsFor === skill.id;
           const badgeClass =
@@ -209,6 +308,17 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                       {skill.enabled ? 'ENABLED' : 'DISABLED'}
                     </span>
                     <span className="badge">{skill.version.current}</span>
+                    {skill.slimming && (
+                      <span className={`badge ${skill.slimming.isSlimmed ? 'completed' : ''}`}>
+                        {(skill.slimming.activeSkillBytes / 1024).toFixed(1)} KB
+                        {skill.slimming.isSlimmed
+                          ? ` • Slimmed from ${(skill.slimming.originalSkillBytes / 1024).toFixed(1)} KB`
+                          : ''}
+                      </span>
+                    )}
+                    {!skill.enabled && skill.slimming?.autoDisabledByProject && (
+                      <span className="badge warning">Auto-Pruned (Stack)</span>
+                    )}
                     {skill.source.stars !== null && (
                       <span className="badge">★ {skill.source.stars.toLocaleString()}</span>
                     )}
@@ -244,16 +354,35 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                     {skill.enabled ? 'Disable' : 'Enable'}
                   </button>
                   <button
+                    className="btn-with-icon"
                     disabled={busy}
                     onClick={() =>
                       setEditingAgentsFor(isEditingAgents ? null : skill.id)
                     }
                   >
-                    Assign Agents ({skill.assignedAgents.length})
+                    <IconSliders size={13} />
+                    <span>Assign ({skill.assignedAgents.length})</span>
                   </button>
+                  {onSlimSkills && skill.compatibility !== 'incompatible' && (
+                    <button
+                      className="btn-with-icon"
+                      disabled={busy}
+                      onClick={() =>
+                        onSlimSkills(skill.id, Boolean(skill.slimming?.isSlimmed))
+                      }
+                    >
+                      <IconMinimize size={13} />
+                      <span>{skill.slimming?.isSlimmed ? 'Full Guide' : 'Slim'}</span>
+                    </button>
+                  )}
                   {skill.source.type === 'github' && (
-                    <button disabled={busy} onClick={() => onUpdateSkill(skill.id)}>
-                      Update
+                    <button
+                      className="btn-with-icon"
+                      disabled={busy}
+                      onClick={() => onUpdateSkill(skill.id)}
+                    >
+                      <IconRefresh size={13} />
+                      <span>Update</span>
                     </button>
                   )}
                   <button
@@ -261,14 +390,16 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                       setExpandedDetails({ ...expandedDetails, [skill.id]: !isExpanded })
                     }
                   >
-                    {isExpanded ? 'Hide Report' : 'Inspect Report'}
+                    {isExpanded ? 'Hide Report' : 'Inspect'}
                   </button>
                   <button
-                    className="btn-reject"
+                    className="btn-reject btn-with-icon"
                     disabled={busy}
                     onClick={() => onRemoveSkill(skill.id)}
+                    title="Remove skill"
                   >
-                    Remove
+                    <IconTrash size={13} />
+                    <span>Remove</span>
                   </button>
                 </div>
               </div>
@@ -406,7 +537,17 @@ export const SkillsManagerPanel: React.FC<Props> = ({
               )}
             </div>
           );
-        })
+          })}
+          <Pagination
+            totalItems={filtered.length}
+            currentPage={safePage}
+            pageSize={pageSize}
+            pageSizeOptions={[6, 10, 20]}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            itemLabel="skills"
+          />
+        </>
       )}
     </div>
   );

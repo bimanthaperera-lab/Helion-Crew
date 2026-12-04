@@ -7,12 +7,16 @@ import {
 import { z } from 'zod';
 import {
   AGENT_CATALOG,
+  ANTIGRAVITY_MODEL_TIERS,
   LIFECYCLE_PHASES,
   TEAM_LABELS,
   type AgentTeam,
   type ContextRolloverMode,
+  type DashboardTheme,
+  type ModelRoutingPolicy,
   type PermissionPreferences,
   type PermissionProfile,
+  type TokenEfficiencyMode,
 } from '@ai-dev-crew/shared';
 import type { DashboardPayload, QuotaSummaryPayload } from './types.js';
 import { AgentDetailDrawer } from './components/AgentDetailDrawer.js';
@@ -22,6 +26,28 @@ import { MemoryPanel } from './components/MemoryPanel.js';
 import { SkillsManagerPanel } from './components/SkillsManagerPanel.js';
 import { CreateAgentForm, type NewAgentPayload } from './components/CreateAgentForm.js';
 import { ProjectUsagePanel } from './components/ProjectUsagePanel.js';
+import {
+  AgentRoleIcon,
+  IconActivity,
+  IconAlertTriangle,
+  IconBookmark,
+  IconCheck,
+  IconClock,
+  IconFolderKanban,
+  IconGauge,
+  IconLayers,
+  IconMinimize,
+  IconPalette,
+  IconPlus,
+  IconRefresh,
+  IconShieldAlert,
+  IconShieldCheck,
+  IconSparkles,
+  IconTerminal,
+  IconUsers,
+  IconX,
+  IconZap,
+} from './components/Icons.js';
 import brandLogo from './assets/logo.svg';
 
 type TabKey = 'overview' | 'projects' | 'agents' | 'approvals' | 'skills' | 'logs' | 'memory';
@@ -66,11 +92,67 @@ export const AppRoot: React.FC = () => {
   const [showCreateAgent, setShowCreateAgent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [theme, setTheme] = useState<DashboardTheme>(() => {
+    try {
+      const saved = window.localStorage.getItem('helion-crew-theme');
+      if (
+        saved === 'helion-midnight' ||
+        saved === 'helion-light' ||
+        saved === 'graphite-slate' ||
+        saved === 'host'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors in restricted iframe
+    }
+    return 'helion-midnight';
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      window.localStorage.setItem('helion-crew-theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    if (data?.dashboardTheme) {
+      setTheme(data.dashboardTheme);
+    }
+  }, [data?.dashboardTheme]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 4500);
   }, []);
+
+  const handleThemeChange = async (nextTheme: DashboardTheme) => {
+    setTheme(nextTheme);
+    const app = appRef.current;
+    if (!app) return;
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_set_theme',
+        arguments: { workspacePath: selectedWorkspace || undefined, theme: nextTheme },
+      });
+      const body = res.structuredContent as
+        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      const labelMap: Record<DashboardTheme, string> = {
+        'helion-midnight': 'Helion Midnight',
+        'helion-light': 'Helion Daylight',
+        'graphite-slate': 'Graphite Slate',
+        host: 'Antigravity Host (Auto)',
+      };
+      showToast(`Theme switched to ${labelMap[nextTheme]}.`);
+    } catch {
+      // Keep local theme applied even if backend persistence fails transiently
+    }
+  };
 
   const refreshSnapshot = useCallback(async (ws?: string) => {
     const app = appRef.current;
@@ -375,6 +457,90 @@ export const AppRoot: React.FC = () => {
     }
   };
 
+  const handleUpdateTokenSettings = async (patch: {
+    mode?: TokenEfficiencyMode;
+    modelRouting?: ModelRoutingPolicy;
+  }) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_set_token_settings',
+        arguments: { workspacePath: selectedWorkspace || undefined, ...patch },
+      });
+      const body = res.structuredContent as
+        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (patch.mode) {
+        showToast(`Token Efficiency Mode set to "${patch.mode}".`);
+      } else if (patch.modelRouting) {
+        showToast(
+          patch.modelRouting === 'task_adaptive'
+            ? 'Per-task dynamic model routing enabled (Gemini 4 Hydrogen + Selected Frontier).'
+            : 'Locked all tasks to your selected Antigravity model (inherit).',
+        );
+      }
+    } catch (err) {
+      showToast(`Token settings error: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSlimSkills = async (skillId?: string, restoreFull?: boolean) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_skill_slim',
+        arguments: { workspacePath: selectedWorkspace || undefined, skillId, restoreFull },
+      });
+      const body = res.structuredContent as
+        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      showToast(
+        restoreFull
+          ? 'Restored full SKILL.md guides from references/full-guide.md.'
+          : skillId
+            ? `Slimmed skill "${skillId}" (<=3 KB).`
+            : 'Slimmed all skills to <=3 KB (full guides preserved in references/full-guide.md).',
+      );
+    } catch (err) {
+      showToast(`Skill slimming error: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSyncProjectSkills = async (restoreAll?: boolean) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_sync_project_skills',
+        arguments: { workspacePath: selectedWorkspace || undefined, restoreAll },
+      });
+      const body = res.structuredContent as
+        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      showToast(
+        restoreAll
+          ? 'Restored all auto-pruned skills.'
+          : 'Synced skills to active project stack (unrelated stack skills muted).',
+      );
+    } catch (err) {
+      showToast(`Skill sync error: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCreateAgent = async (payload: NewAgentPayload) => {
     const app = appRef.current;
     if (!app) return;
@@ -515,21 +681,71 @@ export const AppRoot: React.FC = () => {
 
   return (
     <div className="app-shell">
-      {/* Header */}
+      {/* Header Command Bar */}
       <div className="header-bar">
         <div className="brand-title">
-          <img src={brandLogo} alt="Helion Crew" className="brand-logo" />
+          <div className="brand-logo-wrap">
+            <img src={brandLogo} alt="Helion Crew" className="brand-logo" />
+            <span
+              className={`brand-status-dot ${workingAgentsCount > 0 ? 'live-pulse' : connected ? 'online' : ''}`}
+              title={workingAgentsCount > 0 ? `${workingAgentsCount} agent(s) working` : connected ? 'Connected' : 'Connecting'}
+            />
+          </div>
           <div>
             <h1>Helion Crew</h1>
             <div className="brand-sub">
               {project
-                ? `${project.name} (${project.projectType}) • Phase ${project.currentPhase}/9`
-                : '10 Core Agents + On-Demand Specialist Skills • Waiting for a project idea'}
+                ? `${project.name} (${project.projectType}) — Phase ${project.currentPhase} of 9`
+                : '10 core specialists + on-demand skills · Ready for a project'}
             </div>
           </div>
         </div>
 
         <div className="header-controls">
+          <div className="theme-picker" title="Dashboard Color Theme">
+            <IconPalette size={13} />
+            <select
+              aria-label="Dashboard Theme"
+              value={theme}
+              onChange={(e) => void handleThemeChange(e.target.value as DashboardTheme)}
+            >
+              <option value="helion-midnight">Theme: Helion Midnight</option>
+              <option value="helion-light">Theme: Helion Daylight</option>
+              <option value="graphite-slate">Theme: Graphite Slate</option>
+              <option value="host">Theme: Antigravity Host</option>
+            </select>
+          </div>
+          {data?.tokenOptimization && (
+            <>
+              <select
+                title="Token Efficiency Mode"
+                disabled={busy}
+                value={data.tokenOptimization.mode}
+                onChange={(e) =>
+                  void handleUpdateTokenSettings({
+                    mode: e.target.value as TokenEfficiencyMode,
+                  })
+                }
+              >
+                <option value="balanced">Tokens: Balanced (Default)</option>
+                <option value="economy">Tokens: Economy (Max Save)</option>
+                <option value="max_quality">Tokens: Max Quality</option>
+              </select>
+              <select
+                title="Per-Task Model Routing Preference (Nov 2026 Antigravity Lineup)"
+                disabled={busy || data.tokenOptimization.mode === 'max_quality'}
+                value={data.tokenOptimization.modelRouting}
+                onChange={(e) =>
+                  void handleUpdateTokenSettings({
+                    modelRouting: e.target.value as ModelRoutingPolicy,
+                  })
+                }
+              >
+                <option value="task_adaptive">Models: Task-Adaptive (Hydrogen + Selected)</option>
+                <option value="user_selected">Models: User Selected Only</option>
+              </select>
+            </>
+          )}
           {data?.permissionPreferences && (
             <select
               title="Permission Mode"
@@ -559,32 +775,63 @@ export const AppRoot: React.FC = () => {
               ))}
             </select>
           )}
-          <button onClick={() => void refreshSnapshot(selectedWorkspace || undefined)}>
-            Refresh
+          <button
+            className="btn-with-icon"
+            disabled={busy}
+            onClick={() => void refreshSnapshot(selectedWorkspace || undefined)}
+          >
+            <IconRefresh size={14} className={busy ? 'icon-spin' : ''} />
+            <span>Refresh</span>
           </button>
         </div>
       </div>
 
       {toast && <div className="toast">{toast}</div>}
 
-      {/* KPI Cards */}
-      <div className="kpi-grid">
-        <div className="card">
-          <div className="kpi-label">Core Crew</div>
-          <div className="kpi-value">
-            {activeAgentsCount} / {catalog.length}
+      {/* Unified Telemetry Strip */}
+      <div className="telemetry-strip">
+        <div className="telemetry-cell">
+          <div className="telemetry-head">
+            <span className="telemetry-icon accent">
+              <IconUsers size={14} />
+            </span>
+            <span className="kpi-label">Active crew</span>
           </div>
-          <div className="kpi-meta">{workingAgentsCount} working now</div>
+          <div className="kpi-value">
+            {activeAgentsCount} <span className="kpi-denom">/ {catalog.length}</span>
+          </div>
+          <div className="kpi-meta">
+            {workingAgentsCount > 0 ? (
+              <span className="inline-live">
+                <span className="live-dot" />
+                {workingAgentsCount} working now
+              </span>
+            ) : (
+              '0 working now'
+            )}
+          </div>
         </div>
-        <div className="card">
-          <div className="kpi-label">Overall Progress</div>
+
+        <div className="telemetry-cell">
+          <div className="telemetry-head">
+            <span className="telemetry-icon success">
+              <IconActivity size={14} />
+            </span>
+            <span className="kpi-label">Overall progress</span>
+          </div>
           <div className="kpi-value">{overallProgress}%</div>
           <div className="kpi-meta">
-            {completedTasksCount} done • {tasks.length} total tasks
+            {completedTasksCount} done · {tasks.length} total tasks
           </div>
         </div>
-        <div className="card">
-          <div className="kpi-label">Pending Approvals</div>
+
+        <div className="telemetry-cell">
+          <div className="telemetry-head">
+            <span className={`telemetry-icon ${pendingApprovals.length > 0 ? 'warning' : 'success'}`}>
+              {pendingApprovals.length > 0 ? <IconShieldAlert size={14} /> : <IconShieldCheck size={14} />}
+            </span>
+            <span className="kpi-label">Pending approvals</span>
+          </div>
           <div
             className="kpi-value"
             style={{ color: pendingApprovals.length > 0 ? 'var(--warning)' : 'var(--success)' }}
@@ -593,25 +840,34 @@ export const AppRoot: React.FC = () => {
           </div>
           <div className="kpi-meta">{approvals.length} total gates logged</div>
         </div>
-        <div className="card">
-          <div className="kpi-label">Failed Tasks</div>
+
+        <div className="telemetry-cell">
+          <div className="telemetry-head">
+            <span className={`telemetry-icon ${failedTasksCount > 0 ? 'danger' : 'muted'}`}>
+              <IconAlertTriangle size={14} />
+            </span>
+            <span className="kpi-label">Failed tasks</span>
+          </div>
           <div
             className="kpi-value"
             style={{ color: failedTasksCount > 0 ? 'var(--danger)' : 'var(--text-primary)' }}
           >
             {failedTasksCount}
           </div>
-          <div className="kpi-meta">Auto-reassignment enabled</div>
+          <div className="kpi-meta">Auto-reassignment active</div>
         </div>
       </div>
 
       {/* Context Health & 5-Hour Quota Watchdog */}
       <div className="health-row">
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="kpi-label">Context Health (Estimated)</span>
+        <div className="card health-card">
+          <div className="card-head-row">
+            <span className="card-title-icon">
+              <IconGauge size={15} />
+              <span className="kpi-label">Context health (estimated)</span>
+            </span>
             <span className={`badge ${data?.contextHealth.level ?? 'healthy'}`}>
-              {data?.contextHealth.estimatedPercent ?? 0}% • {data?.contextHealth.level ?? 'healthy'}
+              {data?.contextHealth.estimatedPercent ?? 0}% · {data?.contextHealth.level ?? 'healthy'}
             </span>
           </div>
           <div className="meter-track">
@@ -628,9 +884,9 @@ export const AppRoot: React.FC = () => {
               }}
             />
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <div className="card-foot-row">
             <span className="brand-sub">
-              Isolated per-agent windows • {data?.contextHealth.stepCount ?? 0} steps
+              Isolated per-agent windows · {data?.contextHealth.stepCount ?? 0} steps
             </span>
             {project && (
               <select
@@ -645,9 +901,12 @@ export const AppRoot: React.FC = () => {
           </div>
         </div>
 
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="kpi-label">5-Hour Quota Safe-Stop Guard</span>
+        <div className="card health-card">
+          <div className="card-head-row">
+            <span className="card-title-icon">
+              <IconClock size={15} />
+              <span className="kpi-label">5-hour quota safe-stop guard</span>
+            </span>
             <span className={`badge ${quota?.state.status ?? 'ok'}`}>
               {quota?.state.status ?? 'ok'}
             </span>
@@ -667,34 +926,103 @@ export const AppRoot: React.FC = () => {
               }}
             />
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <div className="card-foot-row">
             <span className="brand-sub">
               {quota
-                ? `${quota.elapsedMinutes}/${quota.state.windowDurationMinutes}m (stop at ${quota.state.hardStopMinutes}m) • ${quota.state.invocationCount} calls`
+                ? `${quota.elapsedMinutes}/${quota.state.windowDurationMinutes}m (stop at ${quota.state.hardStopMinutes}m) · ${quota.state.invocationCount} calls`
                 : 'Tracking 5h rolling window'}
             </span>
-            <button disabled={busy} onClick={() => void handleResetQuota()}>
-              Sync / Reset 5h
+            <button className="btn-with-icon" disabled={busy} onClick={() => void handleResetQuota()}>
+              <IconRefresh size={13} />
+              <span>Sync / Reset 5h</span>
             </button>
           </div>
         </div>
       </div>
 
+      {/* Token Optimizer & Model Routing Strip (restored to primary Overview band) */}
+      {data?.tokenSavings && (
+        <div className="card token-strip">
+          <div className="token-strip-inner">
+            <div className="token-strip-info">
+              <div className="token-strip-badges">
+                <span className="card-title-icon">
+                  <IconZap size={15} className="violet-icon" />
+                  <span className="kpi-label">Token optimizer &amp; model routing (estimated)</span>
+                </span>
+                <span className="badge completed">
+                  -{data.tokenSavings.turnOverheadSavedPercent}% per-turn overhead
+                </span>
+                <span className="badge idle">
+                  Skills: {data.tokenSavings.activeSkillsCount}/{data.tokenSavings.totalSkillsCount} active
+                  {data.tokenSavings.skillsBytesSavedPercent > 0
+                    ? ` · -${data.tokenSavings.skillsBytesSavedPercent}% KB`
+                    : ''}
+                </span>
+                <span className="badge violet">
+                  {data.tokenSavings.modelRouting === 'task_adaptive'
+                    ? `Task-Adaptive (${data.tokenSavings.hydrogenTasksCount} Hydrogen · ${data.tokenSavings.frontierTasksCount} Neon/Carbon/Claude 5.5)`
+                    : 'User Selected Model Only (inherit)'}
+                </span>
+              </div>
+              <div className="brand-sub" style={{ marginTop: 5 }}>
+                Per-turn prompt baseline: ~{data.tokenSavings.activeTurnOverheadTokens} est. tokens
+                (down from ~{data.tokenSavings.baselineTurnOverheadTokens}) ·{' '}
+                {data.tokenSavings.slimmedSkillsCount} slimmed skill(s) ·{' '}
+                {data.tokenSavings.autoPrunedSkillsCount} stack-pruned skill(s)
+              </div>
+            </div>
+            <div className="token-strip-actions">
+              <button
+                className="btn-with-icon"
+                disabled={busy}
+                onClick={() => void handleSlimSkills(undefined, false)}
+                title="Distill SKILL.md bodies to <=3 KB while keeping full guides in references/full-guide.md"
+              >
+                <IconMinimize size={13} />
+                <span>Slim Skills</span>
+              </button>
+              {project && (
+                <button
+                  className="btn-with-icon"
+                  disabled={busy}
+                  onClick={() => void handleSyncProjectSkills(false)}
+                  title="Mute imported skills unrelated to this project's stack"
+                >
+                  <IconLayers size={13} />
+                  <span>Sync Stack Skills</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 9-Phase Pipeline Bar */}
       {project && (
-        <div className="card">
-          <div className="kpi-label" style={{ marginBottom: 8 }}>
-            9-Phase Development Lifecycle
+        <div className="card pipeline-card">
+          <div className="card-title-icon" style={{ marginBottom: 9 }}>
+            <IconLayers size={14} />
+            <span className="kpi-label">9-phase development lifecycle</span>
           </div>
           <div className="phase-strip">
             {LIFECYCLE_PHASES.map((p) => {
               const st = project.phaseStatus[String(p.number)] ?? 'pending';
               return (
                 <div key={p.number} className={`phase-pill ${st}`}>
-                  <div style={{ fontWeight: 700 }}>
-                    P{p.number} • {st === 'completed' ? 'Done' : st === 'in_progress' ? 'Active' : st}
+                  <div className="phase-pill-head">
+                    <span className="phase-num">P{p.number}</span>
+                    {st === 'completed' ? (
+                      <span className="phase-state-icon done">
+                        <IconCheck size={12} strokeWidth={2.4} />
+                      </span>
+                    ) : st === 'in_progress' ? (
+                      <span className="live-dot" />
+                    ) : (
+                      <span className="phase-state-text">{st}</span>
+                    )}
                   </div>
-                  <div className="brand-sub">{p.title}</div>
+                  <div className="phase-pill-title">{p.title}</div>
                 </div>
               );
             })}
@@ -708,69 +1036,77 @@ export const AppRoot: React.FC = () => {
           className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
           onClick={() => setActiveTab('overview')}
         >
-          Crew ({catalog.length})
+          <IconUsers size={14} />
+          <span>Crew</span>
+          <span className="tab-count">{catalog.length}</span>
         </button>
         <button
           className={`tab-btn ${activeTab === 'projects' ? 'active' : ''}`}
           onClick={() => setActiveTab('projects')}
         >
-          Project Usage ({data?.projectUsage?.length ?? data?.projectsIndex.length ?? 0})
+          <IconFolderKanban size={14} />
+          <span>Project Usage</span>
+          <span className="tab-count">
+            {data?.projectUsage?.length ?? data?.projectsIndex.length ?? 0}
+          </span>
         </button>
         <button
           className={`tab-btn ${activeTab === 'approvals' ? 'active' : ''}`}
           onClick={() => setActiveTab('approvals')}
         >
-          Approvals ({pendingApprovals.length})
+          <IconShieldCheck size={14} />
+          <span>Approvals</span>
+          <span className={`tab-count ${pendingApprovals.length > 0 ? 'warn' : ''}`}>
+            {pendingApprovals.length}
+          </span>
         </button>
         <button
           className={`tab-btn ${activeTab === 'skills' ? 'active' : ''}`}
           onClick={() => setActiveTab('skills')}
         >
-          Skills Manager ({data?.skillsReport?.totalSkills ?? 0})
+          <IconSparkles size={14} />
+          <span>Skills Manager</span>
+          <span className="tab-count">{data?.skillsReport?.totalSkills ?? 0}</span>
         </button>
         <button
           className={`tab-btn ${activeTab === 'logs' ? 'active' : ''}`}
           onClick={() => setActiveTab('logs')}
         >
-          Activity Log ({data?.auditLog.length ?? 0})
+          <IconTerminal size={14} />
+          <span>Activity Log</span>
+          <span className="tab-count">{data?.auditLog.length ?? 0}</span>
         </button>
         <button
           className={`tab-btn ${activeTab === 'memory' ? 'active' : ''}`}
           onClick={() => setActiveTab('memory')}
         >
-          Memory & Checkpoints ({data?.checkpoints.length ?? 0})
+          <IconBookmark size={14} />
+          <span>Memory &amp; Checkpoints</span>
+          <span className="tab-count">{data?.checkpoints.length ?? 0}</span>
         </button>
       </div>
 
       {/* Tab Content */}
       {activeTab === 'overview' && (
-        <div>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-              marginBottom: 12,
-            }}
-          >
+        <div className="tab-panel">
+          <div className="toolbar-row">
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {(['all', 'active', 'inactive', 'working', 'error'] as const).map((f) => (
                 <button
                   key={f}
-                  className={`tab-btn ${agentFilter === f ? 'active' : ''}`}
+                  className={`filter-pill ${agentFilter === f ? 'active' : ''}`}
                   onClick={() => setAgentFilter(f)}
                 >
-                  Filter: {f}
+                  {f === 'all' ? 'All agents' : f.charAt(0).toUpperCase() + f.slice(1)}
                 </button>
               ))}
             </div>
             <button
-              className="btn-primary"
+              className="btn-primary btn-with-icon"
               onClick={() => setShowCreateAgent((v) => !v)}
             >
-              {showCreateAgent ? 'Close Form' : '+ Create Agent'}
+              {showCreateAgent ? <IconX size={14} /> : <IconPlus size={14} />}
+              <span>{showCreateAgent ? 'Close Form' : 'Create Agent'}</span>
             </button>
           </div>
 
@@ -799,7 +1135,8 @@ export const AppRoot: React.FC = () => {
             return (
               <div key={teamKey} className="team-section">
                 <h3 className="team-heading">
-                  {TEAM_LABELS[teamKey]} ({members.length})
+                  <span>{TEAM_LABELS[teamKey]}</span>
+                  <span className="team-count">{members.length}</span>
                 </h3>
                 <div className="agent-grid">
                   {members.map((def) => {
@@ -818,32 +1155,59 @@ export const AppRoot: React.FC = () => {
                       lastNoteSummary: null,
                     };
 
+                    const currentTask = st.currentTaskId
+                      ? tasks.find((t) => t.id === st.currentTaskId)
+                      : undefined;
+                    const taskModelBadge = currentTask?.modelTierKey
+                      ? ANTIGRAVITY_MODEL_TIERS[currentTask.modelTierKey].shortBadge
+                      : null;
+
                     return (
                       <div
                         key={def.id}
-                        className={`agent-card ${st.active ? '' : 'inactive-card'}`}
+                        className={`agent-card status-${st.status} ${st.active ? '' : 'inactive-card'}`}
                         onClick={() => setSelectedAgentId(def.id)}
                       >
                         <div className="agent-top">
-                          <span className="agent-name">{def.name}</span>
-                          <span className={`badge ${st.status}`}>{st.status}</span>
+                          <div className="agent-identity">
+                            <span className={`agent-icon-box status-${st.status}`}>
+                              <AgentRoleIcon agentId={def.id} size={15} />
+                            </span>
+                            <div>
+                              <div className="agent-name">{def.name}</div>
+                              <div className="agent-role">{def.role}</div>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
+                            {taskModelBadge && <span className="badge">{taskModelBadge}</span>}
+                            <span className={`badge ${st.status}`}>
+                              {st.status === 'working' && <span className="live-dot small" />}
+                              {st.status}
+                            </span>
+                          </div>
                         </div>
-                        <div className="agent-role">{def.role}</div>
                         <div className="agent-task">
                           {st.currentTaskTitle || (st.active ? 'Ready for delegation' : 'Standby (not needed)')}
                         </div>
                         <div className="meter-track">
                           <div
-                            className="meter-fill"
+                            className={`meter-fill ${st.status === 'working' && st.progressPercent > 0 && st.progressPercent < 100 ? 'active-shimmer' : ''}`}
                             style={{
                               width: `${st.progressPercent}%`,
-                              background: st.status === 'error' ? 'var(--danger)' : 'var(--accent)',
+                              background:
+                                st.status === 'error'
+                                  ? 'var(--danger)'
+                                  : st.status === 'working'
+                                    ? 'var(--success)'
+                                    : 'var(--accent)',
                             }}
                           />
                         </div>
                         <div className="agent-stats">
-                          <span>Done: {st.completedTasks} • Fail: {st.failedTasks}</span>
-                          <span>{st.progressPercent}%</span>
+                          <span>
+                            Done {st.completedTasks} · Fail {st.failedTasks}
+                          </span>
+                          <span className="tabular-num">{st.progressPercent}%</span>
                         </div>
                       </div>
                     );
@@ -856,54 +1220,69 @@ export const AppRoot: React.FC = () => {
       )}
 
       {activeTab === 'projects' && (
-        <ProjectUsagePanel
-          projects={data?.projectUsage ?? []}
-          agentCatalog={catalog}
-          selectedWorkspace={selectedWorkspace}
-          onSelectProject={(ws, switchToOverview) =>
-            void handleSelectProject(ws, switchToOverview)
-          }
-          onInspectAgentInProject={(ws, agentId) =>
-            void handleInspectAgentInProject(ws, agentId)
-          }
-        />
+        <div className="tab-panel">
+          <ProjectUsagePanel
+            projects={data?.projectUsage ?? []}
+            agentCatalog={catalog}
+            selectedWorkspace={selectedWorkspace}
+            onSelectProject={(ws, switchToOverview) =>
+              void handleSelectProject(ws, switchToOverview)
+            }
+            onInspectAgentInProject={(ws, agentId) =>
+              void handleInspectAgentInProject(ws, agentId)
+            }
+          />
+        </div>
       )}
 
       {activeTab === 'approvals' && (
-        <ApprovalQueue
-          approvals={approvals}
-          preferences={data?.permissionPreferences}
-          busy={busy}
-          canNotifyChat={canMessage}
-          onResolve={handleResolveApproval}
-          onUpdatePermissions={(patch) => void handleUpdatePermissions(patch)}
-        />
+        <div className="tab-panel">
+          <ApprovalQueue
+            approvals={approvals}
+            preferences={data?.permissionPreferences}
+            busy={busy}
+            canNotifyChat={canMessage}
+            onResolve={handleResolveApproval}
+            onUpdatePermissions={(patch) => void handleUpdatePermissions(patch)}
+          />
+        </div>
       )}
 
       {activeTab === 'skills' && (
-        <SkillsManagerPanel
-          report={data?.skillsReport}
-          agentCatalog={catalog}
-          busy={busy}
-          onImportGitHub={(repoUrl, skillPaths) => void handleImportGitHubSkills(repoUrl, skillPaths)}
-          onToggleSkill={(skillId, enabled) => void handleToggleSkill(skillId, enabled)}
-          onAssignSkill={(skillId, agentIds) => void handleAssignSkill(skillId, agentIds)}
-          onUpdateSkill={(skillId) => void handleUpdateSkill(skillId)}
-          onRemoveSkill={(skillId) => void handleRemoveSkill(skillId)}
-        />
+        <div className="tab-panel">
+          <SkillsManagerPanel
+            report={data?.skillsReport}
+            agentCatalog={catalog}
+            hasActiveProject={Boolean(project)}
+            busy={busy}
+            onImportGitHub={(repoUrl, skillPaths) => void handleImportGitHubSkills(repoUrl, skillPaths)}
+            onToggleSkill={(skillId, enabled) => void handleToggleSkill(skillId, enabled)}
+            onAssignSkill={(skillId, agentIds) => void handleAssignSkill(skillId, agentIds)}
+            onUpdateSkill={(skillId) => void handleUpdateSkill(skillId)}
+            onRemoveSkill={(skillId) => void handleRemoveSkill(skillId)}
+            onSlimSkills={(skillId, restoreFull) => void handleSlimSkills(skillId, restoreFull)}
+            onSyncProjectSkills={(restoreAll) => void handleSyncProjectSkills(restoreAll)}
+          />
+        </div>
       )}
 
-      {activeTab === 'logs' && <ActivityLog auditLog={data?.auditLog ?? []} />}
+      {activeTab === 'logs' && (
+        <div className="tab-panel">
+          <ActivityLog auditLog={data?.auditLog ?? []} />
+        </div>
+      )}
 
       {activeTab === 'memory' && (
-        <MemoryPanel
-          workspacePath={project?.workspacePath ?? null}
-          checkpoints={data?.checkpoints ?? []}
-          decisionsMarkdown={data?.decisionsMarkdown ?? ''}
-          busy={busy}
-          onCreateCheckpoint={handleCreateCheckpoint}
-          onOpenFile={handleOpenFile}
-        />
+        <div className="tab-panel">
+          <MemoryPanel
+            workspacePath={project?.workspacePath ?? null}
+            checkpoints={data?.checkpoints ?? []}
+            decisionsMarkdown={data?.decisionsMarkdown ?? ''}
+            busy={busy}
+            onCreateCheckpoint={handleCreateCheckpoint}
+            onOpenFile={handleOpenFile}
+          />
+        </div>
       )}
 
       {selectedAgentId && (() => {

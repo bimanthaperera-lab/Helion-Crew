@@ -97,25 +97,20 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
     const latestCp = checkpoints[0];
     const pendingApprovals = store.getApprovals().filter((a) => a.status === 'pending');
     const quota = safeGetQuotaSummary(quotaGuard);
+    const tokPrefs = new PreferencesStore(dataDir).loadTokenOptimization();
 
     const lines = [
-      `[AI Dev Crew — Session Auto-Resume Detected]`,
-      `Project: "${project.name}" | Phase ${project.currentPhase} | Status: ${project.status}`,
-      `Permission Profile: ${prefs.profile} (phaseCheckpoints=${prefs.confirmPhaseCheckpoints}, fileOverwrites=${prefs.confirmFileOverwrites}, prodDeploy=${prefs.confirmProductionDeploy})`,
-      `5h Quota Window: ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min elapsed (${quota.state.status})`,
+      `[Helion Crew Auto-Resume] "${project.name}" P${project.currentPhase}/9 (${project.status}) | Perms:${prefs.profile} | Token:${tokPrefs.mode}/${tokPrefs.modelRouting} | 5h:${quota.elapsedMinutes}/${quota.state.windowDurationMinutes}m (${quota.state.status})`,
     ];
     if (latestCp) {
-      lines.push(
-        `Last Verified Checkpoint: ${latestCp.id} (${latestCp.reason}) — ${latestCp.completedSummary}`,
-      );
-      lines.push(`Resume Instructions: ${latestCp.resumeInstructions}`);
+      lines.push(`Checkpoint ${latestCp.id}: ${latestCp.completedSummary.slice(0, 140)}`);
     }
     if (pendingApprovals.length > 0) {
       lines.push(
-        `Pending Approvals (${pendingApprovals.length}): ${pendingApprovals.map((a) => `${a.id} [${a.gateType}]`).join(', ')}`,
+        `Pending Approvals (${pendingApprovals.length}): ${pendingApprovals.map((a) => `${a.id}[${a.gateType}]`).join(', ')}`,
       );
     }
-    lines.push('Call `crew_get_resume_state` and `crew_open_dashboard` before starting new tasks.');
+    lines.push('Call `crew_get_resume_state` and `crew_open_dashboard` before starting tasks.');
 
     return {
       injectSteps: [
@@ -299,23 +294,37 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
 
     if (store && hasProject) {
       const project = store.getProject();
+      const prevHealth = store.getContextHealth();
+      const convId = payload.conversationId ?? null;
+      const sameConv = prevHealth.conversationId === convId;
+
       const health = estimateContextHealth({
-        conversationId: payload.conversationId ?? null,
+        conversationId: convId,
         transcriptPath: payload.transcriptPath,
         stepCount: (payload.initialNumSteps ?? 0) + (payload.invocationNum ?? 0),
         rolloverMode: project?.rolloverMode ?? 'pause_and_prompt',
       });
-      store.saveContextHealth(health);
 
-      // Priority 1: 5-Hour Quota Auto-Safe-Stop Endpoint
+      const lastNotifiedLevel = sameConv ? (prevHealth.lastNotifiedLevel ?? 'healthy') : 'healthy';
+      const lastNotifiedStepCount = sameConv ? (prevHealth.lastNotifiedStepCount ?? 0) : 0;
+      const lastNotifiedQuotaStatus = prevHealth.lastNotifiedQuotaStatus ?? 'ok';
+
+      health.lastNotifiedLevel = health.level === 'healthy' ? 'healthy' : lastNotifiedLevel;
+      health.lastNotifiedStepCount =
+        health.level === 'healthy' ? 0 : lastNotifiedStepCount;
+      health.lastNotifiedQuotaStatus =
+        quota.state.status === 'ok' ? 'ok' : lastNotifiedQuotaStatus;
+
+      // Priority 1: 5-Hour Quota Auto-Safe-Stop Endpoint (always enforce immediately)
       if (quota.state.status === 'cooldown_paused') {
+        store.saveContextHealth(health);
         return {
           injectSteps: [
             {
               errorMessage: {
                 userMessage:
-                  `AI Dev Crew paused safely at 5-hour quota endpoint (Checkpoint: ${quota.state.safeStopCheckpointId ?? 'saved'}). ` +
-                  `Safe to resume after ${quota.safeResumeAfterIso} (or click "Sync / Reset 5h Window" in the Crew Dashboard).`,
+                  `Helion Crew paused safely at 5-hour quota endpoint (Checkpoint: ${quota.state.safeStopCheckpointId ?? 'saved'}). ` +
+                  `Safe to resume after ${quota.safeResumeAfterIso} (or click "Sync / Reset 5h" in the Crew Dashboard).`,
               },
             },
           ],
@@ -333,15 +342,17 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
           safeResumeAfterIso: quota.safeResumeAfterIso,
         });
         quotaGuard.markSafeStopCompleted(cp.id);
+        health.lastNotifiedQuotaStatus = 'safe_stop_required';
+        store.saveContextHealth(health);
 
         return {
           injectSteps: [
             {
               errorMessage: {
                 userMessage:
-                  `[AI Dev Crew — 5h Limit Auto-Safe-Stop]\n` +
+                  `[Helion Crew — 5h Limit Auto-Safe-Stop]\n` +
                   `Approaching 5-hour usage limit (${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min). ` +
-                  `Saved verified checkpoint ${cp.id} and halted cleanly to protect your workspace.\n` +
+                  `Saved verified checkpoint ${cp.id} and halted cleanly.\n` +
                   `Safe resume time: ${quota.safeResumeAfterIso}`,
               },
             },
@@ -350,32 +361,42 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
         };
       }
 
+      // Deduplicated soft/critical warnings: inject ONCE per upward threshold transition
       const warnings: string[] = [];
-      if (quota.state.status === 'warning') {
+      if (quota.state.status === 'warning' && lastNotifiedQuotaStatus !== 'warning') {
         warnings.push(
-          `[5h Quota Warning] ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes} min elapsed (auto-stop at ${quota.state.hardStopMinutes}m). Wrap up current atomic task and save a checkpoint soon; avoid starting large new phases.`,
+          `[5h Quota Warning] ${quota.elapsedMinutes}/${quota.state.windowDurationMinutes}m elapsed (stop at ${quota.state.hardStopMinutes}m). Wrap up active step and checkpoint soon.`,
         );
+        health.lastNotifiedQuotaStatus = 'warning';
       }
 
-      // Priority 2: Context Window Protection & Rollover Guidance
       if (health.level === 'critical') {
+        const stepsSinceLast = health.stepCount - lastNotifiedStepCount;
+        if (lastNotifiedLevel !== 'critical' || stepsSinceLast >= 15) {
+          warnings.push(
+            health.rolloverMode === 'auto_new_conversation'
+              ? `[CRITICAL CONTEXT ~${health.estimatedPercent}% est.] Finish atomic step, call crew_save_note + crew_create_checkpoint(reason="context_threshold"), and start a fresh rollover chat with .ai-dev-crew/handoff-brief.md.`
+              : `[CRITICAL CONTEXT ~${health.estimatedPercent}% est.] Finish atomic step, call crew_create_checkpoint(reason="context_threshold"), pause, and ask user to run /compact or open a new chat.`,
+          );
+          health.lastNotifiedLevel = 'critical';
+          health.lastNotifiedStepCount = health.stepCount;
+        }
+      } else if (health.level === 'warning' && lastNotifiedLevel === 'healthy') {
         warnings.push(
-          health.rolloverMode === 'auto_new_conversation'
-            ? `[CRITICAL CONTEXT LOAD ~${health.estimatedPercent}% (estimated)] Immediately finish the current atomic step, save working notes via crew_save_note, call crew_create_checkpoint(reason="context_threshold"), and initiate a fresh rollover conversation pre-seeded with .ai-dev-crew/handoff-brief.md (do NOT falsely claim native /compact ran).`
-            : `[CRITICAL CONTEXT LOAD ~${health.estimatedPercent}% (estimated)] Immediately finish the current atomic step, summarize completed work & decisions via crew_create_checkpoint(reason="context_threshold"), pause safely, and instruct the user to run /compact or open a new chat (SessionStart will auto-resume).`,
+          `[Context Warning ~${health.estimatedPercent}% est.] Keep outputs brief, flush notes to .ai-dev-crew/notes/, rotate subagents, and checkpoint before 82%.`,
         );
-      } else if (health.level === 'warning') {
-        warnings.push(
-          `[Context Load Warning ~${health.estimatedPercent}% (estimated)] Keep outputs concise, flush agent notes to .ai-dev-crew/notes/, rotate long-running subagents to fresh instances, and prepare a checkpoint before reaching 82%.`,
-        );
+        health.lastNotifiedLevel = 'warning';
+        health.lastNotifiedStepCount = health.stepCount;
       }
+
+      store.saveContextHealth(health);
 
       if (warnings.length > 0) {
         return {
           injectSteps: [
             {
               systemMessage: {
-                systemMessage: warnings.join('\n\n'),
+                systemMessage: warnings.join('\n'),
               },
             },
           ],

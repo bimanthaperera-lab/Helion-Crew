@@ -1,0 +1,421 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ANTIGRAVITY_MODEL_TIERS,
+  resolveAgentId,
+  type AntigravityModelKey,
+  type CrewTask,
+  type ImportedSkillRecord,
+  type RuntimeModelTier,
+  type TaskComplexity,
+  type TaskPriority,
+  type TokenOptimizationConfig,
+  type TokenSavingsSummary,
+} from '@ai-dev-crew/shared';
+
+// Measured v2.1.0 baseline per-turn overhead:
+// 2,875B rules/AGENTS.md + 2,175B <subagents> + 6,900B <skills> = 11,950B (~2,988 est. tokens/turn)
+export const V21_BASELINE_TURN_BYTES = 11_950;
+export const V21_BASELINE_TURN_TOKENS = Math.round(V21_BASELINE_TURN_BYTES / 4);
+
+const CRITICAL_TASK_PATTERN =
+  /\b(auth|authentication|oauth|jwt|rbac|permission|access[- ]control|encryption|crypto|secret|vulnerability|owasp|stride|threat[- ]model|sql[- ]injection|xss|csrf|payment|stripe|billing|production[- ]deploy|zero[- ]downtime|migration|rollback)\b/i;
+
+const COMPLEX_TASK_PATTERN =
+  /\b(architecture|system[- ]design|schema|er[- ]diagram|state[- ]machine|websocket|realtime|concurrency|race[- ]condition|deadlock|root[- ]cause|debug|diagnos|refactor|webhook|performance|n\+1|memory[- ]leak|dag|orchestrat|multi[- ]tenant|offline[- ]sync)\b/i;
+
+const TRIVIAL_TASK_PATTERN =
+  /\b(readme|changelog|env\.example|gitignore|license|typo|badge|smoke[- ]check|format|lint|status[- ]summary|seed[- ]data|mock[- ]data|fixture|copywriting|placeholder|boilerplate[- ]types)\b/i;
+
+export interface TaskModelRecommendation {
+  complexity: TaskComplexity;
+  modelTierKey: AntigravityModelKey;
+  recommendedModel: RuntimeModelTier;
+  displayLabel: string;
+  shortBadge: string;
+  reason: string;
+}
+
+export function classifyTaskComplexity(params: {
+  phase: number;
+  priority?: TaskPriority;
+  assignedAgent: string;
+  title: string;
+  description: string;
+  deliverables?: string[];
+  explicitComplexity?: TaskComplexity;
+}): TaskComplexity {
+  if (params.explicitComplexity) {
+    return params.explicitComplexity;
+  }
+
+  const agent = resolveAgentId(params.assignedAgent);
+  const text = `${params.title} ${params.description} ${(params.deliverables ?? []).join(' ')}`;
+  const deliverableCount = params.deliverables?.length ?? 0;
+
+  // 1. Critical security, auth, migration, and architecture gates
+  if (params.priority === 'critical' || CRITICAL_TASK_PATTERN.test(text)) {
+    return 'critical';
+  }
+  if (agent === 'crew-security' && (params.phase === 3 || params.phase === 7 || params.phase === 8)) {
+    return 'critical';
+  }
+  if (agent === 'crew-architect' && params.phase === 3) {
+    return 'critical';
+  }
+
+  // 2. Complex multi-module engineering, schema design, DAG planning, and debugging
+  if (COMPLEX_TASK_PATTERN.test(text)) {
+    return 'complex';
+  }
+  if (agent === 'crew-architect' && params.phase === 5) {
+    return 'complex';
+  }
+  if (
+    params.priority === 'high' &&
+    (params.phase === 3 || params.phase === 5 || params.phase === 6 || params.phase === 7) &&
+    deliverableCount >= 3
+  ) {
+    return 'complex';
+  }
+  if (deliverableCount >= 5) {
+    return 'complex';
+  }
+
+  // 3. Trivial formatting, docs, config templates, and lightweight checks
+  if (TRIVIAL_TASK_PATTERN.test(text)) {
+    return 'trivial';
+  }
+  if (params.phase === 9 && params.priority !== 'high') {
+    return 'trivial';
+  }
+  if (params.priority === 'low' && deliverableCount <= 1) {
+    return 'trivial';
+  }
+
+  // 4. Default: standard execution task (UI components, CRUD routes, CSS tokens, unit tests, DevOps templates)
+  return 'standard';
+}
+
+export function recommendModelForTask(params: {
+  complexity: TaskComplexity;
+  assignedAgent: string;
+  phase: number;
+  config: TokenOptimizationConfig;
+}): TaskModelRecommendation {
+  const agent = resolveAgentId(params.assignedAgent);
+
+  // Strict User Preference Gate: when user selects 'user_selected' or 'max_quality',
+  // 100% of tasks use 'inherit' (the exact model picked by the user in Antigravity).
+  if (params.config.modelRouting === 'user_selected' || params.config.mode === 'max_quality') {
+    const tier = ANTIGRAVITY_MODEL_TIERS.user_selected;
+    return {
+      complexity: params.complexity,
+      modelTierKey: tier.key,
+      recommendedModel: tier.runtimeModelTier,
+      displayLabel: tier.displayLabel,
+      shortBadge: tier.shortBadge,
+      reason: 'Locked to User Selected model in Antigravity (inherit).',
+    };
+  }
+
+  // Task-Adaptive Routing (November 2026 Antigravity Gemini 4 + Claude 5.5 ecosystem)
+  if (params.complexity === 'critical') {
+    const tier = ANTIGRAVITY_MODEL_TIERS.user_selected;
+    return {
+      complexity: params.complexity,
+      modelTierKey: tier.key,
+      recommendedModel: tier.runtimeModelTier,
+      displayLabel: tier.displayLabel,
+      shortBadge: tier.shortBadge,
+      reason:
+        'Critical architecture/security/auth/migration task pinned to User Selected frontier model (Neon / Carbon / Claude 5.5).',
+    };
+  }
+
+  if (params.complexity === 'complex') {
+    if (
+      params.config.mode === 'economy' &&
+      agent !== 'crew-architect' &&
+      agent !== 'crew-security'
+    ) {
+      const tier = ANTIGRAVITY_MODEL_TIERS.hydrogen;
+      return {
+        complexity: params.complexity,
+        modelTierKey: tier.key,
+        recommendedModel: tier.runtimeModelTier,
+        displayLabel: tier.displayLabel,
+        shortBadge: tier.shortBadge,
+        reason: 'Economy mode offloads moderate-complex implementation to Gemini 4 Hydrogen.',
+      };
+    }
+    const tier = ANTIGRAVITY_MODEL_TIERS.user_selected;
+    return {
+      complexity: params.complexity,
+      modelTierKey: tier.key,
+      recommendedModel: tier.runtimeModelTier,
+      displayLabel: tier.displayLabel,
+      shortBadge: tier.shortBadge,
+      reason: 'Complex engineering task kept on User Selected model in Balanced mode.',
+    };
+  }
+
+  if (params.complexity === 'trivial') {
+    const tier = ANTIGRAVITY_MODEL_TIERS.hydrogen_lite;
+    return {
+      complexity: params.complexity,
+      modelTierKey: tier.key,
+      recommendedModel: tier.runtimeModelTier,
+      displayLabel: tier.displayLabel,
+      shortBadge: tier.shortBadge,
+      reason:
+        'Trivial doc/config/check task routed to Gemini 4 Hydrogen (Lite) to preserve frontier quota.',
+    };
+  }
+
+  // 'standard' tasks -> Gemini 4 Hydrogen worker
+  const tier = ANTIGRAVITY_MODEL_TIERS.hydrogen;
+  return {
+    complexity: params.complexity,
+    modelTierKey: tier.key,
+    recommendedModel: tier.runtimeModelTier,
+    displayLabel: tier.displayLabel,
+    shortBadge: tier.shortBadge,
+    reason:
+      'Standard task offloaded to Gemini 4 Hydrogen worker, saving Neon / Carbon / Claude 5.5 quota.',
+  };
+}
+
+export function getFastTrackPhasePlan(params: {
+  projectType: string;
+  activeAgentsCount: number;
+  config: TokenOptimizationConfig;
+}): {
+  mergePhase1And2: boolean;
+  mergePhase8And9: boolean;
+  summary: string;
+} {
+  if (!params.config.mergeLightweightPhases || params.config.mode === 'max_quality') {
+    return {
+      mergePhase1And2: false,
+      mergePhase8And9: false,
+      summary: 'Full 9-phase separation active (no phase merging).',
+    };
+  }
+
+  const isMassiveEnterprise =
+    params.config.mode === 'balanced' &&
+    params.activeAgentsCount >= 9 &&
+    /enterprise|distributed|microservices/i.test(params.projectType);
+
+  if (isMassiveEnterprise) {
+    return {
+      mergePhase1And2: false,
+      mergePhase8And9: true,
+      summary: 'Large scope: keep P1 & P2 separate; merge P8 + P9 into one DevOps/Docs pass.',
+    };
+  }
+
+  return {
+    mergePhase1And2: true,
+    mergePhase8And9: true,
+    summary:
+      'Fast-Track active: combine Phase 1+2 in a single Sherlock pass and Phase 8+9 in a single DevOps/Docs pass.',
+  };
+}
+
+function measurePluginStaticBytes(pluginRoot?: string | null): {
+  rulesBytes: number;
+  agentsFrontmatterBytes: number;
+  builtInSkillsCount: number;
+  builtInFrontmatterBytes: number;
+  builtInOriginalBytes: number;
+  builtInActiveBytes: number;
+} {
+  if (!pluginRoot || !fs.existsSync(pluginRoot)) {
+    return {
+      rulesBytes: 900,
+      agentsFrontmatterBytes: 1_100,
+      builtInSkillsCount: 6,
+      builtInFrontmatterBytes: 780,
+      builtInOriginalBytes: 29_500,
+      builtInActiveBytes: 15_000,
+    };
+  }
+
+  let rulesBytes = 0;
+  const rulesFile = path.join(pluginRoot, 'rules', 'AGENTS.md');
+  if (fs.existsSync(rulesFile)) {
+    try {
+      rulesBytes = fs.statSync(rulesFile).size;
+    } catch {
+      rulesBytes = 900;
+    }
+  }
+
+  let agentsFrontmatterBytes = 0;
+  const agentsDir = path.join(pluginRoot, 'agents');
+  if (fs.existsSync(agentsDir)) {
+    try {
+      for (const f of fs.readdirSync(agentsDir)) {
+        if (!f.endsWith('.md')) continue;
+        const raw = fs.readFileSync(path.join(agentsDir, f), 'utf8');
+        const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+        agentsFrontmatterBytes += m ? Buffer.byteLength(m[1], 'utf8') : 120;
+      }
+    } catch {
+      agentsFrontmatterBytes = 1_100;
+    }
+  }
+
+  let builtInSkillsCount = 0;
+  let builtInFrontmatterBytes = 0;
+  let builtInActiveBytes = 0;
+  let builtInOriginalBytes = 0;
+  const skillsDir = path.join(pluginRoot, 'skills');
+  if (fs.existsSync(skillsDir)) {
+    try {
+      for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('ext-')) continue;
+        const skillMd = path.join(skillsDir, entry.name, 'SKILL.md');
+        if (!fs.existsSync(skillMd)) continue;
+        builtInSkillsCount += 1;
+        const raw = fs.readFileSync(skillMd, 'utf8');
+        const activeB = Buffer.byteLength(raw, 'utf8');
+        builtInActiveBytes += activeB;
+        const fullRef = path.join(skillsDir, entry.name, 'references', 'full-guide.md');
+        if (fs.existsSync(fullRef)) {
+          builtInOriginalBytes += fs.statSync(fullRef).size;
+        } else {
+          builtInOriginalBytes += activeB;
+        }
+        const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+        builtInFrontmatterBytes += m ? Buffer.byteLength(m[1], 'utf8') : 130;
+      }
+    } catch {
+      builtInSkillsCount = 6;
+      builtInFrontmatterBytes = 780;
+    }
+  }
+
+  return {
+    rulesBytes,
+    agentsFrontmatterBytes,
+    builtInSkillsCount,
+    builtInFrontmatterBytes,
+    builtInOriginalBytes,
+    builtInActiveBytes,
+  };
+}
+
+export function computeTokenSavingsSummary(params: {
+  config: TokenOptimizationConfig;
+  tasks: CrewTask[];
+  skills: ImportedSkillRecord[];
+  pluginRoot?: string | null;
+}): TokenSavingsSummary {
+  const staticStats = measurePluginStaticBytes(params.pluginRoot);
+
+  const enabledExt = params.skills.filter(
+    (s) => s.enabled && s.compatibility !== 'incompatible',
+  );
+  const autoPrunedCount = params.skills.filter(
+    (s) => !s.enabled && s.slimming?.autoDisabledByProject,
+  ).length;
+  const slimmedCount = params.skills.filter((s) => s.slimming?.isSlimmed).length;
+
+  let extFrontmatterBytes = 0;
+  let extOriginalBytes = 0;
+  let extActiveBytes = 0;
+
+  for (const s of params.skills) {
+    const origB = s.slimming?.originalSkillBytes ?? Math.max(3_500, s.description.length * 25);
+    const actB = s.slimming?.activeSkillBytes ?? origB;
+    extOriginalBytes += origB;
+    if (s.enabled && s.compatibility !== 'incompatible') {
+      extActiveBytes += actB;
+      extFrontmatterBytes += Buffer.byteLength(`name: ext-${s.id}\ndescription: ${s.description}`, 'utf8');
+    }
+  }
+
+  const activeTurnBytes =
+    staticStats.rulesBytes +
+    staticStats.agentsFrontmatterBytes +
+    staticStats.builtInFrontmatterBytes +
+    extFrontmatterBytes;
+  const activeTurnOverheadTokens = Math.max(1, Math.round(activeTurnBytes / 4));
+  const turnOverheadSavedPercent = Math.max(
+    0,
+    Math.min(
+      95,
+      Math.round(
+        ((V21_BASELINE_TURN_TOKENS - activeTurnOverheadTokens) / V21_BASELINE_TURN_TOKENS) * 100,
+      ),
+    ),
+  );
+
+  const originalSkillsBytes = staticStats.builtInOriginalBytes + extOriginalBytes;
+  const activeSkillsBytes = staticStats.builtInActiveBytes + extActiveBytes;
+  const skillsBytesSavedPercent =
+    originalSkillsBytes > 0
+      ? Math.max(
+          0,
+          Math.min(
+            95,
+            Math.round(((originalSkillsBytes - activeSkillsBytes) / originalSkillsBytes) * 100),
+          ),
+        )
+      : 0;
+
+  let hydrogenTasksCount = 0;
+  let frontierTasksCount = 0;
+  for (const t of params.tasks) {
+    if (t.recommendedModel === 'flash' || t.recommendedModel === 'flash_lite') {
+      hydrogenTasksCount += 1;
+    } else {
+      frontierTasksCount += 1;
+    }
+  }
+
+  return {
+    mode: params.config.mode,
+    modelRouting: params.config.modelRouting,
+    baselineTurnOverheadTokens: V21_BASELINE_TURN_TOKENS,
+    activeTurnOverheadTokens,
+    turnOverheadSavedPercent,
+    totalSkillsCount: staticStats.builtInSkillsCount + params.skills.length,
+    activeSkillsCount: staticStats.builtInSkillsCount + enabledExt.length,
+    autoPrunedSkillsCount: autoPrunedCount,
+    slimmedSkillsCount: slimmedCount,
+    originalSkillsBytes,
+    activeSkillsBytes,
+    skillsBytesSavedPercent,
+    hydrogenTasksCount,
+    frontierTasksCount,
+    metricSource: 'estimated_bytes_4b_per_token',
+  };
+}
+
+export function buildUiToolResult(text: string, structured: unknown) {
+  return {
+    content: [{ type: 'text' as const, text }],
+    structuredContent: structured as Record<string, unknown>,
+  };
+}
+
+export function buildModelToolResult(
+  text: string,
+  structured: unknown,
+  options?: { compactMcpResponses?: boolean; verbose?: boolean },
+) {
+  const compact = options?.compactMcpResponses ?? true;
+  if (compact && !options?.verbose) {
+    return {
+      content: [{ type: 'text' as const, text }],
+    };
+  }
+  return {
+    content: [{ type: 'text' as const, text }],
+    structuredContent: structured as Record<string, unknown>,
+  };
+}

@@ -1,9 +1,6 @@
 ---
 name: performance-auditing
-description: >-
-  On-demand specialist skill for performance profiling, latency optimization,
-  N+1 query detection, frontend bundle/render budgets, and memory leak audits.
-  Activate for Security, Data, API, or Frontend on performance-sensitive builds.
+description: Performance profiling, N+1 query detection, bundle/render budgets, and latency/memory audits.
 ---
 
 # Performance Auditing Specialist Skill
