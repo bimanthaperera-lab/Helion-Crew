@@ -26,6 +26,11 @@ import { MemoryPanel } from './components/MemoryPanel.js';
 import { SkillsManagerPanel } from './components/SkillsManagerPanel.js';
 import { CreateAgentForm, type NewAgentPayload } from './components/CreateAgentForm.js';
 import { ProjectUsagePanel } from './components/ProjectUsagePanel.js';
+import {
+  PushNotifications,
+  type NotificationTone,
+  type PushNotificationItem,
+} from './components/PushNotifications.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import {
   AgentRoleIcon,
@@ -91,7 +96,13 @@ export const AppRoot: React.FC = () => {
   const [showCreateAgent, setShowCreateAgent] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<PushNotificationItem[]>([]);
+  const notifTimersRef = useRef<Map<string, number>>(new Map());
+  const alertBaselineWsRef = useRef<string | null>(null);
+  const seenPendingApprovalIdsRef = useRef<Set<string>>(new Set());
+  const seenFailedTaskIdsRef = useRef<Set<string>>(new Set());
+  const lastQuotaStatusRef = useRef<string | null>(null);
+  const lastContextLevelRef = useRef<string | null>(null);
   const [theme, setTheme] = useState<DashboardTheme>(() => {
     try {
       const saved = window.localStorage.getItem('helion-crew-theme');
@@ -124,9 +135,67 @@ export const AppRoot: React.FC = () => {
     }
   }, [data?.dashboardTheme]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 4500);
+  const dismissNotification = useCallback((id: string) => {
+    const timer = notifTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      notifTimersRef.current.delete(id);
+    }
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+  }, []);
+
+  const pushNotification = useCallback(
+    (input: {
+      tone: NotificationTone;
+      title: string;
+      message?: string;
+      durationMs?: number;
+      actionLabel?: string;
+      onAction?: () => void;
+    }) => {
+      const id = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const durationMs =
+        input.durationMs ?? (input.tone === 'error' || input.tone === 'warning' ? 6000 : 4200);
+      const item: PushNotificationItem = {
+        id,
+        tone: input.tone,
+        title: input.title,
+        message: input.message,
+        durationMs,
+        actionLabel: input.actionLabel,
+        onAction: input.onAction,
+      };
+      setNotifications((prev) => {
+        const next = [...prev, item];
+        while (next.length > 3) {
+          const evicted = next.shift();
+          if (evicted) {
+            const oldTimer = notifTimersRef.current.get(evicted.id);
+            if (oldTimer !== undefined) {
+              window.clearTimeout(oldTimer);
+              notifTimersRef.current.delete(evicted.id);
+            }
+          }
+        }
+        return next;
+      });
+      const timer = window.setTimeout(() => {
+        notifTimersRef.current.delete(id);
+        setNotifications((prev) => prev.filter((n) => n.id !== id));
+      }, durationMs);
+      notifTimersRef.current.set(id, timer);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const timers = notifTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
   }, []);
 
   const handleThemeChange = async (nextTheme: DashboardTheme) => {
@@ -142,15 +211,8 @@ export const AppRoot: React.FC = () => {
         | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
         | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      const labelMap: Record<DashboardTheme, string> = {
-        'helion-midnight': 'Helion Midnight',
-        'helion-light': 'Helion Daylight',
-        'graphite-slate': 'Graphite Slate',
-        host: 'Antigravity Host (Auto)',
-      };
-      showToast(`Theme switched to ${labelMap[nextTheme]}.`);
     } catch {
-      // Keep local theme applied even if backend persistence fails transiently
+      // Keep local theme applied silently even if backend persistence fails transiently
     }
   };
 
@@ -263,12 +325,24 @@ export const AppRoot: React.FC = () => {
             },
           ],
         });
-        showToast(`Recorded ${decision.toUpperCase()} and notified Atlas.`);
+        pushNotification({
+          tone: decision === 'approved' ? 'success' : 'warning',
+          title: decision === 'approved' ? 'Approval granted' : 'Approval rejected',
+          message: 'Decision recorded and Atlas was notified in chat.',
+        });
       } else {
-        showToast(`Recorded ${decision.toUpperCase()}. Return to your project chat to resume Atlas.`);
+        pushNotification({
+          tone: decision === 'approved' ? 'success' : 'warning',
+          title: decision === 'approved' ? 'Approval granted' : 'Approval rejected',
+          message: 'Decision saved. Return to your project chat to resume Atlas.',
+        });
       }
     } catch (err) {
-      showToast(`Error resolving approval: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Approval update failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -295,12 +369,18 @@ export const AppRoot: React.FC = () => {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
       if (patch.resetWindowNow) {
-        showToast('5-hour rolling quota window synced & reset to 0m.');
-      } else {
-        showToast('5-hour quota warning & safe-stop thresholds saved.');
+        pushNotification({
+          tone: 'info',
+          title: '5-hour quota reset',
+          message: 'Rolling quota timer synced and reset to 0m.',
+        });
       }
     } catch (err) {
-      showToast(`Quota update failed: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Quota update failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -319,7 +399,12 @@ export const AppRoot: React.FC = () => {
       if (body?.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
-      showToast(`Context rollover mode updated to ${mode}.`);
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Rollover update failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -338,7 +423,17 @@ export const AppRoot: React.FC = () => {
       if (body?.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
-      showToast('Verified checkpoint & handoff brief saved.');
+      pushNotification({
+        tone: 'success',
+        title: 'Checkpoint saved',
+        message: 'Verified checkpoint and handoff brief written to disk.',
+      });
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Checkpoint failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -363,11 +458,17 @@ export const AppRoot: React.FC = () => {
       if (body?.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
-      showToast(
-        `Imported ${body?.outcome?.imported?.length ?? 0} skill(s) from ${repoUrl} (${body?.outcome?.duplicates?.length ?? 0} duplicate(s) skipped).`,
-      );
+      pushNotification({
+        tone: 'success',
+        title: 'GitHub skills imported',
+        message: `Imported ${body?.outcome?.imported?.length ?? 0} skill(s) from ${repoUrl} (${body?.outcome?.duplicates?.length ?? 0} duplicate(s) skipped).`,
+      });
     } catch (err) {
-      showToast(`GitHub import failed: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'GitHub import failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -384,9 +485,12 @@ export const AppRoot: React.FC = () => {
       });
       const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      showToast(`Skill "${skillId}" ${enabled ? 'enabled' : 'disabled'}.`);
     } catch (err) {
-      showToast(`Toggle failed: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Skill toggle failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -403,7 +507,12 @@ export const AppRoot: React.FC = () => {
       });
       const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      showToast(`Updated agent assignments for "${skillId}".`);
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Skill assignment failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -420,9 +529,12 @@ export const AppRoot: React.FC = () => {
       });
       const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      showToast(`Updated & re-analyzed skill "${skillId}".`);
     } catch (err) {
-      showToast(`Update failed: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Skill update failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -439,7 +551,17 @@ export const AppRoot: React.FC = () => {
       });
       const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      showToast(`Removed skill "${skillId}" from registry.`);
+      pushNotification({
+        tone: 'warning',
+        title: 'Skill removed',
+        message: `Removed "${skillId}" from the skills registry.`,
+      });
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Remove skill failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -460,11 +582,12 @@ export const AppRoot: React.FC = () => {
         | { permissionPreferences?: PermissionPreferences; snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
         | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      showToast(
-        patch.profile
-          ? `Permission mode switched to "${patch.profile}".`
-          : 'Permission preferences saved.',
-      );
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Permission update failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -491,19 +614,12 @@ export const AppRoot: React.FC = () => {
         | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
         | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      if (patch.mode) {
-        showToast(`Token Efficiency Mode set to "${patch.mode}".`);
-      } else if (patch.modelRouting) {
-        showToast(
-          patch.modelRouting === 'task_adaptive'
-            ? 'Per-task dynamic model routing enabled (Gemini 4 Hydrogen + Selected Frontier).'
-            : 'Locked all tasks to your selected Antigravity model (inherit).',
-        );
-      } else {
-        showToast('Token optimization settings updated.');
-      }
     } catch (err) {
-      showToast(`Token settings error: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Token settings failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -522,15 +638,12 @@ export const AppRoot: React.FC = () => {
         | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
         | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      showToast(
-        restoreFull
-          ? 'Restored full SKILL.md guides from references/full-guide.md.'
-          : skillId
-            ? `Slimmed skill "${skillId}" (<=3 KB).`
-            : 'Slimmed all skills to <=3 KB (full guides preserved in references/full-guide.md).',
-      );
     } catch (err) {
-      showToast(`Skill slimming error: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Skill slimming failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -549,13 +662,12 @@ export const AppRoot: React.FC = () => {
         | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
         | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      showToast(
-        restoreAll
-          ? 'Restored all auto-pruned skills.'
-          : 'Synced skills to active project stack (unrelated stack skills muted).',
-      );
     } catch (err) {
-      showToast(`Skill sync error: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Stack skill sync failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -575,11 +687,17 @@ export const AppRoot: React.FC = () => {
         | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       setShowCreateAgent(false);
-      showToast(
-        `Created custom agent "${body?.agent?.name ?? payload.name}" (${body?.agent?.id ?? ''}).`,
-      );
+      pushNotification({
+        tone: 'success',
+        title: 'Custom agent created',
+        message: `${body?.agent?.name ?? payload.name} (${body?.agent?.id ?? ''}) added to the roster.`,
+      });
     } catch (err) {
-      showToast(`Failed to create agent: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Failed to create agent',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -604,9 +722,12 @@ export const AppRoot: React.FC = () => {
         | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
         | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      showToast(`Renamed ${patch.agentId} to "${patch.name}".`);
     } catch (err) {
-      showToast(`Rename failed: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Agent rename failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -625,9 +746,17 @@ export const AppRoot: React.FC = () => {
         | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
         | undefined;
       if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      showToast(`Deleted custom agent ${agentId}.`);
+      pushNotification({
+        tone: 'warning',
+        title: 'Custom agent deleted',
+        message: `Removed ${agentId} from the crew roster.`,
+      });
     } catch (err) {
-      showToast(`Delete failed: ${String(err)}`);
+      pushNotification({
+        tone: 'error',
+        title: 'Delete agent failed',
+        message: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -648,7 +777,11 @@ export const AppRoot: React.FC = () => {
         z.object({ isError: z.boolean().optional() }).passthrough(),
       );
     } catch {
-      showToast(`File location: ${ws}/${relativePath}`);
+      pushNotification({
+        tone: 'info',
+        title: 'File location',
+        message: `${ws}/${relativePath}`,
+      });
     }
   };
 
@@ -675,6 +808,85 @@ export const AppRoot: React.FC = () => {
   );
 
   const quota = useMemo(() => computeQuotaFallback(data), [data]);
+
+  // Proactive floating push alerts ONLY for critical live state transitions (post-initial load)
+  useEffect(() => {
+    if (!data) return;
+    const wsKey = data.project?.workspacePath ?? '__global__';
+    const pendingNow = (data.approvals ?? []).filter((a) => a.status === 'pending');
+    const failedNow = (data.tasks ?? []).filter((t) => t.status === 'failed');
+    const quotaStatus = quota?.state.status ?? 'ok';
+    const contextLevel = data.contextHealth?.level ?? 'healthy';
+
+    if (alertBaselineWsRef.current !== wsKey) {
+      alertBaselineWsRef.current = wsKey;
+      seenPendingApprovalIdsRef.current = new Set(pendingNow.map((a) => a.id));
+      seenFailedTaskIdsRef.current = new Set(failedNow.map((t) => t.id));
+      lastQuotaStatusRef.current = quotaStatus;
+      lastContextLevelRef.current = contextLevel;
+      return;
+    }
+
+    for (const apr of pendingNow) {
+      if (!seenPendingApprovalIdsRef.current.has(apr.id)) {
+        seenPendingApprovalIdsRef.current.add(apr.id);
+        pushNotification({
+          tone: 'warning',
+          title: 'Approval required',
+          message: apr.action,
+          durationMs: 7500,
+          actionLabel: 'Review',
+          onAction: () => {
+            setShowSettings(false);
+            setActiveTab('approvals');
+          },
+        });
+      }
+    }
+
+    for (const task of failedNow) {
+      if (!seenFailedTaskIdsRef.current.has(task.id)) {
+        seenFailedTaskIdsRef.current.add(task.id);
+        pushNotification({
+          tone: 'error',
+          title: 'Task failed',
+          message: task.title,
+          durationMs: 6500,
+        });
+      }
+    }
+
+    if (quotaStatus !== lastQuotaStatusRef.current) {
+      if (quotaStatus === 'warning') {
+        pushNotification({
+          tone: 'warning',
+          title: '5-hour quota warning',
+          message: `${quota?.elapsedMinutes ?? 0}/${quota?.state.windowDurationMinutes ?? 300}m elapsed — save a checkpoint soon.`,
+          durationMs: 7000,
+        });
+      } else if (quotaStatus === 'safe_stop_required' || quotaStatus === 'cooldown_paused') {
+        pushNotification({
+          tone: 'error',
+          title: '5-hour quota safe-stop active',
+          message: 'New subagent launches paused cleanly to protect your window.',
+          durationMs: 8000,
+        });
+      }
+      lastQuotaStatusRef.current = quotaStatus;
+    }
+
+    if (contextLevel !== lastContextLevelRef.current) {
+      if (contextLevel === 'critical') {
+        pushNotification({
+          tone: 'error',
+          title: 'Critical context load',
+          message: `Estimated ${data.contextHealth.estimatedPercent}% used — checkpoint and compact recommended.`,
+          durationMs: 7500,
+        });
+      }
+      lastContextLevelRef.current = contextLevel;
+    }
+  }, [data, quota, pushNotification]);
   const catalog = useMemo(
     () => (data?.agentCatalog && data.agentCatalog.length > 0 ? data.agentCatalog : AGENT_CATALOG),
     [data?.agentCatalog],
@@ -759,8 +971,6 @@ export const AppRoot: React.FC = () => {
           </button>
         </div>
       </div>
-
-      {toast && <div className="toast">{toast}</div>}
 
       {showSettings ? (
         <SettingsPanel
@@ -1259,6 +1469,8 @@ export const AppRoot: React.FC = () => {
           />
         );
       })()}
+
+      <PushNotifications items={notifications} onDismiss={dismissNotification} />
     </div>
   );
 };

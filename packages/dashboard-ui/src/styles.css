@@ -1516,6 +1516,176 @@ button.btn-primary:hover:not(:disabled) {
   border-radius: 9px;
 }
 
+/* Floating Push Notifications (Zero Layout Shift) */
+@keyframes pushNotifIn {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 8px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pushNotifProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.push-notif-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.push-notif {
+  position: relative;
+  overflow: hidden;
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px 13px;
+  border-radius: 11px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-left: 3px solid var(--accent);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
+  animation: pushNotifIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.push-notif.tone-success {
+  border-left-color: var(--success);
+}
+
+.push-notif.tone-warning {
+  border-left-color: var(--warning);
+}
+
+.push-notif.tone-error {
+  border-left-color: var(--danger);
+}
+
+.push-notif.tone-info {
+  border-left-color: var(--accent);
+}
+
+.push-notif-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.push-notif-icon.tone-success {
+  color: var(--success);
+  background: var(--success-bg);
+}
+
+.push-notif-icon.tone-warning {
+  color: var(--warning);
+  background: var(--warning-bg);
+}
+
+.push-notif-icon.tone-error {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.push-notif-icon.tone-info {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.push-notif-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.push-notif-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+
+.push-notif-msg {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.push-notif-action {
+  margin-top: 7px;
+  padding: 3px 9px;
+  font-size: 11px;
+  border-radius: 6px;
+  background: var(--primary-bg);
+  border-color: var(--primary);
+  color: var(--text-primary);
+}
+
+.push-notif-close {
+  background: transparent;
+  border: none;
+  color: var(--text-tertiary);
+  padding: 3px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.push-notif-close:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.push-notif-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  transform-origin: left center;
+  animation: pushNotifProgress linear forwards;
+  opacity: 0.78;
+}
+
+.push-notif-bar.tone-success {
+  background: var(--success);
+}
+
+.push-notif-bar.tone-warning {
+  background: var(--warning);
+}
+
+.push-notif-bar.tone-error {
+  background: var(--danger);
+}
+
+.push-notif-bar.tone-info {
+  background: var(--accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
