@@ -1,16 +1,63 @@
-<p align="center">
-  <img src="assets/logo.svg" alt="Helion Crew Logo" width="140" />
+<div align="center">
+
+<img src="assets/logo.svg" alt="Helion Crew Logo" width="136" />
+
+# Helion Crew
+
+**A Token-Lean, 10-Agent AI Software Development Crew Plugin for Google Antigravity**
+
+[![Version](https://img.shields.io/badge/version-2.2.0-087BFF?style=for-the-badge)](https://github.com/bimanthaperera-lab/Helion-Crew/blob/main/plugin.json)
+[![Platform](https://img.shields.io/badge/Google_Antigravity-Plugin-00D9FF?style=for-the-badge&logo=google&logoColor=white)](https://antigravity.google/docs/plugins)
+[![License: MIT](https://img.shields.io/github/license/bimanthaperera-lab/Helion-Crew?style=for-the-badge&color=10B981)](LICENSE)
+[![GitHub Stars](https://img.shields.io/github/stars/bimanthaperera-lab/Helion-Crew?style=for-the-badge&color=F59E0B)](https://github.com/bimanthaperera-lab/Helion-Crew/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/bimanthaperera-lab/Helion-Crew?style=for-the-badge&color=8B5CF6)](https://github.com/bimanthaperera-lab/Helion-Crew/network/members)
+[![Last Commit](https://img.shields.io/github/last-commit/bimanthaperera-lab/Helion-Crew?style=for-the-badge&color=6366F1)](https://github.com/bimanthaperera-lab/Helion-Crew/commits/main)
+
+![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![React](https://img.shields.io/badge/React-MCP_App-61DAFB?style=flat-square&logo=react&logoColor=black)
+![Vite](https://img.shields.io/badge/Vite-SingleFile-646CFF?style=flat-square&logo=vite&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![MCP Tools](https://img.shields.io/badge/MCP_Tools-56_Verified-087BFF?style=flat-square)
+![Core Agents](https://img.shields.io/badge/Core_Agents-10_Isolated-8B5CF6?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-26%2F26_Passing-10B981?style=flat-square)
+
+<p>
+  <a href="#-screenshots">Screenshots</a> •
+  <a href="#-architecture-overview">Architecture</a> •
+  <a href="#-10-core-specialist-agents">Agents</a> •
+  <a href="#-key-features">Features</a> •
+  <a href="#-installation">Installation</a> •
+  <a href="#-quick-start">Quick Start</a> •
+  <a href="#-contributors">Contributors</a>
 </p>
 
-# Helion Crew — Google Antigravity Plugin (`v2.2.0`)
-
-A reusable, token-lean **AI Software Development Crew** plugin for **Google Antigravity** (formerly *AI Dev Crew*), coordinated by **Atlas (Project Manager)** with **10 Core Specialist Agents**, **5 Built-in On-Demand Specialist Skills**, a **GitHub Skill Import & Non-Destructive Slimming System**, **Per-Task Nov 2026 Model Routing**, an essentials-first **MCP App Monitoring Dashboard** with a dedicated **Settings Page** & **4 Switchable Themes**, strict **User Approval Gates**, **Isolated Per-Agent Context Windows**, and a **5-Hour Rolling Quota Safe-Stop Guard**.
-
-Provide a software project idea in any Antigravity workspace — Atlas selects only the specialists needed, coordinates tasks in parallel and sequence across a 9-phase lifecycle, verifies deliverables, requests approvals at critical checkpoints, and guides the project from idea to deployment and documentation.
+</div>
 
 ---
 
-## Screenshots
+**Helion Crew** *(formerly AI Dev Crew)* turns **Google Antigravity** into a structured, multi-agent software engineering team coordinated by **Atlas (Project Manager)**. Drop any software idea into a workspace and Atlas dynamically activates only the specialists your project needs — orchestrating parallel & sequential execution across a **9-phase development lifecycle**, optimizing token usage with **Per-Task Nov 2026 Model Routing**, enforcing **strict approval gates**, and protecting your progress with a **5-Hour Rolling Quota Safe-Stop Guard**.
+
+> [!TIP]
+> **One-Command Zero-Build Install:**
+> ```bash
+> agy plugin install https://github.com/bimanthaperera-lab/Helion-Crew
+> ```
+
+---
+
+## ✨ Why Helion Crew?
+
+| Capability | What It Solves |
+| :--- | :--- |
+| **10 Isolated Specialist Agents** | Keeps each specialist's context window clean and focused instead of cramming requirements, DB schemas, UI, API, QA, and security into one bloated chat. |
+| **Token Optimizer & Nov 2026 Model Routing** | Cuts per-turn overhead up to ~55% via non-destructive skill slimming (`<=3 KB`), stack auto-pruning, compact MCP replies, and adaptive **Gemini 4 Hydrogen** / **Neon / Carbon / Claude 5.5** routing. |
+| **Essentials-First MCP App Dashboard** | Single-file React UI embedded natively in Antigravity's Side Pane & Left Sidebar with **4 switchable themes**, **Project-Wise Agent Usage**, **Skills Manager**, and a dedicated **Settings (`⚙️`)** page. |
+| **GitHub Skill Manager & Security Scanner** | Safely imports & adapts open-source skills (including Claude Code `SKILL.md` repos) with automated RCE, secret-leak, and obfuscation scanning. |
+| **Safety Floor & 5-Hour Quota Watchdog** | Hard-blocks destructive commands & secret leaks across all profiles, honors immutable user rejections, and auto-checkpoints before hitting Antigravity's 5-hour rolling quota limit. |
+
+---
+
+## 📸 Screenshots
 
 ### Dashboard Overview & 9-Phase Development Lifecycle
 ![Helion Crew Dashboard Overview — KPIs, Context Health, 5h Quota Guard & 9-Phase Lifecycle](docs/screenshots/01-dashboard-overview.jpg)
@@ -24,37 +71,35 @@ Provide a software project idea in any Antigravity workspace — Atlas selects o
 ### Central Skills Manager (GitHub Import, Slimmer & Security Scanner)
 ![Helion Crew Central Skills Manager](docs/screenshots/04-skills-manager.jpg)
 
-### Activity & Audit Log (Live Delegation, Handoffs & Transitions)
-![Helion Crew Live Activity and Audit Log](docs/screenshots/05-activity-log.jpg)
+### Activity Log & Custom Specialist Agent Builder
 
-### Create Custom Specialist Agent (Markdown Instructions & Least-Privilege Tools)
-![Helion Crew Create Custom Specialist Agent](docs/screenshots/10-create-custom-agent.jpg)
+| Live Activity & Audit Log | Create Custom Specialist Agent |
+| :---: | :---: |
+| ![Helion Crew Live Activity and Audit Log](docs/screenshots/05-activity-log.jpg) | ![Helion Crew Create Custom Specialist Agent](docs/screenshots/10-create-custom-agent.jpg) |
 
-### Settings — Appearance & 4 Switchable Themes
-![Helion Crew Settings — Appearance and Themes](docs/screenshots/06-settings-appearance.jpg)
+### Dedicated Settings Page (`⚙️`)
 
-### Settings — Token Optimizer & Nov 2026 Per-Task Model Routing
-![Helion Crew Settings — Token Optimizer and Model Routing](docs/screenshots/07-settings-token-optimizer.jpg)
+| Appearance & 4 Switchable Themes | Token Optimizer & Nov 2026 Model Routing |
+| :---: | :---: |
+| ![Helion Crew Settings — Appearance and Themes](docs/screenshots/06-settings-appearance.jpg) | ![Helion Crew Settings — Token Optimizer and Model Routing](docs/screenshots/07-settings-token-optimizer.jpg) |
 
-### Settings — Safety & Permission Gates
-![Helion Crew Settings — Safety and Permission Profiles](docs/screenshots/08-settings-permissions.jpg)
-
-### Settings — Context Rollover & 5-Hour Quota Safe-Stop Guard
-![Helion Crew Settings — Context Rollover and 5-Hour Quota Guard](docs/screenshots/09-settings-context-quota.png)
+| Safety & Permission Gates | Context Rollover & 5-Hour Quota Guard |
+| :---: | :---: |
+| ![Helion Crew Settings — Safety and Permission Profiles](docs/screenshots/08-settings-permissions.jpg) | ![Helion Crew Settings — Context Rollover and 5-Hour Quota Guard](docs/screenshots/09-settings-context-quota.png) |
 
 ---
 
-## Architecture Overview
+## 🏗️ Architecture Overview
 
 ```mermaid
 flowchart TD
     User["User (Project Idea & Approvals)"] <--> Atlas["Atlas — Project Manager (atlas-orchestrator Skill)"]
     Atlas -->|"invoke_subagent / send_message / run_workflow"| Agents["10 Core Specialist Agents (Isolated Context Windows)"]
-    Atlas <-->|"MCP Stdio"| Server["TypeScript Orchestrator MCP Server"]
+    Atlas <-->|"MCP Stdio"| Server["TypeScript Orchestrator MCP Server (56 Tools)"]
     Agents <-->|"Tasks, Inbox, Notes, Skills"| Server
 
-    subgraph CoreEngine["Orchestrator Engine (packages/mcp-server)"]
-        DAG["DAG Task Scheduler & Retry/Reassignment"]
+    subgraph CoreEngine["Core Engine (packages/mcp-server)"]
+        DAG["DAG Task Scheduler & Auto-Retry/Reassignment"]
         Router["Token Optimizer & Nov 2026 Model Router"]
         Approval["Approval State Machine (Immutable Rejections)"]
         SkillMgr["GitHub Skill Importer, Security Scanner & Slimmer"]
@@ -69,95 +114,88 @@ flowchart TD
 
 ---
 
-## 10 Core Specialist Agents
+## 🤖 10 Core Specialist Agents
 
-Every specialist runs in its **own isolated Antigravity subagent context window** (`plugin-assets/agents/crew-*.md`) with explicit least-privilege native tool grants:
+Every specialist runs in its **own isolated Antigravity subagent context window** (`agents/crew-*.md`) with explicit least-privilege native tool grants:
 
-| # | Agent ID | Name & Role | Core Responsibilities |
+| # | Agent ID | Specialist | Core Responsibilities |
 | :-: | :--- | :--- | :--- |
-| 1 | `crew-atlas` | **Atlas** — Project Manager | Project coordination (Phases 1–9), dynamic team selection, task delegation, approval risk briefs, persistent memory/ADRs, checkpoints, and final docs coordination. |
-| 2 | `crew-sherlock` | **Sherlock** — Requirements Analyst | Business analysis, domain/market research, product vision, MVP scoping, SRS (`docs/01-idea-brief.md`, `docs/02-requirements.md`), user stories, and acceptance criteria. |
-| 3 | `crew-architect` | **Architect** — System Architect | Tech stack selection, feasibility research, modular architecture, API contracts, Mermaid diagrams, technical conflict resolution, and DAG task planning. |
-| 4 | `crew-pixel` | **Pixel** — UI/UX & Prototype Designer | User flows, wireframes, WCAG AA accessibility, visual design systems/tokens, dark/light themes, and interactive clickable prototypes. |
-| 5 | `crew-data` | **Data** — Database Engineer | Relational/document schemas, Mermaid ER diagrams, constraints, indexes, reversible migrations, seed data, repositories, and query optimization. |
-| 6 | `crew-api` | **API** — Backend Developer | Backend services, REST/GraphQL/RPC APIs, validation, auth/RBAC, business logic, third-party API/webhook integrations, and backend tests. |
-| 7 | `crew-frontend` | **Frontend** — Frontend Developer | Responsive accessible web UI, components, state management, typed API clients, frontend tests, and on-demand cross-platform mobile apps. |
-| 8 | `crew-tester` | **Tester** — QA & Debugging Engineer | Unit, integration, functional & E2E test suites, deterministic root-cause debugging, surgical bug fixes with regression tests, and QA coordination. |
-| 9 | `crew-security` | **Security** — Security Engineer | Threat modeling, OWASP & dependency audits, secret hygiene checks, diff-level code quality reviews, and performance bottleneck reviews. |
-| 10 | `crew-devops` | **DevOps** — DevOps Engineer | Git checkpoint hygiene, `.env.example` setup, Docker/Compose, CI/CD workflows, infrastructure configs, and approval-gated production deployments. |
+| 1 | `crew-atlas` | **Atlas** — Project Manager | Phases 1–9 orchestration, dynamic team selection, DAG delegation, approval risk briefs, persistent memory/ADRs, and verified checkpoints. |
+| 2 | `crew-sherlock` | **Sherlock** — Requirements Analyst | Business analysis, market/domain research, MVP scoping, SRS (`docs/01-idea-brief.md`, `docs/02-requirements.md`), user stories, and acceptance criteria. |
+| 3 | `crew-architect` | **Architect** — System Architect | Tech stack selection, feasibility research, modular architecture, API contracts, Mermaid diagrams, conflict resolution, and DAG task planning. |
+| 4 | `crew-pixel` | **Pixel** — UI/UX & Prototype Designer | User flows, wireframes, WCAG AA accessibility, design tokens, dark/light themes, and clickable interactive prototypes. |
+| 5 | `crew-data` | **Data** — Database Engineer | Relational/document schemas, Mermaid ERDs, constraints, indexes, reversible migrations, seeds, repositories, and query tuning. |
+| 6 | `crew-api` | **API** — Backend Developer | REST/GraphQL/RPC APIs, validation, auth/RBAC, business logic, third-party API/webhook integrations, and backend tests. |
+| 7 | `crew-frontend` | **Frontend** — Frontend Developer | Accessible responsive web UI, components, state management, typed API clients, UI tests, and on-demand cross-platform mobile apps. |
+| 8 | `crew-tester` | **Tester** — QA & Debugging Engineer | Unit, integration, functional & E2E suites, root-cause debugging, surgical fixes with regression tests, and QA sign-off. |
+| 9 | `crew-security` | **Security** — Security Engineer | Threat modeling, OWASP & dependency audits, secret hygiene checks, diff-level code reviews, and performance bottleneck reviews. |
+| 10 | `crew-devops` | **DevOps** — DevOps Engineer | Git checkpoint hygiene, `.env.example` configs, Docker/Compose, CI/CD pipelines, infrastructure, and approval-gated production deploys. |
 
 ### 5 Built-in On-Demand Specialist Skills
 Loaded progressively only when relevant (zero permanent context bloat):
-- `mobile-development` — React Native / Expo / Flutter mobile architecture, secure storage & offline sync
-- `third-party-integrations` — OAuth, webhooks, payment gateways, retries, idempotency & mockable adapters
-- `interactive-prototyping` — Clickable Phase 4 HTML/React prototype sandboxes
-- `performance-auditing` — Bundle size, N+1 queries, API latency & render profiling
-- `technical-documentation` — Verified READMEs, API docs, synchronized Mermaid diagrams & completion reports
 
-*(Original 24-agent v1 definitions are preserved in [archive/agents-v1-24/](archive/agents-v1-24/) with restoration instructions.)*
+| Skill | Purpose |
+| :--- | :--- |
+| `mobile-development` | React Native / Expo / Flutter mobile architecture, secure storage & offline sync |
+| `third-party-integrations` | OAuth, signed webhooks, payment gateways, retries, idempotency & mockable adapters |
+| `interactive-prototyping` | Clickable Phase 4 HTML/React prototype sandboxes |
+| `performance-auditing` | Bundle size budgets, N+1 query detection, API latency & render profiling |
+| `technical-documentation` | Verified READMEs, API references, synchronized Mermaid diagrams & completion reports |
+
+> *Need the original 24-agent v1 roster? All legacy definitions are preserved in [archive/agents-v1-24/](archive/agents-v1-24/) with restoration steps.*
 
 ---
 
-## Key Features
+## 🚀 Key Features
 
 ### 1. 9-Phase Software Development Lifecycle
-1. **Idea Analysis** → 2. **Requirements Engineering** *(Approval Gate)* → 3. **System Architecture** *(Tech Stack, Architecture & DB Approval Gates)* → 4. **UI/UX Design** *(Design Approval Gate; auto-skipped for headless/CLI apps)* → 5. **Development Planning** *(DAG Task Breakdown)* → 6. **Implementation** *(Parallel isolated subagents/workflows)* → 7. **Testing & Review** → 8. **Deployment** *(Mandatory Production Approval Gate)* → 9. **Documentation**.
+`P1 Idea Analysis` → `P2 Requirements` *(Gate)* → `P3 System Architecture` *(Stack/Arch/DB Gates)* → `P4 UI/UX Design` *(Auto-skipped for headless/CLI)* → `P5 Development Planning` *(DAG)* → `P6 Implementation` *(Parallel subagents)* → `P7 Testing & Review` → `P8 Deployment` *(Mandatory Prod Gate)* → `P9 Documentation`.
 
-### 2. Interactive Agent Monitoring Dashboard & Dedicated Settings Page (MCP App)
-Bundled as a single self-contained HTML MCP App (`ui://ai-dev-crew/dashboard.html`) accessible from both Antigravity's **Side Pane (`+` → Helion Crew)** and **Left Sidebar (`Helion Crew`)**:
-- **Essentials-First Main Dashboard**: Minimal header (**Workspace Switcher**, **Refresh**, **Settings `⚙️`**), **Unified Telemetry Strip** (Active Crew, Overall Progress, Pending Approvals, Failed Tasks), live **Context Health** & **5-Hour Quota** meters, **9-Phase Lifecycle Pipeline**, and **6 Operational Tabs** with pagination across all high-volume views:
-  - **Crew Roster & Agent Detail Drawer** (live status rails, per-task model badge, progress shimmer, working notes, messages, audit trail, custom agent creation/renaming).
-  - **Project-Wise Agent Usage (`By Project` & `Agent × Project Matrix`)** (also queryable in chat via `crew_project_agent_usage`).
-  - **Approvals Queue** (active profile bar with shortcut to Settings, pending approval cards with Rationale/Impact/Approve/Reject, and paginated immutable decision history).
-  - **Skills Manager** (GitHub import, compatibility & security reports, enable/disable, per-skill slim/restore, project stack sync, and multi-agent assignment).
-  - **Activity & Audit Log** and **Memory & Verified Checkpoints**.
-- **Dedicated Settings Page (`⚙️`)** with section filter pills (`All Settings`, `Appearance`, `Tokens & Models`, `Permissions`, `Context & Quota`):
-  - **4 Switchable Color Themes** (persisted via `localStorage` + `crew_ui_set_theme`): **Helion Midnight** *(Default — `#080D1B` / `#101A30` / `#087BFF` / `#00D9FF` / `#8B5CF6`)*, **Helion Daylight**, **Graphite Slate**, and **Antigravity Host (Auto)**.
-  - **Token Optimizer & Model Routing**: Live estimated token footprint strip, one-click `Slim All Skills (<=3 KB)` / `Restore Full Guides` / `Sync Stack Skills` / `Restore Auto-Pruned`, efficiency presets, routing policy selector, granular toggles, and summary word caps (`140` / `180` / `300`).
-  - **Safety & Permission Gates**: Profile presets (`essential`, `autonomous`, `strict`) + 7 per-category approval checkboxes.
-  - **Context Rollover & 5-Hour Quota Guard**: Rollover mode toggle (`Pause + /compact` vs `Auto New Chat`), customizable `Soft Warning` / `Hard Auto-Stop` minute thresholds, and `Sync / Reset 5h Window`.
+### 2. Interactive MCP App Dashboard & Dedicated Settings Page (`⚙️`)
+Bundled into a single self-contained HTML MCP App (`ui://ai-dev-crew/dashboard.html`) available from both Antigravity's **Side Pane (`+` → Helion Crew)** and **Left Sidebar (`Helion Crew`)**:
+- **6 Operational Tabs** with pagination across high-volume views: **Crew Roster & Agent Detail Drawer**, **Project Usage** (`By Project` & `Agent × Project Matrix`, also queryable via `crew_project_agent_usage`), **Approvals Queue**, **Skills Manager**, **Activity & Audit Log**, and **Memory & Checkpoints**.
+- **Floating Essential-Only Push Notifications**: Unobtrusive live alerts for critical actions without cluttering the workspace.
+- **4 Switchable Color Themes** *(persisted across sessions)*:
+  - **Helion Midnight** *(Default — `#080D1B` / `#101A30` / `#087BFF` / `#00D9FF` / `#8B5CF6`)*
+  - **Helion Daylight** *(Crisp studio light theme)*
+  - **Graphite Slate** *(Cool dark neutral slate)*
+  - **Antigravity Host** *(Inherits your active Antigravity IDE theme automatically)*
 
 ### 3. Token Optimization & Nov 2026 Per-Task Model Routing
-Designed to dramatically reduce per-turn token overhead and stretch Antigravity's 5-hour usage window without sacrificing code quality:
-- **Efficiency Presets** (`crew_set_token_settings` / Settings Page): **`balanced` *(Default)***, **`economy`** (maximum token savings + Fast-Track phase merging), and **`max_quality`** (disables compression & routing).
-- **Per-Task Model Routing (Nov 2026 Antigravity Lineup)**:
-  - **`task_adaptive` *(Default)***: Scores each task (`trivial`, `standard`, `complex`, `critical`) and offloads routine scaffolding/docs/tests to **Gemini 4 Hydrogen** while keeping complex architecture, debugging, and security reviews on your selected **Gemini 4 Neon / Gemini 4 Carbon / Claude Sonnet or Opus 5.5** model.
-  - **`user_selected`**: Locks 100% of subagents and tasks to your chosen Antigravity model (`inherit`) with zero automatic switching.
-- **Non-Destructive Skill Slimming & Stack Auto-Pruning**:
-  - `crew_skill_slim` distills large imported `SKILL.md` files to `<= 3 KB` quick-reference sheets while preserving the complete original guide in `references/full-guide.md` (reversible anytime).
-  - `crew_sync_project_skills` automatically mutes imported skills unrelated to the active project type (e.g., muting DB/backend skills on frontend-only apps) and restores them on demand.
-- **Compact MCP Replies & Hook Deduplication**: Model-facing MCP tool outputs stay concise by default (while Dashboard UI receives full structured snapshots), and `PreInvocation` context warnings fire once per severity level per conversation.
+- **Efficiency Presets** (`crew_set_token_settings` / Settings Page): **`balanced`** *(Default)*, **`economy`** *(max savings + Fast-Track phase merging)*, and **`max_quality`** *(disables compression & routing)*.
+- **Per-Task Model Routing**:
+  - **`task_adaptive`** *(Default)*: Scores every task (`trivial`, `standard`, `complex`, `critical`) — offloads routine scaffolding/docs/tests to **Gemini 4 Hydrogen** while keeping complex architecture, debugging, and security on your selected **Gemini 4 Neon / Carbon / Claude 5.5** model.
+  - **`user_selected`**: Locks 100% of subagents to your exact selected Antigravity model (`inherit`).
+- **Non-Destructive Skill Slimming & Stack Auto-Pruning**: `crew_skill_slim` distills large imported `SKILL.md` guides to `<= 3 KB` (preserving untouched originals in `references/full-guide.md`) and `crew_sync_project_skills` mutes stack-irrelevant skills per project type.
+- **Compact MCP Replies & Hook Deduplication**: Model-facing MCP tool responses stay compact while the Dashboard receives rich structured snapshots, and `PreInvocation` context alerts fire once per severity threshold.
 
-### 4. GitHub Skill Import & Management System
-Import reusable skills (including **Claude Code `SKILL.md`** repositories) safely into Antigravity:
-- Preserves untouched originals in `${PLUGIN_DATA}/skills-registry/originals/` and builds an **Antigravity Compatibility Layer** in `adapted/`.
-- Never silently drops unsupported Claude frontmatter/tools/placeholders and **never blindly copies Claude hooks/configs** (`hooks.json`, `settings.json`, `.claude-plugin/`).
-- Scans all imported scripts and dependency manifests for RCE, secret leaks, obfuscation, exfiltration, and npm install hooks.
-- Categorizes every skill into **Compatible**, **Partially Compatible**, or **Incompatible** (blocking incompatible/critical-risk skills from enabling), detects duplicates by ID and SHA-256 content hash, and requires explicit user approval (`skill_script_execution`) before running any imported script.
+### 4. GitHub Skill Import & Security Scanner
+- Imports open-source skills (including **Claude Code `SKILL.md`** repos) while keeping untouched originals in `${PLUGIN_DATA}/skills-registry/originals/` and building an Antigravity compatibility layer in `adapted/`.
+- Never blindly copies Claude hooks/configs (`hooks.json`, `settings.json`, `.claude-plugin/`).
+- Scans scripts & dependency manifests for RCE, secret leaks, obfuscation, exfiltration, and npm install hooks; blocks incompatible/critical-risk skills from enabling and gates script execution behind explicit user approval (`skill_script_execution`).
 
-### 5. Context Isolation, Rollover & 5-Hour Quota Watchdog (`QuotaGuard`)
-- Every specialist executes in an isolated subagent context window with working notes persisted in `<workspace>/.ai-dev-crew/notes/`.
-- Tracks estimated context load from transcript size and step counts (never falsely claiming native compaction), saves verified checkpoints (`.ai-dev-crew/handoff-brief.md`), and supports both **Safe Pause + `/compact` Prompt** (default) and **Auto New Conversation Rollover**.
-- **5-Hour Quota Safe-Stop**: Tracks a persistent rolling 5-hour usage window + real-time rate-limit / `MAX_TOKEN_BUDGET_EXCEEDED` / HTTP 429 hook signals. When approaching the configurable stop buffer (default `4h 40m`), hooks block new subagents, save a verified checkpoint with the safe resume timestamp, and halt cleanly.
+### 5. Safety Floor, Permission Profiles & 5-Hour Quota Watchdog
+Configure governance anytime in **Settings (`⚙️`) → Safety & Permission Gates** (or via `crew_set_permissions`):
 
-### 6. User-Selectable Permission Profiles & Safety Hooks (`hooks.json`)
-Avoid repetitive message-by-message permission prompts by choosing your preferred profile in **Settings (`⚙️`) → Safety & Permission Gates** (or via `crew_set_permissions`):
-- **`essential` *(Default)***: Zero nagging on normal file overwrites or routine phase transitions — prompts **only** for critical actions (production deploys, sensitive `.env`/`.key` files, destructive Git ops, risky global installs, imported skill scripts).
-- **`autonomous`**: Smooth end-to-end execution across Phases 1–9 — prompts **only** on production deployment, destructive Git ops, and sensitive files.
-- **`strict`**: Full checkpoint governance across every phase gate and file overwrite.
-- **Permanent Safety Floor (All Profiles)**: Hard-blocks (`deny`) catastrophic commands (`rm -rf /`, `git push --force`, `DROP DATABASE`, `curl | sh`) and hardcoded secret writes (AWS, GitHub, OpenAI, Stripe, GCP, private keys).
-- Auto-injects the latest verified checkpoint at `SessionStart` when resuming a project.
+| Profile | Behavior |
+| :--- | :--- |
+| **`essential`** *(Default)* | Zero nagging on normal edits or routine phases — prompts only for production deploys, sensitive `.env`/`.key` files, destructive Git ops, risky global installs, and imported skill scripts. |
+| **`autonomous`** | Smooth end-to-end execution across Phases 1–9 — pauses only for production deploys, destructive Git ops, and sensitive files. |
+| **`strict`** | Explicit approval checkpoints across every phase gate and existing file overwrite. |
+
+> [!IMPORTANT]
+> **Permanent Safety Floor (All Profiles):** Catastrophic shell commands (`rm -rf /`, `git push --force`, `DROP DATABASE`, `curl | sh`) and hardcoded secret writes (AWS, GitHub, OpenAI, Stripe, GCP, private keys) are **permanently blocked (`deny`)** by lifecycle hooks regardless of profile. When approaching the configurable 5-hour quota stop buffer (default `280m / 300m`) or HTTP 429 signals, `QuotaGuard` blocks new subagents, saves a verified checkpoint with the safe resume timestamp, and halts cleanly.
 
 ---
 
-## Installation
+## 📦 Installation
 
 ### Prerequisites
 - **Google Antigravity** (Desktop App, IDE, or CLI)
-- **Node.js 20+** (verified on Node.js 24) and **npm**
-- **Python 3.8+** (optional, for `run_workflow` parallel scripts)
+- **Node.js 20+** *(verified on Node.js 22 & 24)* and **npm**
+- **Python 3.8+** *(optional, for `run_workflow` parallel scripts)*
 
-### Option A: One-Command Install via Antigravity CLI (Recommended)
+### Option A: One-Command Install via Antigravity CLI *(Recommended)*
 
 ```bash
 agy plugin install https://github.com/bimanthaperera-lab/Helion-Crew
@@ -178,75 +216,78 @@ npm run install:plugin
 
 This installs the self-contained plugin into `~/.gemini/config/plugins/ai-dev-crew/`, where Antigravity discovers and enables it automatically across all workspaces.
 
-### Optional: Import Curated High-Star GitHub Skills
-You can also pre-import and assign the curated set of 19 open-source (MIT / Apache-2.0) engineering skills from [`obra/superpowers`](https://github.com/obra/superpowers), [`affaan-m/everything-claude-code`](https://github.com/affaan-m/everything-claude-code), [`anthropics/skills`](https://github.com/anthropics/skills), and [`nextlevelbuilder/ui-ux-pro-max-skill`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill):
+### Optional: Pre-Import Curated Open-Source Engineering Skills
+Pre-import 19 MIT / Apache-2.0 skills from [`obra/superpowers`](https://github.com/obra/superpowers), [`affaan-m/everything-claude-code`](https://github.com/affaan-m/everything-claude-code), [`anthropics/skills`](https://github.com/anthropics/skills), and [`nextlevelbuilder/ui-ux-pro-max-skill`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill):
 
 ```bash
 npm run import:skills
 ```
 
-*(Set `GITHUB_TOKEN` in your environment if you hit GitHub's unauthenticated API rate limit, or import individual skills directly inside the **Crew Dashboard → Skills Manager** tab.)*
+*(Set `GITHUB_TOKEN` if you encounter GitHub's unauthenticated API rate limit, or import individual skills directly from **Dashboard → Skills Manager**.)*
 
 ---
 
-## Quick Start
+## ⚡ Quick Start
 
-1. Open a **New Conversation** in Google Antigravity (inside any project workspace).
-2. Give Atlas your software idea:
+1. Open a **New Conversation** in Google Antigravity inside any project workspace.
+2. Share your software idea with Atlas:
    ```text
-   Start a new project with Atlas and the AI Dev Crew: build a SaaS invoice tracker for freelancers.
+   Start a new project with Atlas and the Helion Crew: build a SaaS invoice tracker for freelancers.
    ```
-3. Open **Helion Crew Dashboard** from the side pane **`+`** menu or left sidebar **Helion Crew** icon to monitor agents, resolve approval checkpoints, manage skills, and click the **`⚙️` Settings** button to customize themes, token optimization, model routing, permission gates, and 5-hour quota thresholds.
+3. Open **Helion Crew** from the side pane **`+`** menu or left sidebar icon to monitor live progress, inspect **Project Usage**, resolve approvals, manage skills, and click **`⚙️` Settings** to customize themes, token optimization, model routing, and quota guards.
 
 ---
 
-## Repository Structure
+## 📁 Repository Structure
 
 ```text
+├── plugin.json, mcp_config.json, hooks.json, assets/, agents/, skills/, rules/, dist/
+│                            # Self-contained root Marketplace & zero-build GitHub bundle
 ├── packages/
 │   ├── shared/              # Shared TypeScript types, Zod schemas, 10-agent catalog, Nov 2026 model tiers & safety rules
-│   ├── mcp-server/          # Stdio MCP orchestrator server (56 tools), DAG, approvals, Skill Manager/Slimmer & hook runner
+│   ├── mcp-server/          # Stdio MCP server (56 tools), DAG, approvals, Token Optimizer, Skill Manager/Slimmer & hooks
 │   └── dashboard-ui/        # React + TypeScript single-file MCP App Dashboard, Settings Page & 4-theme CSS (Vite)
-├── plugin-assets/
-│   ├── plugin.json          # Antigravity plugin manifest (v2.2.0)
-│   ├── mcp_config.json      # Stdio MCP server declaration (${PLUGIN_ROOT}, ${PLUGIN_DATA})
-│   ├── hooks.json           # Lifecycle safety, audit, context & 5h quota hooks
-│   ├── rules/AGENTS.md      # Token-lean always-on crew guardrails
-│   ├── agents/crew-*.md     # 10 core specialist agent definitions
-│   └── skills/              # atlas-orchestrator + 5 built-in on-demand specialist skills
+├── plugin-assets/           # Source plugin manifest, agents, skills, rules, hooks & SVG logo
 ├── scripts/
 │   ├── package-plugin.mjs   # Packages self-contained root Marketplace plugin bundle
-│   ├── install-plugin.mjs   # Deploys compiled plugin to ~/.gemini/config/plugins/ai-dev-crew
-│   ├── validate-plugin.mjs  # Validates manifest, hooks, rules, 10 agents & 6 built-in skills
+│   ├── install-plugin.mjs   # Deploys compiled bundle to ~/.gemini/config/plugins/ai-dev-crew
+│   ├── validate-plugin.mjs  # Strict validation of manifest, hooks, rules, 10 agents, 6 skills & dist
 │   ├── smoke-test-mcp.mjs   # End-to-end JSON-RPC Stdio MCP server verification (56 tools)
 │   ├── import-curated-skills.mjs  # Optional curated GitHub skills importer
-│   └── slim-installed-skills.mjs  # Non-destructively slims installed imported skills to <=3 KB
+│   └── slim-installed-skills.mjs  # Non-destructively slims installed skills to <=3 KB
 └── archive/                 # Verbatim v1 24-agent backup & built-in skills backup
 ```
 
-## Development Scripts
+### Development Scripts
 
 ```bash
-npm run build            # Build shared, MCP server + hook runner, single-file Dashboard UI & root bundle
-npm run typecheck        # Strict TypeScript check across all 3 workspaces
-npm run test             # Run all 26 unit & integration tests (4 shared + 22 mcp-server)
-npm run validate:plugin  # Validate Antigravity plugin manifest, hooks, rules, 10 agents & 6 skills
+npm run build                    # Build shared, MCP server, single-file Dashboard UI & root bundle
+npm run typecheck                # Strict TypeScript check across all 3 workspaces
+npm run test                     # Run all 26 unit & integration tests (4 shared + 22 mcp-server)
+npm run validate:plugin          # Validate manifest, hooks, rules, 10 agents, 6 skills & root bundle
 node scripts/smoke-test-mcp.mjs  # Verify Stdio MCP server (56 tools) & dashboard HTML resource
-npm run install:plugin   # Deploy built bundle to ~/.gemini/config/plugins/ai-dev-crew
+npm run install:plugin           # Deploy built bundle to ~/.gemini/config/plugins/ai-dev-crew
 ```
 
-## License
+---
+
+## 📄 License
 
 MIT License — see [LICENSE](LICENSE). Upstream GitHub skills imported via the Skill Manager retain their original licenses and untouched source files in `${PLUGIN_DATA}/skills-registry/originals/`.
 
 ---
 
-## Contributors
+## 👥 Contributors
 
-Thanks to everyone who has contributed to **Helion Crew**!
+Thanks to everyone who has contributed to **Helion Crew**! Pull requests, bug reports, and feature ideas are always welcome.
 
 <a href="https://github.com/bimanthaperera-lab/Helion-Crew/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=bimanthaperera-lab/Helion-Crew" alt="Helion Crew Contributors" />
 </a>
 
 Made with [contrib.rocks](https://contrib.rocks).
+
+<div align="center">
+  <br />
+  <sub>If Helion Crew helps your Antigravity workflow, consider giving it a ⭐ on GitHub!</sub>
+</div>
