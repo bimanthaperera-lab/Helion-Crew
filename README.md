@@ -12,17 +12,35 @@ Provide a software project idea in any Antigravity workspace — Atlas selects o
 
 ## Screenshots
 
-### Core Crew Monitoring Dashboard (10 Core Agents & 9-Phase Lifecycle)
-![AI Dev Crew Monitoring Dashboard — 10 Core Agents and 9-Phase Lifecycle](docs/screenshots/dashboard-core-crew.jpg)
+### Dashboard Overview & 9-Phase Development Lifecycle
+![Helion Crew Dashboard Overview — KPIs, Context Health, 5h Quota Guard & 9-Phase Lifecycle](docs/screenshots/01-dashboard-overview.jpg)
 
-### Central Skills Manager (GitHub Import, Compatibility & Security Reports)
-![AI Dev Crew Skills Manager — GitHub Skill Import and Multi-Agent Assignment](docs/screenshots/dashboard-skills-manager.jpg)
+### 10 Core Specialist Agents Roster
+![Helion Crew 10 Core Specialist Agents Roster](docs/screenshots/02-core-agents-roster.jpg)
 
-### Activity & Audit Log (Permission Profile Switcher & Live Event Feed)
-![AI Dev Crew Activity Log — Live Agent Transitions, Decisions and Audit Feed](docs/screenshots/dashboard-activity-log.jpg)
+### Project-Wise Agent Usage & Cross-Project Matrix
+![Helion Crew Project-Wise Agent Usage Breakdown](docs/screenshots/03-project-usage.jpg)
 
-### Memory & Verified Checkpoints (Handoff Briefs, Decision Logs & 5h Quota Guard)
-![AI Dev Crew Memory and Checkpoints — Verified Phase Checkpoints and Decision Log](docs/screenshots/dashboard-memory-checkpoints.jpg)
+### Central Skills Manager (GitHub Import, Slimmer & Security Scanner)
+![Helion Crew Central Skills Manager](docs/screenshots/04-skills-manager.jpg)
+
+### Activity & Audit Log (Live Delegation, Handoffs & Transitions)
+![Helion Crew Live Activity and Audit Log](docs/screenshots/05-activity-log.jpg)
+
+### Create Custom Specialist Agent (Markdown Instructions & Least-Privilege Tools)
+![Helion Crew Create Custom Specialist Agent](docs/screenshots/10-create-custom-agent.jpg)
+
+### Settings — Appearance & 4 Switchable Themes
+![Helion Crew Settings — Appearance and Themes](docs/screenshots/06-settings-appearance.jpg)
+
+### Settings — Token Optimizer & Nov 2026 Per-Task Model Routing
+![Helion Crew Settings — Token Optimizer and Model Routing](docs/screenshots/07-settings-token-optimizer.jpg)
+
+### Settings — Safety & Permission Gates
+![Helion Crew Settings — Safety and Permission Profiles](docs/screenshots/08-settings-permissions.jpg)
+
+### Settings — Context Rollover & 5-Hour Quota Safe-Stop Guard
+![Helion Crew Settings — Context Rollover and 5-Hour Quota Guard](docs/screenshots/09-settings-context-quota.png)
 
 ---
 
