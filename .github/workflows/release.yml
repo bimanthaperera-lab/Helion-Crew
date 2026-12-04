@@ -1,0 +1,70 @@
+name: CD — Release Helion Crew Plugin
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v2.2.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Verify & Publish Release Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build, typecheck, test & validate
+        run: |
+          npm run build
+          npm run typecheck
+          npm run test
+          npm run validate:plugin
+          node scripts/smoke-test-mcp.mjs
+
+      - name: Package standalone release archives (.zip & .tar.gz)
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          STAGE="${RUNNER_TEMP}/release-stage/helion-crew"
+          OUT="${RUNNER_TEMP}/release-artifacts"
+          mkdir -p "${STAGE}" "${OUT}"
+
+          cp plugin.json README.md LICENSE mcp_config.json hooks.json "${STAGE}/"
+          cp -r assets agents skills rules dist "${STAGE}/"
+
+          (cd "${RUNNER_TEMP}/release-stage" && tar -czf "${OUT}/helion-crew-${RELEASE_TAG}.tar.gz" helion-crew)
+          (cd "${RUNNER_TEMP}/release-stage" && zip -rq "${OUT}/helion-crew-${RELEASE_TAG}.zip" helion-crew)
+          (cd "${OUT}" && sha256sum "helion-crew-${RELEASE_TAG}.tar.gz" "helion-crew-${RELEASE_TAG}.zip" > SHA256SUMS.txt)
+
+          ls -lh "${OUT}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Helion Crew ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            ${{ runner.temp }}/release-artifacts/helion-crew-*.zip
+            ${{ runner.temp }}/release-artifacts/helion-crew-*.tar.gz
+            ${{ runner.temp }}/release-artifacts/SHA256SUMS.txt
