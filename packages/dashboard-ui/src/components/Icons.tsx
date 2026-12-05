@@ -284,6 +284,20 @@ export const IconArrowLeft: React.FC<IconProps> = ({ size, className, strokeWidt
   </svg>
 );
 
+export const IconChevronDown: React.FC<IconProps> = ({ size, className, strokeWidth }) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <polyline points="6 9 12 15 18 9" />
+  </svg>
+);
+
+export const IconInfo: React.FC<IconProps> = ({ size, className, strokeWidth }) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <circle cx="12" cy="12" r="10" />
+    <line x1="12" y1="16" x2="12" y2="12" />
+    <line x1="12" y1="8" x2="12.01" y2="8" />
+  </svg>
+);
+
 /** Returns the specialist's semantic icon by stable agent ID */
 export const AgentRoleIcon: React.FC<{ agentId: string; size?: number }> = ({
   agentId,
