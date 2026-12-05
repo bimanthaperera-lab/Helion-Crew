@@ -1474,6 +1474,121 @@ button.btn-primary:hover:not(:disabled) {
   border-color: var(--border-primary);
 }
 
+.settings-check-with-tip {
+  justify-content: space-between;
+}
+
+.settings-check-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-accordion {
+  margin-top: 4px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 10px;
+  background: var(--bg-primary);
+}
+
+.settings-accordion-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-accordion-trigger:hover {
+  background: var(--bg-secondary);
+}
+
+.settings-accordion-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.settings-accordion-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-accordion-chevron {
+  color: var(--text-secondary);
+  transition: transform 0.18s ease;
+}
+
+.settings-accordion-chevron.open {
+  transform: rotate(180deg);
+}
+
+.settings-accordion-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-secondary);
+}
+
+.info-tooltip-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  padding: 2px;
+  border-radius: 4px;
+  transition: color 0.15s ease;
+}
+
+.info-tooltip-trigger:hover,
+.info-tooltip-trigger:focus-visible {
+  color: var(--accent);
+  outline: none;
+}
+
+.info-tooltip-trigger::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 7px);
+  width: max-content;
+  max-width: 240px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-primary);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  z-index: 40;
+}
+
+.info-tooltip-trigger:hover::after,
+.info-tooltip-trigger:focus-visible::after {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .settings-inline-row {
   display: flex;
   align-items: center;

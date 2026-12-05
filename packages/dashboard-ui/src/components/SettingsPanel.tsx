@@ -13,14 +13,17 @@ import type { QuotaSummaryPayload } from '../types.js';
 import {
   IconArrowLeft,
   IconCheck,
+  IconChevronDown,
   IconClock,
   IconGauge,
+  IconInfo,
   IconLayers,
   IconMinimize,
   IconPalette,
   IconRefresh,
   IconSettings,
   IconShieldCheck,
+  IconSliders,
   IconZap,
 } from './Icons.js';
 
@@ -69,25 +72,25 @@ const THEME_CARDS: Array<{
   {
     id: 'helion-midnight',
     name: 'Helion Midnight',
-    desc: 'Signature obsidian navy with electric blue, cyan & violet accents',
+    desc: 'Obsidian navy with electric accents',
     swatches: ['#080D1B', '#101A30', '#087BFF', '#00D9FF', '#8B5CF6'],
   },
   {
     id: 'helion-light',
     name: 'Helion Daylight',
-    desc: 'Crisp studio light canvas using the Helion color system',
+    desc: 'Crisp studio light theme',
     swatches: ['#F3F6FC', '#FFFFFF', '#087BFF', '#0094B8', '#7C3AED'],
   },
   {
     id: 'graphite-slate',
     name: 'Graphite Slate',
-    desc: 'Neutral cool dark slate with sky & emerald highlights',
+    desc: 'Cool dark slate with emerald highlights',
     swatches: ['#0B1019', '#121A28', '#38BDF8', '#34D399', '#A78BFA'],
   },
   {
     id: 'host',
     name: 'Antigravity Host',
-    desc: 'Automatically inherits your active Antigravity IDE theme',
+    desc: 'Syncs with your active IDE theme',
     swatches: ['#1E293B', '#334155', '#087BFF', '#00D68F', '#FFAA36'],
   },
 ];
@@ -112,6 +115,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onUpdateQuota,
 }) => {
   const [sectionFilter, setSectionFilter] = useState<SettingsSection>('all');
+  const [advancedControlsOpen, setAdvancedControlsOpen] = useState<boolean>(false);
   const [softWarnInput, setSoftWarnInput] = useState<number>(
     quota?.state.softWarningMinutes ?? 255,
   );
@@ -219,15 +223,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       )}
 
-      {/* Section 2: Token Optimizer & Nov 2026 Model Routing */}
+      {/* Section 2: Token Optimizer & Model Routing */}
       {showSection('tokens') && (
         <div className="card settings-section">
           <div className="settings-section-head">
             <div className="card-title-icon">
               <IconZap size={15} className="violet-icon" />
-              <h2 className="settings-section-title">
-                Token Optimizer &amp; Model Routing (Nov 2026 Antigravity Lineup)
-              </h2>
+              <h2 className="settings-section-title">Token Optimizer &amp; Model Routing</h2>
             </div>
             {tokenOptimization && (
               <span className="badge violet">
@@ -316,17 +318,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     [
                       'balanced',
                       'Balanced (Recommended)',
-                      'Slims skills, prunes unused stack skills, compacts MCP replies, and offloads routine tasks to Gemini 4 Hydrogen while keeping frontier models on complex code.',
+                      'Cuts token usage on routine tasks while keeping frontier models for complex code.',
                     ],
                     [
                       'economy',
                       'Economy (Max Save)',
-                      'Aggressive Gemini 4 Hydrogen offloading, tighter 140-word summaries, and Fast-Track phase merging to stretch 5-hour quota to the maximum.',
+                      'Maximum token savings using fast models and compressed context.',
                     ],
                     [
                       'max_quality',
                       'Max Quality',
-                      'Disables prompt compression, skill pruning, and automatic model switching; runs 100% on your selected model.',
+                      'No compression or auto-switching; always uses your selected model.',
                     ],
                   ] as const
                 ).map(([modeKey, title, desc]) => {
@@ -356,12 +358,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     [
                       'task_adaptive',
                       'Task-Adaptive (Hydrogen + Selected Frontier)',
-                      'Evaluates each task individually: trivial & standard tasks run on Gemini 4 Hydrogen; complex & critical architecture/security tasks stay on your selected Neon / Carbon / Claude 5.5 model.',
+                      'Routes simple tasks to fast models and complex tasks to frontier models.',
                     ],
                     [
                       'user_selected',
                       'User Selected Model Only (inherit)',
-                      'Locks 100% of subagents and tasks to the exact model chosen in Antigravity with zero automatic model switching.',
+                      'Locks all tasks and subagents to your selected model with zero auto-switching.',
                     ],
                   ] as const
                 ).map(([policyKey, title, desc]) => {
@@ -384,47 +386,107 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 })}
               </div>
 
-              <div className="settings-group-label">Granular optimization controls</div>
-              <div className="settings-toggle-grid">
-                {(
-                  [
-                    ['compactSkillBodies', 'Compact SKILL.md bodies (<=3 KB + full-guide ref)'],
-                    ['autoPruneProjectSkills', 'Auto-prune unrelated stack skills on team select'],
-                    ['compactMcpResponses', 'Compact model-facing MCP tool responses'],
-                    ['mergeLightweightPhases', 'Fast-Track merge lightweight phases (P1+P2, P8+P9)'],
-                  ] as const
-                ).map(([field, label]) => (
-                  <label key={field} className="settings-check-item">
-                    <input
-                      type="checkbox"
-                      checked={tokenOptimization[field]}
-                      disabled={busy}
-                      onChange={(e) =>
-                        onUpdateTokenSettings({ [field]: e.target.checked })
-                      }
+              <div className="settings-accordion">
+                <button
+                  type="button"
+                  className="settings-accordion-trigger"
+                  aria-expanded={advancedControlsOpen}
+                  onClick={() => setAdvancedControlsOpen((open) => !open)}
+                >
+                  <span className="settings-accordion-title">
+                    <IconSliders size={13} className="accent-icon" />
+                    <span>Advanced optimization controls</span>
+                  </span>
+                  <span className="settings-accordion-meta">
+                    <span className="brand-sub">
+                      {[
+                        tokenOptimization.compactSkillBodies,
+                        tokenOptimization.autoPruneProjectSkills,
+                        tokenOptimization.compactMcpResponses,
+                        tokenOptimization.mergeLightweightPhases,
+                      ].filter(Boolean).length}
+                      /4 enabled · {tokenOptimization.maxSubagentSummaryWords}w cap
+                    </span>
+                    <IconChevronDown
+                      size={14}
+                      className={`settings-accordion-chevron ${advancedControlsOpen ? 'open' : ''}`}
                     />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </div>
+                  </span>
+                </button>
 
-              <div className="settings-inline-row">
-                <span className="brand-sub">Max subagent summary word cap:</span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  {[140, 180, 300].map((cap) => (
-                    <button
-                      key={cap}
-                      type="button"
-                      disabled={busy}
-                      className={`filter-pill ${tokenOptimization.maxSubagentSummaryWords === cap ? 'active' : ''}`}
-                      onClick={() =>
-                        onUpdateTokenSettings({ maxSubagentSummaryWords: cap })
-                      }
-                    >
-                      {cap} words
-                    </button>
-                  ))}
-                </div>
+                {advancedControlsOpen && (
+                  <div className="settings-accordion-body">
+                    <div className="settings-toggle-grid">
+                      {(
+                        [
+                          [
+                            'compactSkillBodies',
+                            'Compact skill files',
+                            'Compacts SKILL.md bodies to <=3 KB with full-guide reference',
+                          ],
+                          [
+                            'autoPruneProjectSkills',
+                            'Auto-prune unrelated stack skills',
+                            'Prunes unrelated stack skills on team selection',
+                          ],
+                          [
+                            'compactMcpResponses',
+                            'Compact MCP tool responses',
+                            'Compacts model-facing MCP tool responses',
+                          ],
+                          [
+                            'mergeLightweightPhases',
+                            'Merge lightweight phases',
+                            'Fast-Track merges lightweight phases (P1+P2, P8+P9)',
+                          ],
+                        ] as const
+                      ).map(([field, label, tooltip]) => (
+                        <label key={field} className="settings-check-item settings-check-with-tip">
+                          <span className="settings-check-left">
+                            <input
+                              type="checkbox"
+                              checked={tokenOptimization[field]}
+                              disabled={busy}
+                              onChange={(e) =>
+                                onUpdateTokenSettings({ [field]: e.target.checked })
+                              }
+                            />
+                            <span>{label}</span>
+                          </span>
+                          <span
+                            className="info-tooltip-trigger"
+                            title={tooltip}
+                            data-tooltip={tooltip}
+                            aria-label={tooltip}
+                            tabIndex={0}
+                            onClick={(e) => e.preventDefault()}
+                          >
+                            <IconInfo size={13} />
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+
+                    <div className="settings-inline-row">
+                      <span className="brand-sub">Max subagent summary word cap:</span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {[140, 180, 300].map((cap) => (
+                          <button
+                            key={cap}
+                            type="button"
+                            disabled={busy}
+                            className={`filter-pill ${tokenOptimization.maxSubagentSummaryWords === cap ? 'active' : ''}`}
+                            onClick={() =>
+                              onUpdateTokenSettings({ maxSubagentSummaryWords: cap })
+                            }
+                          >
+                            {cap} words
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}
