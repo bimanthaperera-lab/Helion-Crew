@@ -395,4 +395,73 @@ describe('OrchestratorService integration', () => {
     const snapshot = service.getDashboardSnapshot(wsA);
     assert.equal(snapshot.projectUsage?.length, 2);
   });
+
+  it('tracks crew-reviewer PASS/REJECT verdicts and enforces review gate on setPhase', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'GateApp',
+      idea: 'Test phase review gating',
+      projectType: 'backend-api',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-api', 'crew-tester', 'crew-reviewer'],
+    });
+    // Small project (4 active agents) -> reviewerPhases = [6, 7], so moving to Phase 6 is allowed
+    const p6 = service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+    assert.equal(p6.currentPhase, 6);
+
+    const { task } = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Implement billing endpoint',
+      description: 'Add POST /api/billing',
+      assignedAgent: 'crew-api',
+    });
+
+    // Attempting to advance Phase 6 -> Phase 7 without crew-reviewer PASS MUST throw
+    assert.throws(
+      () => service.setPhase({ workspacePath: workspaceDir, phase: 7 }),
+      /crew-reviewer has not recorded a PASS verdict for Phase 6/,
+    );
+
+    // Record REJECT verdict (attempt #1) -> updates phaseReviews & task.reviewVerdict, still blocks setPhase
+    const rej = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: task.id,
+      verdict: 'REJECT',
+      ownerAgent: 'crew-api',
+      findingsCount: 2,
+      edgeCasesTested: ['null payload', 'duplicate idempotency key', 'missing JWT'],
+      summary: 'Missing auth check at src/routes/billing.ts#L42',
+    });
+    assert.equal(rej.review.verdict, 'REJECT');
+    assert.equal(rej.review.attempts, 1);
+    assert.equal(rej.task?.reviewVerdict, 'REJECT');
+    assert.equal(rej.escalatedToUser, false);
+    assert.throws(
+      () => service.setPhase({ workspacePath: workspaceDir, phase: 7 }),
+      /current: REJECT/,
+    );
+
+    // Record PASS verdict (attempt #2) -> unlocks Phase 7 transition
+    const pass = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: task.id,
+      verdict: 'PASS',
+      ownerAgent: 'crew-api',
+      findingsCount: 0,
+      edgeCasesTested: ['null payload', 'duplicate idempotency key', 'missing JWT'],
+      summary: 'All 3 edge cases held; zero real defects.',
+    });
+    assert.equal(pass.review.verdict, 'PASS');
+    assert.equal(pass.review.attempts, 2);
+    assert.equal(pass.task?.reviewVerdict, 'PASS');
+
+    const p7 = service.setPhase({ workspacePath: workspaceDir, phase: 7 });
+    assert.equal(p7.currentPhase, 7);
+    assert.equal(p7.phaseReviews?.['6']?.verdict, 'PASS');
+  });
 });

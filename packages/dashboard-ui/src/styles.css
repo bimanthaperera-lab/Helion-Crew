@@ -772,6 +772,33 @@ button.btn-primary:hover:not(:disabled) {
   text-decoration: line-through;
 }
 
+.phase-pill.review-rejected {
+  border-color: var(--danger);
+}
+
+.phase-review-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  line-height: 1.3;
+}
+
+.phase-review-tag.pass,
+.badge.review-pass {
+  color: var(--success);
+  background: var(--success-bg);
+  border: 1px solid var(--success-border);
+}
+
+.phase-review-tag.reject,
+.badge.review-reject {
+  color: var(--danger);
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
 /* Navigation Tabs */
 .tabs {
   display: flex;

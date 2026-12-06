@@ -211,4 +211,92 @@ describe('Lifecycle hooks safety, context, and 5h quota guard', () => {
     );
     assert.equal(autoDeploy.decision, 'force_ask');
   });
+
+  it('hard-blocks test weakening (.skip/tautology) and guards existing test files against Coder tampering', () => {
+    const testFile = path.join(workspaceDir, 'src', 'auth.test.ts');
+    fs.mkdirSync(path.dirname(testFile), { recursive: true });
+    fs.writeFileSync(testFile, 'import assert from "node:assert";\nassert.equal(1, 1);\n', 'utf8');
+
+    // 1. Hard-block test weakening (.skip or expect(true).toBe(true))
+    const skipRes = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: {
+          name: 'edit_file',
+          args: { Path: testFile, Replacement: 'it.skip("rejects invalid token", () => {});' },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(skipRes.decision, 'deny');
+    assert.match(String(skipRes.reason || ''), /Test Integrity Guard/);
+
+    const tautologyRes = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: {
+          name: 'edit_file',
+          args: {
+            Path: testFile,
+            Edits: [{ Target: 'assert.equal(1, 1);', Replacement: 'expect(true).toBe(true);' }],
+          },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(tautologyRes.decision, 'deny');
+
+    // 2. When a Coder (crew-api) is working and crew-tester is NOT working, editing an existing test file triggers force_ask
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-api', 'crew-tester', 'crew-reviewer'],
+    });
+    const apiTask = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Implement auth route',
+      description: 'Implement login handler',
+      assignedAgent: 'crew-api',
+    });
+    service.updateTask({ workspacePath: workspaceDir, taskId: apiTask.task.id, status: 'in_progress' });
+
+    const coderTamper = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: {
+          name: 'edit_file',
+          args: { Path: testFile, Replacement: 'assert.equal(2, 2);' },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(coderTamper.decision, 'force_ask');
+    assert.match(String(coderTamper.reason || ''), /crew-tester/);
+
+    // 3. When crew-tester IS working, editing existing test files is allowed cleanly
+    const testerTask = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Update auth unit tests',
+      description: 'Add edge case test',
+      assignedAgent: 'crew-tester',
+    });
+    service.updateTask({ workspacePath: workspaceDir, taskId: testerTask.task.id, status: 'in_progress' });
+
+    const testerEdit = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: {
+          name: 'edit_file',
+          args: { Path: testFile, Replacement: 'assert.equal(res.status, 401);' },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(testerEdit.decision, 'allow');
+  });
 });

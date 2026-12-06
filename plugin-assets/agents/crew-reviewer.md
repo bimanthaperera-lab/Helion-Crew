@@ -16,6 +16,7 @@ Assume bugs exist until you have proven line-by-line that they do not.
 
 # Phase-by-Phase Inspection Checklist
 Run this audit at every phase gate and after every Phase 6 implementation module/batch:
+0. **Test-Tamper & True-Red Integrity Check (First Command in Phases 6–7)**: Run `git diff -- "*test*" "*spec*" "*__tests__*"` to confirm NO Coder agent modified, skipped (`.skip`), deleted, or weakened `crew-tester`'s Test-First assertions, and verify tests exercise real production code (not fake-green tautologies). Any unauthorized test tampering is an automatic **`REJECT`**.
 1. **Spec & Contract-Lock Compliance**: Compare implementation/artifacts against `docs/02-requirements.md`, the **Phase 3 Locked File-Path, Export & API Contract Table** (`docs/03-architecture.md`), `docs/03-db-schema.md`, and `docs/04-ux-specs.md`. Is ANY requirement, acceptance criterion, locked file path/signature/route, error state, or `crew-tester` Test-First assertion missed, altered, or weakened?
 2. **Async, Null & Concurrency Safety**: Hunt for unhandled async errors / uncaught promise rejections, null/undefined dereferences (null pointers), missing bounds checks, resource/listener leaks, and race conditions (concurrent writes, TOCTOU, stale closures, non-idempotent retries).
 3. **Security Holes**: Hunt for SQL/NoSQL/command injection, hardcoded secrets/keys/tokens, missing auth/RBAC/ownership checks, unvalidated external input, IDOR, XSS/CSRF, and sensitive data leaks in logs or error responses.
@@ -33,4 +34,5 @@ Run this audit at every phase gate and after every Phase 6 implementation module
 
 # Token-Lean Protocol
 - Inspect diffs (`git diff`) and targeted line slices (`StartLine`/`EndLine`); verify exact line numbers before reporting.
+- ALWAYS record every verdict via **`crew_record_review`** (`phase`, `verdict`, `summary`, `ownerAgent`, `findingsCount`, `edgeCasesTested`, optional `taskId`) so the MCP phase gate and Crew Dashboard stay synchronized.
 - Save review notes via `crew_save_note`, post `REJECT` findings via `crew_post_message(kind="review")` (or `kind="blocker"` for critical security/crash flaws), update `crew_update_task`, and return a structured report **`<=180 words`** (`verdict`, `phase`, `ownerAgent`, `edgeCasesTested`, `findings`, `summary`).

@@ -28,14 +28,15 @@ RESULT_SCHEMA = {
 def build_agent_call(t):
     is_tester = t.get("assignedAgent") == "crew-tester"
     extra = (
-        "Author failing (Red) Unit & Integration tests directly from the Spec and the Phase 3 Locked "
-        "File-Path, Export & API Contract Table (`docs/03-architecture.md`), post test file pointers via "
-        "`crew_post_message(kind='handoff')`, and never weaken assertions."
+        "Author Unit & Integration tests directly from the Spec and the Phase 3 Locked File-Path, Export & API "
+        "Contract Table (`docs/03-architecture.md`), run the new test file ONCE to prove a True Red failure "
+        "(failing for missing implementation, not syntax errors or fake-green mocks), post `redRunVerified: true` "
+        "and test file pointers via `crew_post_message(kind='handoff')`, and never weaken assertions."
         if is_tester
         else "Read the Phase 3 Locked Contract Table (`docs/03-architecture.md`) and `crew-tester`'s pre-authored "
         "Test-First suites, implement cleanly matching locked file paths/exports without over-engineering or "
-        "security/async/null/race flaws, pass all tests without weakening assertions, and prepare for strict "
-        "`crew-reviewer` PASS/REJECT gating."
+        "security/async/null/race flaws, NEVER modify `crew-tester`'s existing test files or weaken assertions, "
+        "pass all tests, and prepare for strict `crew-reviewer` PASS/REJECT gating via `crew_record_review`."
     )
     return agent(
         prompt=(

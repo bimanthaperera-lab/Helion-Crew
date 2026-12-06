@@ -25,11 +25,12 @@ REVIEW_SCHEMA = {
 }
 
 reviewer_mission = (
-    "Adversarial Code Review: hunt for missed Spec requirements, unhandled async/null/race bugs, "
-    "security holes (SQL/NoSQL injection, hardcoded secrets, missing auth checks), and structural over-engineering. "
-    "Invent 3 concrete edge cases and try to break the code. Reject ONLY for real defects (never subjective "
-    "formatting/naming nitpicks). Return PASS ONLY if zero real defects exist; otherwise return REJECT with "
-    "exact filePath#Lstart-Lend line numbers, ownerAgent, and exact fix instructions."
+    "Adversarial Code Review: FIRST run `git diff -- '*test*' '*spec*' '*__tests__*'` to verify zero unauthorized "
+    "test tampering or fake-green mocks; then hunt for missed Spec/contract requirements, unhandled async/null/race "
+    "bugs, security holes (SQL/NoSQL injection, hardcoded secrets, missing auth checks), and structural "
+    "over-engineering. Invent 3 concrete edge cases and try to break the code. Reject ONLY for real defects "
+    "(never subjective formatting/naming nitpicks). Record verdict via `crew_record_review`; return PASS ONLY if "
+    "zero real defects exist, otherwise REJECT with exact filePath#Lstart-Lend line numbers, ownerAgent, and fixes."
 )
 
 security_mission = (

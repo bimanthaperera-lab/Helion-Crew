@@ -4220,6 +4220,18 @@ var TaskStatusSchema = external_exports.enum([
 ]);
 var TaskPrioritySchema = external_exports.enum(["low", "medium", "high", "critical"]);
 var TaskComplexitySchema = external_exports.enum(["trivial", "standard", "complex", "critical"]);
+var ReviewVerdictSchema = external_exports.enum(["PASS", "REJECT"]);
+var PhaseReviewRecordSchema = external_exports.object({
+  phase: PhaseNumberSchema,
+  verdict: ReviewVerdictSchema,
+  reviewerAgent: external_exports.string().default("crew-reviewer"),
+  ownerAgent: external_exports.string().nullable().default(null),
+  attempts: external_exports.number().int().min(1).default(1),
+  findingsCount: external_exports.number().int().min(0).default(0),
+  edgeCasesTested: external_exports.array(external_exports.string()).default([]),
+  summary: external_exports.string(),
+  updatedAt: external_exports.string()
+});
 var RuntimeModelTierSchema = external_exports.enum(["inherit", "flash_lite", "flash", "pro"]);
 var AntigravityModelKeySchema = external_exports.enum([
   "hydrogen_lite",
@@ -4247,6 +4259,8 @@ var TaskSchema = external_exports.object({
   maxRetries: external_exports.number().int().min(1).default(2),
   lastError: external_exports.string().nullable(),
   resultSummary: external_exports.string().nullable(),
+  reviewVerdict: ReviewVerdictSchema.optional(),
+  reviewAttempts: external_exports.number().int().min(0).optional(),
   reassignedFrom: external_exports.array(external_exports.string()),
   createdAt: external_exports.string(),
   updatedAt: external_exports.string()
@@ -4365,6 +4379,7 @@ var ProjectConfigSchema = external_exports.object({
   workspacePath: external_exports.string(),
   currentPhase: PhaseNumberSchema,
   phaseStatus: external_exports.record(external_exports.string(), external_exports.enum(["pending", "in_progress", "completed", "skipped"])),
+  phaseReviews: external_exports.record(external_exports.string(), PhaseReviewRecordSchema).optional(),
   status: external_exports.enum(["active", "waiting_approval", "paused_context", "paused_quota_5h", "completed"]),
   rolloverMode: ContextRolloverModeSchema.default("pause_and_prompt"),
   agents: external_exports.record(external_exports.string(), AgentStateSchema),
@@ -4594,6 +4609,40 @@ function isRateLimitError(text) {
   if (!text)
     return false;
   return RATE_LIMIT_PATTERNS.some((re) => re.test(text));
+}
+var TEST_FILE_PATTERNS = [
+  /(^|[\\/])(__tests__|tests)[\\/].+\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs)$/i,
+  /\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs|py)$/i,
+  /_test\.(go|py|rs)$/i,
+  /(^|[\\/])test_[^\\/]+\.py$/i
+];
+var TEST_WEAKENING_PATTERNS = [
+  {
+    ruleId: "test-skip-js",
+    label: "skipped test block (.skip / xit / xdescribe)",
+    pattern: /\b(it|test|describe|suite)\.skip\s*\(|\b(xit|xtest|xdescribe)\s*\(/
+  },
+  {
+    ruleId: "test-skip-py",
+    label: "skipped Python test (@pytest.mark.skip / unittest.skip)",
+    pattern: /@(pytest\.mark\.(skip|skipif|xfail)|unittest\.skip)\b/
+  },
+  {
+    ruleId: "test-tautology",
+    label: "trivial always-true assertion",
+    pattern: /\b(expect\s*\(\s*true\s*\)\s*\.\s*(toBe|toEqual|toStrictEqual)\s*\(\s*true\s*\)|assert\.(ok|equal)\s*\(\s*true\s*(,\s*true\s*)?\))/
+  }
+];
+function isTestFilePath(filePath) {
+  return TEST_FILE_PATTERNS.some((re) => re.test(filePath));
+}
+function detectTestWeakeningPatterns(content) {
+  for (const rule of TEST_WEAKENING_PATTERNS) {
+    if (rule.pattern.test(content)) {
+      return { ruleId: rule.ruleId, label: rule.label };
+    }
+  }
+  return null;
 }
 function isImportedSkillScriptCommand(commandLine) {
   return /(skills-registry[\\/]|skills[\\/]ext-[a-z0-9-]+[\\/]scripts[\\/])/i.test(commandLine);
@@ -5522,7 +5571,8 @@ function handleHookPayload(payload, dataDirOverride) {
     }
     if (toolName === "write_file" || toolName === "edit_file") {
       const targetPath = String(args.Path || args.path || "");
-      const content = String(args.Content || args.Replacement || "");
+      const editsText = Array.isArray(args.Edits) ? args.Edits.map((e) => String(e?.Replacement ?? "")).join("\n") : "";
+      const content = [args.Content, args.Replacement, editsText].filter(Boolean).join("\n");
       const secretHit = detectSecretsInText(content);
       if (secretHit) {
         if (store && hasProject) {
@@ -5542,6 +5592,42 @@ function handleHookPayload(payload, dataDirOverride) {
           decision: "force_ask",
           reason: `AI Dev Crew Security Guard: Modifying sensitive file (${path4.basename(targetPath)}) requires explicit user confirmation.`
         };
+      }
+      if (targetPath && isTestFilePath(targetPath)) {
+        const weakHit = detectTestWeakeningPatterns(content);
+        if (weakHit) {
+          if (store && hasProject) {
+            store.appendAudit({
+              category: "hook_safety",
+              agentId: null,
+              summary: `DENIED test weakening (${weakHit.label}) in ${path4.basename(targetPath)}`
+            });
+          }
+          return {
+            decision: "deny",
+            reason: `Helion Crew Test Integrity Guard (${weakHit.ruleId}): Detected ${weakHit.label} in ${path4.basename(targetPath)}. Fix the implementation instead of skipping or weakening assertions.`
+          };
+        }
+        if (store && hasProject && fs5.existsSync(targetPath)) {
+          const proj = store.getProject();
+          const testerState = proj?.agents["crew-tester"];
+          const anyCoderWorking = Boolean(
+            proj && ["crew-data", "crew-api", "crew-frontend", "crew-devops"].some(
+              (id) => proj.agents[id]?.status === "working"
+            )
+          );
+          if (anyCoderWorking && testerState?.status !== "working") {
+            store.appendAudit({
+              category: "hook_safety",
+              agentId: null,
+              summary: `TEST_TAMPER_GUARD: Attempted edit to existing test file ${path4.basename(targetPath)} while crew-tester is not working`
+            });
+            return {
+              decision: "force_ask",
+              reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path4.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval.`
+            };
+          }
+        }
       }
       if (prefs.confirmFileOverwrites && toolName === "write_file" && args.Overwrite === true && targetPath && fs5.existsSync(targetPath) && !targetPath.includes(".ai-dev-crew") && !targetPath.includes("brain")) {
         let gateApproved = false;

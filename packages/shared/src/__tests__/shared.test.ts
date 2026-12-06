@@ -6,7 +6,9 @@ import {
   resolveAgentId,
   evaluateCommandSafety,
   detectSecretsInText,
+  detectTestWeakeningPatterns,
   isSensitiveFilePath,
+  isTestFilePath,
   isRateLimitError,
 } from '../index.js';
 
@@ -57,5 +59,17 @@ describe('shared catalog and safety rules', () => {
     assert.equal(isRateLimitError('MAX_TOKEN_BUDGET_EXCEEDED'), true);
     assert.equal(isRateLimitError('HTTP 429 rate limit exceeded'), true);
     assert.equal(isRateLimitError('TypeScript compilation error TS2322'), false);
+  });
+
+  it('detects test file paths and test-weakening patterns', () => {
+    assert.equal(isTestFilePath('src/auth/auth.test.ts'), true);
+    assert.equal(isTestFilePath('src/__tests__/billing.ts'), true);
+    assert.equal(isTestFilePath('tests/test_invoice.py'), true);
+    assert.equal(isTestFilePath('src/auth/auth.service.ts'), false);
+
+    assert.equal(detectTestWeakeningPatterns('it.skip("handles auth", () => {})')?.ruleId, 'test-skip-js');
+    assert.equal(detectTestWeakeningPatterns('@pytest.mark.skip\ndef test_x(): pass')?.ruleId, 'test-skip-py');
+    assert.equal(detectTestWeakeningPatterns('expect(true).toBe(true);')?.ruleId, 'test-tautology');
+    assert.equal(detectTestWeakeningPatterns('assert.equal(res.status, 200);'), null);
   });
 });

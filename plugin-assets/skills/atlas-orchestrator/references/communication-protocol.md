@@ -5,21 +5,21 @@ All 11 core agents run in isolated context windows and report back to Atlas. Cro
 1. **Persistent Bus (`crew_post_message` / `crew_read_inbox`)**: Specialists post structured `handoff`, `question`, `blocker`, `review`, or `resolution` messages stored in `.ai-dev-crew/messages.jsonl` and visible in the Dashboard.
 2. **Active Routing (`send_message`)**: When Agent A posts a question, test suite handoff, review rejection, or contract change affecting Agent B, Atlas forwards the concise payload to Agent B (or seeds it into Agent B's fresh context).
 
-## Strict Test-First TDD & Phase 3 Contract-Lock Handoff Protocol
+## Strict Test-First TDD, True Red Check & Phase 3 Contract-Lock Handoff Protocol
 Before every Coder implementation batch (`crew-data`, `crew-api`, `crew-frontend`, `crew-devops`):
 1. Confirm Phase 3 (`docs/03-architecture.md`) contains the **Locked File-Path, Export & API Contract Table**.
-2. **Phase 6A (Red)**: Atlas dispatches `crew-tester` FIRST with Spec & locked contract pointers to write failing Unit & Integration tests.
-3. `crew-tester` posts test file pointers (`path#Lstart-Lend`) via `crew_post_message(kind="handoff")` to Atlas and the owning Coder agent.
-4. **Phase 6B (Green)**: The Coder agent implements strictly matching the locked paths/exports and makes `crew-tester`'s pre-authored tests pass **without weakening assertions** before handing off to `crew-reviewer`.
+2. **Phase 6A (True Red)**: Atlas dispatches `crew-tester` FIRST with Spec & locked contract pointers to write Unit & Integration tests and run them once to prove a **True Red** failure (failing for missing implementation, not syntax errors or fake-green mocks).
+3. `crew-tester` posts `redRunVerified: true`, failing assertion output, and test file pointers (`path#Lstart-Lend`) via `crew_post_message(kind="handoff")` to Atlas and the owning Coder agent.
+4. **Phase 6B (Green)**: The Coder agent implements strictly matching the locked paths/exports, never modifies `crew-tester`'s existing test files or weakens assertions (enforced by hooks + `crew-reviewer`), and makes tests pass before handing off to `crew-reviewer`.
 
-## Adversarial Code Review Gate (`PASS` / `REJECT` → Transfer Loop)
+## Adversarial Code Review Gate (`crew_record_review` Enforced `PASS` / `REJECT` Loop)
 At each active gate in `fastTrack.reviewerPhases` (`economy`/small projects: Phases 6–7; full `balanced`/`max_quality`: Phases 3–8 + every Phase 6 batch):
 1. Atlas invokes `crew-reviewer` (read-only) with Spec pointers and changed file/diff paths.
-2. `crew-reviewer` audits Spec compliance, async/null/race bugs, security holes, structural over-engineering, and executes **3 concrete edge-case break attempts** (never rejecting for subjective formatting/naming nitpicks).
-3. If **`PASS`** (zero real defects): Atlas marks the gate passed and advances.
+2. `crew-reviewer` runs `git diff -- "*test*" "*spec*"` first to verify zero test tampering, audits Spec/contract compliance, async/null/race bugs, security holes, structural over-engineering, executes **3 concrete edge-case break attempts** (never rejecting for subjective formatting/naming nitpicks), and calls **`crew_record_review`**.
+3. If **`PASS`** (zero real defects): `crew_record_review` unlocks `crew_set_phase` and displays a green `PASS` badge in the Dashboard.
 4. If **`REJECT`** (any real defect):
-   - `crew-reviewer` posts `crew_post_message(kind="review")` (or `blocker`) containing `ownerAgent`, exact `filePath#Lstart-Lend` line numbers, edge-case break proof, and exact fix instructions.
-   - Atlas immediately transfers the rejection back to `ownerAgent` via `crew_reassign_task` / `invoke_subagent` (never lets `crew-reviewer` edit code directly and never advances the phase).
+   - `crew-reviewer` calls `crew_record_review(verdict="REJECT", ...)` (red `REJECT` badge in Dashboard) and posts `crew_post_message(kind="review")` (or `blocker`) containing `ownerAgent`, exact `filePath#Lstart-Lend` line numbers, edge-case break proof, and exact fix instructions.
+   - Atlas immediately transfers the rejection back to `ownerAgent` via `crew_reassign_task` / `invoke_subagent` (never lets `crew-reviewer` edit code directly and `crew_set_phase` blocks advancing without `PASS`).
    - Once `ownerAgent` fixes every cited line and re-runs tests, Atlas re-invokes `crew-reviewer` until **`PASS`** (escalating to the user if `maxRetries` is reached).
 
 ## Deliverable Verification Checklist

@@ -18,9 +18,9 @@
 ![React](https://img.shields.io/badge/React-MCP_App-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![Vite](https://img.shields.io/badge/Vite-SingleFile-646CFF?style=flat-square&logo=vite&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![MCP Tools](https://img.shields.io/badge/MCP_Tools-56_Verified-087BFF?style=flat-square)
+![MCP Tools](https://img.shields.io/badge/MCP_Tools-57_Verified-087BFF?style=flat-square)
 ![Core Agents](https://img.shields.io/badge/Core_Agents-11_Isolated-8B5CF6?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-27%2F27_Passing-10B981?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-30%2F30_Passing-10B981?style=flat-square)
 
 <p>
   <a href="#-screenshots">Screenshots</a> •
@@ -96,7 +96,7 @@
 flowchart TD
     User["User (Project Idea & Approvals)"] <--> Atlas["Atlas — Project Manager (atlas-orchestrator Skill)"]
     Atlas -->|"invoke_subagent / send_message / run_workflow"| Agents["11 Core Specialist Agents (Isolated Context Windows)"]
-    Atlas <-->|"MCP Stdio"| Server["TypeScript Orchestrator MCP Server (56 Tools)"]
+    Atlas <-->|"MCP Stdio"| Server["TypeScript Orchestrator MCP Server (57 Tools)"]
     Agents <-->|"Tasks, Inbox, Notes, Skills"| Server
 
     subgraph CoreEngine["Core Engine (packages/mcp-server)"]
@@ -247,14 +247,14 @@ npm run import:skills
 │                            # Self-contained root Marketplace & zero-build GitHub bundle
 ├── packages/
 │   ├── shared/              # Shared TypeScript types, Zod schemas, 11-agent catalog, Nov 2026 model tiers & safety rules
-│   ├── mcp-server/          # Stdio MCP server (56 tools), DAG, approvals, Token Optimizer, Skill Manager/Slimmer & hooks
+│   ├── mcp-server/          # Stdio MCP server (57 tools), DAG, approvals, Token Optimizer, Skill Manager/Slimmer & hooks
 │   └── dashboard-ui/        # React + TypeScript single-file MCP App Dashboard, Settings Page & 4-theme CSS (Vite)
 ├── plugin-assets/           # Source plugin manifest, agents, skills, rules, hooks & SVG logo
 ├── scripts/
 │   ├── package-plugin.mjs   # Packages self-contained root Marketplace plugin bundle
 │   ├── install-plugin.mjs   # Deploys compiled bundle to ~/.gemini/config/plugins/ai-dev-crew
 │   ├── validate-plugin.mjs  # Strict validation of manifest, hooks, rules, 11 agents, 6 skills & dist
-│   ├── smoke-test-mcp.mjs   # End-to-end JSON-RPC Stdio MCP server verification (56 tools)
+│   ├── smoke-test-mcp.mjs   # End-to-end JSON-RPC Stdio MCP server verification (57 tools)
 │   ├── import-curated-skills.mjs  # Optional curated GitHub skills importer
 │   └── slim-installed-skills.mjs  # Non-destructively slims installed skills to <=3 KB
 └── archive/                 # Verbatim v1 24-agent backup & built-in skills backup
@@ -265,9 +265,9 @@ npm run import:skills
 ```bash
 npm run build                    # Build shared, MCP server, single-file Dashboard UI & root bundle
 npm run typecheck                # Strict TypeScript check across all 3 workspaces
-npm run test                     # Run all 27 unit & integration tests (4 shared + 23 mcp-server)
+npm run test                     # Run all 30 unit & integration tests (5 shared + 25 mcp-server)
 npm run validate:plugin          # Validate manifest, hooks, rules, 11 agents, 6 skills & root bundle
-node scripts/smoke-test-mcp.mjs  # Verify Stdio MCP server (56 tools) & dashboard HTML resource
+node scripts/smoke-test-mcp.mjs  # Verify Stdio MCP server (57 tools) & dashboard HTML resource
 npm run install:plugin           # Deploy built bundle to ~/.gemini/config/plugins/ai-dev-crew
 ```
 

@@ -21767,6 +21767,18 @@ var TaskStatusSchema2 = external_exports.enum([
 ]);
 var TaskPrioritySchema = external_exports.enum(["low", "medium", "high", "critical"]);
 var TaskComplexitySchema = external_exports.enum(["trivial", "standard", "complex", "critical"]);
+var ReviewVerdictSchema = external_exports.enum(["PASS", "REJECT"]);
+var PhaseReviewRecordSchema = external_exports.object({
+  phase: PhaseNumberSchema,
+  verdict: ReviewVerdictSchema,
+  reviewerAgent: external_exports.string().default("crew-reviewer"),
+  ownerAgent: external_exports.string().nullable().default(null),
+  attempts: external_exports.number().int().min(1).default(1),
+  findingsCount: external_exports.number().int().min(0).default(0),
+  edgeCasesTested: external_exports.array(external_exports.string()).default([]),
+  summary: external_exports.string(),
+  updatedAt: external_exports.string()
+});
 var RuntimeModelTierSchema = external_exports.enum(["inherit", "flash_lite", "flash", "pro"]);
 var AntigravityModelKeySchema = external_exports.enum([
   "hydrogen_lite",
@@ -21828,6 +21840,8 @@ var TaskSchema2 = external_exports.object({
   maxRetries: external_exports.number().int().min(1).default(2),
   lastError: external_exports.string().nullable(),
   resultSummary: external_exports.string().nullable(),
+  reviewVerdict: ReviewVerdictSchema.optional(),
+  reviewAttempts: external_exports.number().int().min(0).optional(),
   reassignedFrom: external_exports.array(external_exports.string()),
   createdAt: external_exports.string(),
   updatedAt: external_exports.string()
@@ -21946,6 +21960,7 @@ var ProjectConfigSchema = external_exports.object({
   workspacePath: external_exports.string(),
   currentPhase: PhaseNumberSchema,
   phaseStatus: external_exports.record(external_exports.string(), external_exports.enum(["pending", "in_progress", "completed", "skipped"])),
+  phaseReviews: external_exports.record(external_exports.string(), PhaseReviewRecordSchema).optional(),
   status: external_exports.enum(["active", "waiting_approval", "paused_context", "paused_quota_5h", "completed"]),
   rolloverMode: ContextRolloverModeSchema.default("pause_and_prompt"),
   agents: external_exports.record(external_exports.string(), AgentStateSchema),
@@ -25298,6 +25313,27 @@ var OrchestratorService = class {
     const project = store.getProject();
     if (!project) throw new Error("Project not initialized in workspace.");
     const skipped = new Set(input.skipPhases ?? []);
+    const reviewerActive = Boolean(project.agents["crew-reviewer"]?.active);
+    if (reviewerActive && !input.bypassReviewGate && input.phase > project.currentPhase) {
+      const activeAgentsCount = Object.values(project.agents).filter((a) => a.active).length;
+      const fastTrack = getFastTrackPhasePlan({
+        projectType: project.projectType,
+        activeAgentsCount,
+        config: this.getTokenOptimizationConfig()
+      });
+      const requiredReviewerPhases = new Set(fastTrack.reviewerPhases);
+      for (let pNum = project.currentPhase; pNum < input.phase; pNum++) {
+        if (skipped.has(pNum) || project.phaseStatus[String(pNum)] === "skipped") continue;
+        if (!requiredReviewerPhases.has(pNum)) continue;
+        const review = project.phaseReviews?.[String(pNum)];
+        if (review?.verdict !== "PASS") {
+          const currentState = review ? `${review.verdict} (attempt #${review.attempts})` : "NOT_REVIEWED";
+          throw new Error(
+            `Cannot advance from Phase ${pNum} to Phase ${input.phase}: crew-reviewer has not recorded a PASS verdict for Phase ${pNum} (current: ${currentState}). Run crew-reviewer and record its verdict via crew_record_review before advancing.`
+          );
+        }
+      }
+    }
     for (const p of LIFECYCLE_PHASES) {
       if (skipped.has(p.number)) {
         project.phaseStatus[String(p.number)] = "skipped";
@@ -25316,10 +25352,77 @@ var OrchestratorService = class {
     store.appendAudit({
       category: "lifecycle",
       agentId: "crew-atlas",
-      summary: `Transitioned project to Phase ${input.phase}`,
-      details: { phase: input.phase, skipped: [...skipped] }
+      summary: `Transitioned project to Phase ${input.phase}${input.bypassReviewGate ? " (review gate bypassed)" : ""}`,
+      details: {
+        phase: input.phase,
+        skipped: [...skipped],
+        bypassReviewGate: Boolean(input.bypassReviewGate)
+      }
     });
     return project;
+  }
+  recordReviewVerdict(input) {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error("Project not initialized in workspace.");
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const reviewerId = resolveAgentId(input.reviewerAgent ?? "crew-reviewer");
+    const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
+    if (!project.phaseReviews) project.phaseReviews = {};
+    const prev = project.phaseReviews[String(input.phase)];
+    const attempts = (prev?.attempts ?? 0) + 1;
+    const findingsCount = input.findingsCount !== void 0 ? input.findingsCount : input.verdict === "REJECT" ? 1 : 0;
+    const review = {
+      phase: input.phase,
+      verdict: input.verdict,
+      reviewerAgent: reviewerId,
+      ownerAgent: ownerId,
+      attempts,
+      findingsCount,
+      edgeCasesTested: (input.edgeCasesTested ?? []).slice(0, 6),
+      summary: input.summary,
+      updatedAt: now
+    };
+    project.phaseReviews[String(input.phase)] = review;
+    if (project.agents[reviewerId]) {
+      project.agents[reviewerId].active = true;
+      project.agents[reviewerId].lastActiveAt = now;
+      project.agents[reviewerId].status = "idle";
+    }
+    let updatedTask = null;
+    if (input.taskId) {
+      const tasks = store.getTasks();
+      const target = tasks.find((t) => t.id === input.taskId);
+      if (target) {
+        target.reviewVerdict = input.verdict;
+        target.reviewAttempts = (target.reviewAttempts ?? 0) + 1;
+        if (input.verdict === "REJECT") {
+          target.lastError = `Code Reviewer REJECT (#${target.reviewAttempts}): ${input.summary}`;
+        }
+        target.updatedAt = now;
+        store.saveTasks(tasks);
+        updatedTask = target;
+      }
+    }
+    const escalatedToUser = input.verdict === "REJECT" && attempts >= 3;
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendAudit({
+      category: input.verdict === "REJECT" ? "error" : "lifecycle",
+      agentId: reviewerId,
+      summary: `Phase ${input.phase} Code Review [${input.verdict}] (attempt #${attempts}${ownerId ? `, owner=${ownerId}` : ""}): ${input.summary.slice(0, 140)}`,
+      details: {
+        phase: input.phase,
+        verdict: input.verdict,
+        attempts,
+        findingsCount,
+        ownerAgent: ownerId,
+        taskId: input.taskId ?? null,
+        edgeCasesTested: review.edgeCasesTested,
+        escalatedToUser
+      }
+    });
+    return { review, task: updatedTask, escalatedToUser };
   }
   createTask(input) {
     const store = this.getStore(input.workspacePath);
@@ -25417,6 +25520,10 @@ var OrchestratorService = class {
     if (input.status === "completed") task.progressPercent = 100;
     if (input.resultSummary !== void 0) task.resultSummary = input.resultSummary;
     if (input.error !== void 0) task.lastError = input.error;
+    if (input.reviewVerdict !== void 0) {
+      task.reviewVerdict = input.reviewVerdict;
+      task.reviewAttempts = (task.reviewAttempts ?? 0) + 1;
+    }
     task.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     const agent = project.agents[task.assignedAgent];
     if (agent) {
@@ -26156,19 +26263,44 @@ server.registerTool(
   "crew_set_phase",
   {
     title: "Set Project Lifecycle Phase",
-    description: "Transition project to Phase 1-9 and optionally mark inapplicable phases as skipped.",
+    description: "Transition project to Phase 1-9 and optionally mark inapplicable phases as skipped. Enforces crew-reviewer PASS gate on active reviewerPhases unless bypassReviewGate=true.",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
       phase: PhaseNumberSchema,
-      skipPhases: external_exports.array(PhaseNumberSchema).optional()
+      skipPhases: external_exports.array(PhaseNumberSchema).optional(),
+      bypassReviewGate: external_exports.boolean().optional().describe("Explicitly bypass the crew-reviewer PASS phase gate (only when instructed by user).")
     }
   },
   async (args) => {
     const project = service.setPhase(args);
     return jsonResult(`Project transitioned to Phase ${project.currentPhase}.`, {
       currentPhase: project.currentPhase,
-      phaseStatus: project.phaseStatus
+      phaseStatus: project.phaseStatus,
+      phaseReviews: project.phaseReviews ?? {}
     });
+  }
+);
+server.registerTool(
+  "crew_record_review",
+  {
+    title: "Record Code Review Verdict",
+    description: "Record an adversarial crew-reviewer PASS or REJECT verdict for a lifecycle phase (and optional task), including tested edge cases, findings count, and ownerAgent for Atlas routing.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      phase: PhaseNumberSchema,
+      verdict: ReviewVerdictSchema,
+      summary: external_exports.string().min(1),
+      taskId: external_exports.string().optional(),
+      ownerAgent: external_exports.string().optional(),
+      findingsCount: external_exports.number().int().min(0).optional(),
+      edgeCasesTested: external_exports.array(external_exports.string()).optional(),
+      reviewerAgent: external_exports.string().optional()
+    }
+  },
+  async (args) => {
+    const res = service.recordReviewVerdict(args);
+    const msg = res.review.verdict === "PASS" ? `Phase ${res.review.phase} Review PASSED (attempt #${res.review.attempts}): ${res.review.summary}` : `Phase ${res.review.phase} Review REJECTED (attempt #${res.review.attempts}${res.review.ownerAgent ? `, route -> ${res.review.ownerAgent}` : ""}${res.escalatedToUser ? ", ESCALATED TO USER" : ""}): ${res.review.summary}`;
+    return jsonResult(msg, res);
   }
 );
 server.registerTool(
@@ -26209,6 +26341,7 @@ server.registerTool(
       progressPercent: external_exports.number().min(0).max(100).optional(),
       resultSummary: external_exports.string().optional(),
       error: external_exports.string().optional(),
+      reviewVerdict: ReviewVerdictSchema.optional(),
       conversationId: external_exports.string().optional(),
       estimatedContextPercent: external_exports.number().min(0).max(100).optional()
     }

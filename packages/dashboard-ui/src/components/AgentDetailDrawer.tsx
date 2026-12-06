@@ -282,7 +282,17 @@ export const AgentDetailDrawer: React.FC<Props> = ({
                           <div style={{ color: 'var(--danger)', fontSize: 11 }}>{t.lastError}</div>
                         )}
                       </div>
-                      <span className={`badge ${t.status}`}>{t.status}</span>
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexShrink: 0 }}>
+                        {t.reviewVerdict && (
+                          <span
+                            className={`badge ${t.reviewVerdict === 'PASS' ? 'review-pass' : 'review-reject'}`}
+                          >
+                            {t.reviewVerdict}
+                            {t.reviewAttempts && t.reviewAttempts > 1 ? ` #${t.reviewAttempts}` : ''}
+                          </span>
+                        )}
+                        <span className={`badge ${t.status}`}>{t.status}</span>
+                      </div>
                     </div>
                   );
                 })}
