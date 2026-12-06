@@ -80,7 +80,26 @@ test('Per-task dynamic model router maps trivial/standard/complex/critical tasks
   assert.equal(critRec.modelTierKey, 'user_selected');
   assert.equal(critRec.recommendedModel, 'inherit');
 
-  // 4. Independent User Preference Lock ('user_selected') -> forces 'inherit' even on trivial/standard tasks
+  // 4. Adversarial Code Reviewer phase-gate task -> critical & pinned to User Selected model ('inherit')
+  const reviewerComp = classifyTaskComplexity({
+    phase: 6,
+    priority: 'medium',
+    assignedAgent: 'crew-reviewer',
+    title: 'Phase 6 adversarial batch review',
+    description: 'Verify spec compliance, async/null/race bugs, and 3 edge-case break attempts',
+    deliverables: ['review-report'],
+  });
+  assert.equal(reviewerComp, 'critical');
+  const reviewerRec = recommendModelForTask({
+    complexity: reviewerComp,
+    assignedAgent: 'crew-reviewer',
+    phase: 6,
+    config: balanced,
+  });
+  assert.equal(reviewerRec.modelTierKey, 'user_selected');
+  assert.equal(reviewerRec.recommendedModel, 'inherit');
+
+  // 5. Independent User Preference Lock ('user_selected') -> forces 'inherit' even on trivial/standard tasks
   const lockedConfig = { ...balanced, modelRouting: 'user_selected' as const };
   const lockedStdRec = recommendModelForTask({
     complexity: 'standard',

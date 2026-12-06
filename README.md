@@ -4,7 +4,7 @@
 
 # Helion Crew
 
-**A Token-Lean, 10-Agent AI Software Development Crew Plugin for Google Antigravity**
+**A Token-Lean, 11-Agent AI Software Development Crew Plugin for Google Antigravity**
 
 [![Version](https://img.shields.io/badge/version-2.2.0-087BFF?style=for-the-badge)](https://github.com/bimanthaperera-lab/Helion-Crew/blob/main/plugin.json)
 [![CI](https://img.shields.io/github/actions/workflow/status/bimanthaperera-lab/Helion-Crew/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/bimanthaperera-lab/Helion-Crew/actions/workflows/ci.yml)
@@ -19,13 +19,13 @@
 ![Vite](https://img.shields.io/badge/Vite-SingleFile-646CFF?style=flat-square&logo=vite&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![MCP Tools](https://img.shields.io/badge/MCP_Tools-56_Verified-087BFF?style=flat-square)
-![Core Agents](https://img.shields.io/badge/Core_Agents-10_Isolated-8B5CF6?style=flat-square)
+![Core Agents](https://img.shields.io/badge/Core_Agents-11_Isolated-8B5CF6?style=flat-square)
 ![Tests](https://img.shields.io/badge/Tests-26%2F26_Passing-10B981?style=flat-square)
 
 <p>
   <a href="#-screenshots">Screenshots</a> •
   <a href="#-architecture-overview">Architecture</a> •
-  <a href="#-10-core-specialist-agents">Agents</a> •
+  <a href="#-11-core-specialist-agents">Agents</a> •
   <a href="#-key-features">Features</a> •
   <a href="#-installation">Installation</a> •
   <a href="#-quick-start">Quick Start</a> •
@@ -50,7 +50,7 @@
 
 | Capability | What It Solves |
 | :--- | :--- |
-| **10 Isolated Specialist Agents** | Keeps each specialist's context window clean and focused instead of cramming requirements, DB schemas, UI, API, QA, and security into one bloated chat. |
+| **11 Isolated Specialist Agents** | Keeps each specialist's context window clean and focused — with dedicated **Spec-First / Parallel QA (`crew-tester`)** and an adversarial **Phase-Gate Code Reviewer (`crew-reviewer`)** enforcing `PASS`/`REJECT` line-level gating before advancing. |
 | **Token Optimizer & Nov 2026 Model Routing** | Cuts per-turn overhead up to ~55% via non-destructive skill slimming (`<=3 KB`), stack auto-pruning, compact MCP replies, and adaptive **Gemini 4 Hydrogen** / **Neon / Carbon / Claude 5.5** routing. |
 | **Essentials-First MCP App Dashboard** | Single-file React UI embedded natively in Antigravity's Side Pane & Left Sidebar with **4 switchable themes**, **Project-Wise Agent Usage**, **Skills Manager**, and a dedicated **Settings (`⚙️`)** page. |
 | **GitHub Skill Manager & Security Scanner** | Safely imports & adapts open-source skills (including Claude Code `SKILL.md` repos) with automated RCE, secret-leak, and obfuscation scanning. |
@@ -63,8 +63,8 @@
 ### Dashboard Overview & 9-Phase Development Lifecycle
 ![Helion Crew Dashboard Overview — KPIs, Context Health, 5h Quota Guard & 9-Phase Lifecycle](docs/screenshots/01-dashboard-overview.jpg)
 
-### 10 Core Specialist Agents Roster
-![Helion Crew 10 Core Specialist Agents Roster](docs/screenshots/02-core-agents-roster.jpg)
+### 11 Core Specialist Agents Roster
+![Helion Crew 11 Core Specialist Agents Roster](docs/screenshots/02-core-agents-roster.jpg)
 
 ### Project-Wise Agent Usage & Cross-Project Matrix
 ![Helion Crew Project-Wise Agent Usage Breakdown](docs/screenshots/03-project-usage.jpg)
@@ -95,7 +95,7 @@
 ```mermaid
 flowchart TD
     User["User (Project Idea & Approvals)"] <--> Atlas["Atlas — Project Manager (atlas-orchestrator Skill)"]
-    Atlas -->|"invoke_subagent / send_message / run_workflow"| Agents["10 Core Specialist Agents (Isolated Context Windows)"]
+    Atlas -->|"invoke_subagent / send_message / run_workflow"| Agents["11 Core Specialist Agents (Isolated Context Windows)"]
     Atlas <-->|"MCP Stdio"| Server["TypeScript Orchestrator MCP Server (56 Tools)"]
     Agents <-->|"Tasks, Inbox, Notes, Skills"| Server
 
@@ -115,22 +115,23 @@ flowchart TD
 
 ---
 
-## 🤖 10 Core Specialist Agents
+## 🤖 11 Core Specialist Agents
 
 Every specialist runs in its **own isolated Antigravity subagent context window** (`agents/crew-*.md`) with explicit least-privilege native tool grants:
 
 | # | Agent ID | Specialist | Core Responsibilities |
 | :-: | :--- | :--- | :--- |
-| 1 | `crew-atlas` | **Atlas** — Project Manager | Phases 1–9 orchestration, dynamic team selection, DAG delegation, approval risk briefs, persistent memory/ADRs, and verified checkpoints. |
-| 2 | `crew-sherlock` | **Sherlock** — Requirements Analyst | Business analysis, market/domain research, MVP scoping, SRS (`docs/01-idea-brief.md`, `docs/02-requirements.md`), user stories, and acceptance criteria. |
-| 3 | `crew-architect` | **Architect** — System Architect | Tech stack selection, feasibility research, modular architecture, API contracts, Mermaid diagrams, conflict resolution, and DAG task planning. |
+| 1 | `crew-atlas` | **Atlas** — Project Manager | Phases 1–9 orchestration, dynamic team selection, Spec-first/parallel QA dispatch, `crew-reviewer` `REJECT`-to-owner routing, approval risk briefs, persistent memory/ADRs, and verified checkpoints. |
+| 2 | `crew-sherlock` | **Sherlock** — Requirements Analyst | Business analysis, market/domain research, MVP scoping, SRS (`docs/01-idea-brief.md`, `docs/02-requirements.md`), user stories, and testable acceptance criteria. |
+| 3 | `crew-architect` | **Architect** — System Architect | Tech stack selection, feasibility research, modular architecture, API contracts, Mermaid diagrams, conflict resolution, and test-first/review-gated DAG task planning. |
 | 4 | `crew-pixel` | **Pixel** — UI/UX & Prototype Designer | User flows, wireframes, WCAG AA accessibility, design tokens, dark/light themes, and clickable interactive prototypes. |
 | 5 | `crew-data` | **Data** — Database Engineer | Relational/document schemas, Mermaid ERDs, constraints, indexes, reversible migrations, seeds, repositories, and query tuning. |
 | 6 | `crew-api` | **API** — Backend Developer | REST/GraphQL/RPC APIs, validation, auth/RBAC, business logic, third-party API/webhook integrations, and backend tests. |
 | 7 | `crew-frontend` | **Frontend** — Frontend Developer | Accessible responsive web UI, components, state management, typed API clients, UI tests, and on-demand cross-platform mobile apps. |
-| 8 | `crew-tester` | **Tester** — QA & Debugging Engineer | Unit, integration, functional & E2E suites, root-cause debugging, surgical fixes with regression tests, and QA sign-off. |
-| 9 | `crew-security` | **Security** — Security Engineer | Threat modeling, OWASP & dependency audits, secret hygiene checks, diff-level code reviews, and performance bottleneck reviews. |
-| 10 | `crew-devops` | **DevOps** — DevOps Engineer | Git checkpoint hygiene, `.env.example` configs, Docker/Compose, CI/CD pipelines, infrastructure, and approval-gated production deploys. |
+| 8 | `crew-tester` | **Tester** — QA & Debugging Engineer | Spec-first/parallel unit & integration test authoring before/alongside coding, E2E suites, root-cause debugging, surgical fixes with regression tests, and QA sign-off. |
+| 9 | `crew-reviewer` | **Code Reviewer** — Adversarial Code Reviewer | Phase-by-phase adversarial review hunting missed Spec requirements, unhandled async/null/race bugs, security holes, over-engineering, 3 concrete edge-case break attempts, and strict `PASS`/`REJECT` gating with exact line numbers & fix instructions. |
+| 10 | `crew-security` | **Security** — Security Engineer | Threat modeling, OWASP & dependency audits, secret hygiene verification, and performance bottleneck reviews. |
+| 11 | `crew-devops` | **DevOps** — DevOps Engineer | Git checkpoint hygiene, `.env.example` configs, Docker/Compose, CI/CD pipelines, infrastructure, and approval-gated production deploys. |
 
 ### 5 Built-in On-Demand Specialist Skills
 Loaded progressively only when relevant (zero permanent context bloat):
@@ -245,14 +246,14 @@ npm run import:skills
 ├── plugin.json, mcp_config.json, hooks.json, assets/, agents/, skills/, rules/, dist/
 │                            # Self-contained root Marketplace & zero-build GitHub bundle
 ├── packages/
-│   ├── shared/              # Shared TypeScript types, Zod schemas, 10-agent catalog, Nov 2026 model tiers & safety rules
+│   ├── shared/              # Shared TypeScript types, Zod schemas, 11-agent catalog, Nov 2026 model tiers & safety rules
 │   ├── mcp-server/          # Stdio MCP server (56 tools), DAG, approvals, Token Optimizer, Skill Manager/Slimmer & hooks
 │   └── dashboard-ui/        # React + TypeScript single-file MCP App Dashboard, Settings Page & 4-theme CSS (Vite)
 ├── plugin-assets/           # Source plugin manifest, agents, skills, rules, hooks & SVG logo
 ├── scripts/
 │   ├── package-plugin.mjs   # Packages self-contained root Marketplace plugin bundle
 │   ├── install-plugin.mjs   # Deploys compiled bundle to ~/.gemini/config/plugins/ai-dev-crew
-│   ├── validate-plugin.mjs  # Strict validation of manifest, hooks, rules, 10 agents, 6 skills & dist
+│   ├── validate-plugin.mjs  # Strict validation of manifest, hooks, rules, 11 agents, 6 skills & dist
 │   ├── smoke-test-mcp.mjs   # End-to-end JSON-RPC Stdio MCP server verification (56 tools)
 │   ├── import-curated-skills.mjs  # Optional curated GitHub skills importer
 │   └── slim-installed-skills.mjs  # Non-destructively slims installed skills to <=3 KB
@@ -265,7 +266,7 @@ npm run import:skills
 npm run build                    # Build shared, MCP server, single-file Dashboard UI & root bundle
 npm run typecheck                # Strict TypeScript check across all 3 workspaces
 npm run test                     # Run all 26 unit & integration tests (4 shared + 22 mcp-server)
-npm run validate:plugin          # Validate manifest, hooks, rules, 10 agents, 6 skills & root bundle
+npm run validate:plugin          # Validate manifest, hooks, rules, 11 agents, 6 skills & root bundle
 node scripts/smoke-test-mcp.mjs  # Verify Stdio MCP server (56 tools) & dashboard HTML resource
 npm run install:plugin           # Deploy built bundle to ~/.gemini/config/plugins/ai-dev-crew
 ```

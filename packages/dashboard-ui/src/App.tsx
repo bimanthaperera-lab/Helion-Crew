@@ -929,7 +929,7 @@ export const AppRoot: React.FC = () => {
             <div className="brand-sub">
               {project
                 ? `${project.name} (${project.projectType}) — Phase ${project.currentPhase} of 9`
-                : '10 core specialists + on-demand skills · Ready for a project'}
+                : '11 core specialists + on-demand skills · Ready for a project'}
             </div>
           </div>
         </div>

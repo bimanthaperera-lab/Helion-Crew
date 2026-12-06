@@ -60,6 +60,9 @@ export function classifyTaskComplexity(params: {
   if (agent === 'crew-security' && (params.phase === 3 || params.phase === 7 || params.phase === 8)) {
     return 'critical';
   }
+  if (agent === 'crew-reviewer') {
+    return 'critical';
+  }
   if (agent === 'crew-architect' && params.phase === 3) {
     return 'critical';
   }
@@ -137,7 +140,8 @@ export function recommendModelForTask(params: {
     if (
       params.config.mode === 'economy' &&
       agent !== 'crew-architect' &&
-      agent !== 'crew-security'
+      agent !== 'crew-security' &&
+      agent !== 'crew-reviewer'
     ) {
       const tier = ANTIGRAVITY_MODEL_TIERS.hydrogen;
       return {

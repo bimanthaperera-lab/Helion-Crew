@@ -64,7 +64,7 @@ server.registerResource(
   APP_URI,
   {
     title: 'Helion Crew Dashboard',
-    description: 'Interactive monitoring dashboard, 10-core-agent roster, approval queue, and 5-hour quota guard.',
+    description: 'Interactive monitoring dashboard, 11-core-agent roster, approval queue, and 5-hour quota guard.',
     mimeType: 'text/html;profile=mcp-app',
     _meta: {
       ui: {

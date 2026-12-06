@@ -1,37 +1,50 @@
 """
-Helion Crew — Phase 7 Parallel QA, Security & Code Audit Workflow (Token-Optimized).
-Invoke via `run_workflow(ScriptPath=..., Args={"scope": "...", "include_performance": True, "tester_model": "flash", "security_model": "inherit"})`.
+Helion Crew — Phase 7 Parallel QA, Adversarial Code Review & Security Audit Workflow (Token-Optimized).
+Invoke via `run_workflow(ScriptPath=..., Args={"scope": "...", "include_performance": True, "tester_model": "flash", "reviewer_model": "inherit", "security_model": "inherit"})`.
 """
 
 scope = args.get("scope", "entire workspace")
 include_performance = args.get("include_performance", True)
 tester_model = args.get("tester_model", "inherit")
+reviewer_model = args.get("reviewer_model", "inherit")
 security_model = args.get("security_model", "inherit")
 
 REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
         "reviewer": {"type": "string"},
+        "verdict": {"type": "string", "enum": ["PASS", "REJECT"]},
         "passed": {"type": "boolean"},
+        "ownerAgent": {"type": "string"},
+        "edgeCasesTested": {"type": "array", "items": {"type": "string"}},
         "criticalIssues": {"type": "array", "items": {"type": "string"}},
         "warnings": {"type": "array", "items": {"type": "string"}},
         "summary": {"type": "string"},
     },
-    "required": ["reviewer", "passed", "criticalIssues", "warnings", "summary"],
+    "required": ["reviewer", "verdict", "passed", "criticalIssues", "warnings", "summary"],
 }
 
+reviewer_mission = (
+    "Adversarial Code Review: hunt for missed Spec requirements, unhandled async/null/race bugs, "
+    "security holes (SQL/NoSQL injection, hardcoded secrets, missing auth checks), and over-engineering. "
+    "Invent 3 concrete edge cases and try to break the code. Return PASS ONLY if zero issues exist; "
+    "otherwise return REJECT with exact filePath#Lstart-Lend line numbers, ownerAgent, and exact fix instructions."
+)
+
 security_mission = (
-    "Security Audit, Diff Code Review, and Performance Check (load performance-auditing only if needed)"
+    "Security Vulnerability Audit (OWASP, dependencies, secret hygiene) and Performance Check "
+    "(load performance-auditing only if needed)"
     if include_performance
-    else "Security Vulnerability Audit and Diff Code Quality Review"
+    else "Security Vulnerability Audit (OWASP, dependencies, secret hygiene)"
 )
 
 reviewers = [
-    ("crew-tester", "QA Functional, Integration & Regression Suite Verification", tester_model),
+    ("crew-tester", "QA Unit, Integration, Functional & E2E Regression Suite Verification", tester_model),
+    ("crew-reviewer", reviewer_mission, reviewer_model),
     ("crew-security", security_mission, security_model),
 ]
 
-phase("Phase 7 - Parallel Testing & Security Review")
+phase("Phase 7 - Parallel Testing, Adversarial Code Review & Security Audit")
 log(f"Running {len(reviewers)} isolated review agents across: {scope}")
 
 reports = await parallel(
@@ -39,8 +52,8 @@ reports = await parallel(
     lambda item: agent(
         prompt=(
             f"Scope: {scope}\nMission: {item[1]}\n\n"
-            "Inspect relevant files/diffs, run test/audit commands, save brief notes via "
-            "`crew_save_note`, and return a concise JSON report (<=160 words)."
+            "Inspect relevant Spec docs, files, and diffs; verify exact line numbers; run test/audit commands; "
+            "save brief notes via `crew_save_note`; and return a concise JSON report (<=180 words)."
         ),
         schema=REVIEW_SCHEMA,
         type_name=item[0],
@@ -50,8 +63,8 @@ reports = await parallel(
     ),
 )
 
-all_passed = all(r["passed"] for r in reports)
+all_passed = all(r["passed"] and r["verdict"] == "PASS" for r in reports)
 for r in reports:
-    log(f"[{r['reviewer']}] passed={r['passed']} critical={len(r['criticalIssues'])} warnings={len(r['warnings'])}")
+    log(f"[{r['reviewer']}] verdict={r['verdict']} passed={r['passed']} critical={len(r['criticalIssues'])} warnings={len(r['warnings'])}")
 
 print({"allPassed": all_passed, "reports": reports})

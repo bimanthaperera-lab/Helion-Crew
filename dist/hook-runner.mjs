@@ -106,7 +106,18 @@ var AGENT_CATALOG = [
     tools: ["read_file", "edit_file", "write_file", "run_command", "manage_task"],
     defaultPhases: [6, 7],
     onDemandSkills: [],
-    summary: "Unit, integration, functional & E2E testing, deterministic root-cause debugging, surgical bug fixes with regression tests, and QA coordination."
+    summary: "Spec-first/parallel unit & integration test authoring before/alongside coding, E2E suites, deterministic root-cause debugging, surgical fixes, and regression tests."
+  },
+  {
+    id: "crew-reviewer",
+    name: "Code Reviewer",
+    role: "Adversarial Code Reviewer",
+    team: "quality_ops",
+    teamLabel: TEAM_LABELS.quality_ops,
+    tools: ["read_file", "run_command"],
+    defaultPhases: [3, 4, 5, 6, 7, 8],
+    onDemandSkills: ["performance-auditing"],
+    summary: "Phase-by-phase adversarial code review hunting spec gaps, unhandled async/null/race bugs, security holes, over-engineering, 3-edge-case break tests, and strict PASS/REJECT gating with exact line numbers and fix instructions."
   },
   {
     id: "crew-security",
@@ -117,7 +128,7 @@ var AGENT_CATALOG = [
     tools: ["read_file", "search_web", "run_command"],
     defaultPhases: [3, 7, 8],
     onDemandSkills: ["performance-auditing", "third-party-integrations"],
-    summary: "Threat modeling, vulnerability & dependency reviews, secret hygiene audits, diff-level code reviews, and performance reviews."
+    summary: "Threat modeling, OWASP/dependency/supply-chain vulnerability audits, secret hygiene verification, and performance reviews."
   },
   {
     id: "crew-devops",

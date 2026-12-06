@@ -132,7 +132,19 @@ export const AGENT_CATALOG: readonly AgentDefinition[] = [
     defaultPhases: [6, 7],
     onDemandSkills: [],
     summary:
-      'Unit, integration, functional & E2E testing, deterministic root-cause debugging, surgical bug fixes with regression tests, and QA coordination.',
+      'Spec-first/parallel unit & integration test authoring before/alongside coding, E2E suites, deterministic root-cause debugging, surgical fixes, and regression tests.',
+  },
+  {
+    id: 'crew-reviewer',
+    name: 'Code Reviewer',
+    role: 'Adversarial Code Reviewer',
+    team: 'quality_ops',
+    teamLabel: TEAM_LABELS.quality_ops,
+    tools: ['read_file', 'run_command'],
+    defaultPhases: [3, 4, 5, 6, 7, 8],
+    onDemandSkills: ['performance-auditing'],
+    summary:
+      'Phase-by-phase adversarial code review hunting spec gaps, unhandled async/null/race bugs, security holes, over-engineering, 3-edge-case break tests, and strict PASS/REJECT gating with exact line numbers and fix instructions.',
   },
   {
     id: 'crew-security',
@@ -144,7 +156,7 @@ export const AGENT_CATALOG: readonly AgentDefinition[] = [
     defaultPhases: [3, 7, 8],
     onDemandSkills: ['performance-auditing', 'third-party-integrations'],
     summary:
-      'Threat modeling, vulnerability & dependency reviews, secret hygiene audits, diff-level code reviews, and performance reviews.',
+      'Threat modeling, OWASP/dependency/supply-chain vulnerability audits, secret hygiene verification, and performance reviews.',
   },
   {
     id: 'crew-devops',
@@ -161,7 +173,7 @@ export const AGENT_CATALOG: readonly AgentDefinition[] = [
 ] as const;
 
 /**
- * Maps retired v1 (24-agent) IDs to their consolidated v2 (10-core-agent) successors
+ * Maps retired v1 (24-agent) IDs to their consolidated v2 (11-core-agent) successors
  * so existing workspace checkpoints, tasks, and skill assignments stay 100% compatible.
  */
 export const LEGACY_AGENT_ALIAS_MAP: Record<string, string> = {
@@ -174,6 +186,7 @@ export const LEGACY_AGENT_ALIAS_MAP: Record<string, string> = {
   'crew-mobile': 'crew-frontend',
   'crew-integrator': 'crew-api',
   'crew-debugger': 'crew-tester',
+  'crew-code-reviewer': 'crew-reviewer',
   'crew-auditor': 'crew-security',
   'crew-performance': 'crew-security',
   'crew-researcher': 'crew-sherlock',

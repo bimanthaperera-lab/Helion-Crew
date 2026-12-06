@@ -11,15 +11,18 @@ import {
 } from '../index.js';
 
 describe('shared catalog and safety rules', () => {
-  it('registers exactly 10 unique core agents and resolves legacy 24-agent aliases', () => {
-    assert.equal(AGENT_CATALOG.length, 10);
+  it('registers exactly 11 unique core agents and resolves legacy 24-agent aliases', () => {
+    assert.equal(AGENT_CATALOG.length, 11);
     const ids = new Set(AGENT_CATALOG.map((a) => a.id));
-    assert.equal(ids.size, 10);
+    assert.equal(ids.size, 11);
+    assert.ok(ids.has('crew-reviewer'));
     const teams = new Set(AGENT_CATALOG.map((a) => a.team));
     assert.equal(teams.size, 4);
     assert.equal(LIFECYCLE_PHASES.length, 9);
 
     assert.equal(resolveAgentId('crew-debugger'), 'crew-tester');
+    assert.equal(resolveAgentId('crew-code-reviewer'), 'crew-reviewer');
+    assert.equal(resolveAgentId('crew-reviewer'), 'crew-reviewer');
     assert.equal(resolveAgentId('crew-mobile'), 'crew-frontend');
     assert.equal(resolveAgentId('crew-memory'), 'crew-atlas');
     assert.equal(resolveAgentId('crew-auditor'), 'crew-security');

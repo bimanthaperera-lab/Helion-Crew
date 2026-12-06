@@ -3,7 +3,7 @@
   "version": "2.2.0",
   "private": true,
   "type": "module",
-  "description": "Helion Crew — 10-core-agent Google Antigravity plugin with MCP orchestration, project-wise agent usage dashboard, GitHub skill manager, approval gates, isolated agent contexts, and 5-hour quota safe-stop.",
+  "description": "Helion Crew — 11-core-agent Google Antigravity plugin with adversarial phase-gate Code Reviewer, spec-first parallel QA testing, MCP orchestration, project-wise agent usage dashboard, GitHub skill manager, approval gates, isolated agent contexts, and 5-hour quota safe-stop.",
   "workspaces": [
     "packages/shared",
     "packages/mcp-server",

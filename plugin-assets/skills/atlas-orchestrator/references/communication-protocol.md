@@ -1,15 +1,31 @@
 # Inter-Agent Communication, Verification & Conflict Resolution
 
 ## Hub-and-Spoke Message Bus
-All 10 core agents run in isolated context windows and report back to Atlas. Cross-agent collaboration works through:
+All 11 core agents run in isolated context windows and report back to Atlas. Cross-agent collaboration works through:
 1. **Persistent Bus (`crew_post_message` / `crew_read_inbox`)**: Specialists post structured `handoff`, `question`, `blocker`, `review`, or `resolution` messages stored in `.ai-dev-crew/messages.jsonl` and visible in the Dashboard.
-2. **Active Routing (`send_message`)**: When Agent A posts a question or contract change affecting Agent B, Atlas forwards the concise payload to Agent B (or seeds it into Agent B's fresh context).
+2. **Active Routing (`send_message`)**: When Agent A posts a question, test suite handoff, review rejection, or contract change affecting Agent B, Atlas forwards the concise payload to Agent B (or seeds it into Agent B's fresh context).
+
+## Spec-First / Parallel QA Handoff Protocol
+Before (or in parallel with) every Coder implementation task (`crew-data`, `crew-api`, `crew-frontend`, `crew-devops`):
+1. Atlas dispatches `crew-tester` with Spec pointers (`docs/02-requirements.md`, `docs/03-architecture.md`, acceptance criteria) to write Unit & Integration tests first or concurrently.
+2. `crew-tester` posts test file pointers (`path#Lstart-Lend`) via `crew_post_message(kind="handoff")` to Atlas and the owning Coder agent.
+3. The Coder agent implements against those tests and verifies they pass **without weakening assertions** before handing off to `crew-reviewer`.
+
+## Adversarial Code Review Gate (`PASS` / `REJECT` → Transfer Loop)
+At every phase gate (Phases 3–8) and after every Phase 6 implementation batch:
+1. Atlas invokes `crew-reviewer` (read-only) with Spec pointers and changed file/diff paths.
+2. `crew-reviewer` audits Spec compliance, async/null/race bugs, security holes, over-engineering, and executes **3 concrete edge-case break attempts**.
+3. If **`PASS`** (zero issues): Atlas marks the gate passed and advances.
+4. If **`REJECT`** (any issue, however small):
+   - `crew-reviewer` posts `crew_post_message(kind="review")` (or `blocker`) containing `ownerAgent`, exact `filePath#Lstart-Lend` line numbers, edge-case break proof, and exact fix instructions.
+   - Atlas immediately transfers the rejection back to `ownerAgent` via `crew_reassign_task` / `invoke_subagent` (never lets `crew-reviewer` edit code directly and never advances the phase).
+   - Once `ownerAgent` fixes every cited line and re-runs tests, Atlas re-invokes `crew-reviewer` until **`PASS`**.
 
 ## Deliverable Verification Checklist
 Before marking any task `completed` via `crew_update_task`:
 - Confirm declared deliverable files exist and are non-empty.
 - Confirm every acceptance criterion is satisfied.
-- For code tasks: confirm build/lint/test commands ran and succeeded.
+- For code tasks: confirm `crew-tester`'s Spec-based unit/integration tests ran and succeeded AND `crew-reviewer` returned **`PASS`**.
 - Confirm the specialist saved its working note (`crew_save_note`).
 
 ## Conflict Resolution Protocol

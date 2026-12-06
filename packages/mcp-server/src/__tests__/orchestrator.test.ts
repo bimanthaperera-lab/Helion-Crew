@@ -32,7 +32,7 @@ describe('OrchestratorService integration', () => {
       projectType: 'fullstack-web',
     });
     assert.equal(project.currentPhase, 1);
-    assert.equal(Object.keys(project.agents).length, 10);
+    assert.equal(Object.keys(project.agents).length, 11);
 
     const updated = service.selectTeam({
       workspacePath: workspaceDir,

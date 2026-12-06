@@ -2,7 +2,7 @@
   "name": "helion-crew",
   "displayName": "Helion Crew",
   "version": "2.2.0",
-  "description": "Helion Crew — 10-core-agent AI software development crew with 9-phase lifecycle orchestration, project-wise agent usage analytics, GitHub skill manager, interactive dashboard, strict approval gates, and 5-hour quota guard.",
+  "description": "Helion Crew — 11-core-agent AI software development crew with adversarial phase-gate Code Reviewer, spec-first parallel QA testing, 9-phase lifecycle orchestration, project-wise agent usage analytics, GitHub skill manager, interactive dashboard, strict approval gates, and 5-hour quota guard.",
   "author": {
     "name": "Bimantha Perera",
     "url": "https://github.com/bimanthaperera-lab"
