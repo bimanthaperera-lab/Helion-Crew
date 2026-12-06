@@ -26,9 +26,10 @@ REVIEW_SCHEMA = {
 
 reviewer_mission = (
     "Adversarial Code Review: hunt for missed Spec requirements, unhandled async/null/race bugs, "
-    "security holes (SQL/NoSQL injection, hardcoded secrets, missing auth checks), and over-engineering. "
-    "Invent 3 concrete edge cases and try to break the code. Return PASS ONLY if zero issues exist; "
-    "otherwise return REJECT with exact filePath#Lstart-Lend line numbers, ownerAgent, and exact fix instructions."
+    "security holes (SQL/NoSQL injection, hardcoded secrets, missing auth checks), and structural over-engineering. "
+    "Invent 3 concrete edge cases and try to break the code. Reject ONLY for real defects (never subjective "
+    "formatting/naming nitpicks). Return PASS ONLY if zero real defects exist; otherwise return REJECT with "
+    "exact filePath#Lstart-Lend line numbers, ownerAgent, and exact fix instructions."
 )
 
 security_mission = (

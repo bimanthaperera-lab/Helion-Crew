@@ -12,14 +12,14 @@ Before (or in parallel with) every Coder implementation task (`crew-data`, `crew
 3. The Coder agent implements against those tests and verifies they pass **without weakening assertions** before handing off to `crew-reviewer`.
 
 ## Adversarial Code Review Gate (`PASS` / `REJECT` → Transfer Loop)
-At every phase gate (Phases 3–8) and after every Phase 6 implementation batch:
+At each active gate in `fastTrack.reviewerPhases` (`economy`/small projects: Phases 6–7; full `balanced`/`max_quality`: Phases 3–8 + every Phase 6 batch):
 1. Atlas invokes `crew-reviewer` (read-only) with Spec pointers and changed file/diff paths.
-2. `crew-reviewer` audits Spec compliance, async/null/race bugs, security holes, over-engineering, and executes **3 concrete edge-case break attempts**.
-3. If **`PASS`** (zero issues): Atlas marks the gate passed and advances.
-4. If **`REJECT`** (any issue, however small):
+2. `crew-reviewer` audits Spec compliance, async/null/race bugs, security holes, structural over-engineering, and executes **3 concrete edge-case break attempts** (never rejecting for subjective formatting/naming nitpicks).
+3. If **`PASS`** (zero real defects): Atlas marks the gate passed and advances.
+4. If **`REJECT`** (any real defect):
    - `crew-reviewer` posts `crew_post_message(kind="review")` (or `blocker`) containing `ownerAgent`, exact `filePath#Lstart-Lend` line numbers, edge-case break proof, and exact fix instructions.
    - Atlas immediately transfers the rejection back to `ownerAgent` via `crew_reassign_task` / `invoke_subagent` (never lets `crew-reviewer` edit code directly and never advances the phase).
-   - Once `ownerAgent` fixes every cited line and re-runs tests, Atlas re-invokes `crew-reviewer` until **`PASS`**.
+   - Once `ownerAgent` fixes every cited line and re-runs tests, Atlas re-invokes `crew-reviewer` until **`PASS`** (escalating to the user if `maxRetries` is reached).
 
 ## Deliverable Verification Checklist
 Before marking any task `completed` via `crew_update_task`:

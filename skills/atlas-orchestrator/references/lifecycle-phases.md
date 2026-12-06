@@ -3,7 +3,7 @@
 Execute phases sequentially while running independent specialist tasks in parallel within each phase.
 **Standing Quality Gates across Phases**:
 - **Spec-First / Parallel QA**: In Phase 5 & Phase 6, `crew-tester` authors Spec-based Unit & Integration tests **before or in parallel with** every Coder task (`crew-data`, `crew-api`, `crew-frontend`, `crew-devops`).
-- **Phase-by-Phase Adversarial Review (`crew-reviewer`)**: Run `crew-reviewer` at every phase gate (Phases 3–8) and after every Phase 6 implementation batch. Advance ONLY on **`PASS`**; on **`REJECT`**, Atlas transfers exact line numbers (`path#Lstart-Lend`), 3 edge-case findings, and fix instructions back to the owning agent and re-reviews until **`PASS`**.
+- **Phase-by-Phase Adversarial Review (`crew-reviewer`)**: Follow `fastTrack.reviewerPhases`: in **`economy`** mode or small projects (`<=6` active agents), run `crew-reviewer` at **Phases 6–7 code/QA gates** to save quota; in full **`balanced`** / **`max_quality`** builds, run at **every phase gate (Phases 3–8)** and after every Phase 6 batch. Reject ONLY on real defects (no formatting/naming nitpicks). Advance ONLY on **`PASS`**; on **`REJECT`**, Atlas transfers exact line numbers (`path#Lstart-Lend`), 3 edge-case findings, and fix instructions back to the owning agent and re-reviews until **`PASS`**.
 
 ## Phase 1 — Idea Analysis
 - **Agents**: `crew-atlas`, `crew-sherlock`.

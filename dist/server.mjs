@@ -24744,11 +24744,22 @@ function recommendModelForTask(params) {
   };
 }
 function getFastTrackPhasePlan(params) {
+  const fullReviewerPhases = [3, 4, 5, 6, 7, 8];
+  const codeOnlyReviewerPhases = [6, 7];
   if (!params.config.mergeLightweightPhases || params.config.mode === "max_quality") {
     return {
       mergePhase1And2: false,
       mergePhase8And9: false,
-      summary: "Full 9-phase separation active (no phase merging)."
+      reviewerPhases: fullReviewerPhases,
+      summary: "Full 9-phase separation active (no phase merging); crew-reviewer runs across Phases 3\u20138."
+    };
+  }
+  if (params.config.mode === "economy") {
+    return {
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: codeOnlyReviewerPhases,
+      summary: "Economy Fast-Track active: merge Phase 1+2 and Phase 8+9; scope crew-reviewer to Phases 6\u20137 code/QA gates to save quota."
     };
   }
   const isMassiveEnterprise = params.config.mode === "balanced" && params.activeAgentsCount >= 9 && /enterprise|distributed|microservices/i.test(params.projectType);
@@ -24756,13 +24767,16 @@ function getFastTrackPhasePlan(params) {
     return {
       mergePhase1And2: false,
       mergePhase8And9: true,
-      summary: "Large scope: keep P1 & P2 separate; merge P8 + P9 into one DevOps/Docs pass."
+      reviewerPhases: fullReviewerPhases,
+      summary: "Large scope: keep P1 & P2 separate, merge P8 + P9; crew-reviewer runs across Phases 3\u20138."
     };
   }
+  const isSmallProject = params.activeAgentsCount <= 6;
   return {
     mergePhase1And2: true,
     mergePhase8And9: true,
-    summary: "Fast-Track active: combine Phase 1+2 in a single Sherlock pass and Phase 8+9 in a single DevOps/Docs pass."
+    reviewerPhases: isSmallProject ? codeOnlyReviewerPhases : fullReviewerPhases,
+    summary: isSmallProject ? "Small-project Fast-Track: combine P1+P2 & P8+P9; scope crew-reviewer to Phases 6\u20137 code/QA gates." : "Fast-Track active: combine Phase 1+2 in a single Sherlock pass and Phase 8+9 in a single DevOps/Docs pass; crew-reviewer runs across Phases 3\u20138."
   };
 }
 function measurePluginStaticBytes(pluginRoot2) {

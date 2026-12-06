@@ -8,6 +8,7 @@ import {
   buildModelToolResult,
   buildUiToolResult,
   classifyTaskComplexity,
+  getFastTrackPhasePlan,
   recommendModelForTask,
 } from '../engine/token-optimizer.js';
 import { SkillManager } from '../skills/skill-manager.js';
@@ -328,4 +329,38 @@ test('Compact MCP modelResult omits structuredContent unless verbose=true while 
 
   const ui = buildUiToolResult('Snapshot loaded', payload);
   assert.deepEqual(ui.structuredContent, payload);
+});
+
+test('getFastTrackPhasePlan scopes crew-reviewer to Phases 6-7 on economy/small projects and Phases 3-8 on full/max_quality builds', () => {
+  const economy = createTokenOptimizationPreset('economy');
+  const balanced = createTokenOptimizationPreset('balanced');
+  const maxQuality = createTokenOptimizationPreset('max_quality');
+
+  const econPlan = getFastTrackPhasePlan({
+    projectType: 'fullstack-web',
+    activeAgentsCount: 11,
+    config: economy,
+  });
+  assert.deepEqual(econPlan.reviewerPhases, [6, 7]);
+
+  const smallBalancedPlan = getFastTrackPhasePlan({
+    projectType: 'cli-tool',
+    activeAgentsCount: 6,
+    config: balanced,
+  });
+  assert.deepEqual(smallBalancedPlan.reviewerPhases, [6, 7]);
+
+  const fullBalancedPlan = getFastTrackPhasePlan({
+    projectType: 'fullstack-web',
+    activeAgentsCount: 10,
+    config: balanced,
+  });
+  assert.deepEqual(fullBalancedPlan.reviewerPhases, [3, 4, 5, 6, 7, 8]);
+
+  const maxPlan = getFastTrackPhasePlan({
+    projectType: 'cli-tool',
+    activeAgentsCount: 5,
+    config: maxQuality,
+  });
+  assert.deepEqual(maxPlan.reviewerPhases, [3, 4, 5, 6, 7, 8]);
 });
