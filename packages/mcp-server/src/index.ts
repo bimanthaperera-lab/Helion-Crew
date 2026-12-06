@@ -12,6 +12,7 @@ import {
   ModelRoutingPolicySchema,
   PermissionProfileSchema,
   PhaseNumberSchema,
+  ReviewVerdictSchema,
   TaskComplexitySchema,
   TaskPrioritySchema,
   TaskStatusSchema,
@@ -48,7 +49,7 @@ const service = new OrchestratorService(dataDir, pluginRoot);
 const server = new McpServer(
   {
     name: 'helion-crew',
-    version: '2.0.0',
+    version: '2.3.0',
   },
   {
     capabilities: {
@@ -190,11 +191,16 @@ server.registerTool(
   'crew_set_phase',
   {
     title: 'Set Project Lifecycle Phase',
-    description: 'Transition project to Phase 1-9 and optionally mark inapplicable phases as skipped.',
+    description:
+      'Transition project to Phase 1-9 and optionally mark inapplicable phases as skipped. Enforces crew-security adversarial PASS gate on active reviewerPhases unless bypassReviewGate=true.',
     inputSchema: {
       workspacePath: z.string().optional(),
       phase: PhaseNumberSchema,
       skipPhases: z.array(PhaseNumberSchema).optional(),
+      bypassReviewGate: z
+        .boolean()
+        .optional()
+        .describe('Explicitly bypass the crew-security PASS phase gate (only when instructed by user).'),
     },
   },
   async (args) => {
@@ -202,7 +208,36 @@ server.registerTool(
     return jsonResult(`Project transitioned to Phase ${project.currentPhase}.`, {
       currentPhase: project.currentPhase,
       phaseStatus: project.phaseStatus,
+      phaseReviews: project.phaseReviews ?? {},
     });
+  },
+);
+
+server.registerTool(
+  'crew_record_review',
+  {
+    title: 'Record Code Review Verdict',
+    description:
+      'Record an adversarial crew-security PASS or REJECT code review verdict for a lifecycle phase (and optional task), including tested edge cases, findings count, and ownerAgent for Atlas routing.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      phase: PhaseNumberSchema,
+      verdict: ReviewVerdictSchema,
+      summary: z.string().min(1),
+      taskId: z.string().optional(),
+      ownerAgent: z.string().optional(),
+      findingsCount: z.number().int().min(0).optional(),
+      edgeCasesTested: z.array(z.string()).optional(),
+      reviewerAgent: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const res = service.recordReviewVerdict(args);
+    const msg =
+      res.review.verdict === 'PASS'
+        ? `Phase ${res.review.phase} Review PASSED (attempt #${res.review.attempts}): ${res.review.summary}`
+        : `Phase ${res.review.phase} Review REJECTED (attempt #${res.review.attempts}${res.review.ownerAgent ? `, route -> ${res.review.ownerAgent}` : ''}${res.escalatedToUser ? ', ESCALATED TO USER' : ''}): ${res.review.summary}`;
+    return jsonResult(msg, res);
   },
 );
 
@@ -248,6 +283,7 @@ server.registerTool(
       progressPercent: z.number().min(0).max(100).optional(),
       resultSummary: z.string().optional(),
       error: z.string().optional(),
+      reviewVerdict: ReviewVerdictSchema.optional(),
       conversationId: z.string().optional(),
       estimatedContextPercent: z.number().min(0).max(100).optional(),
     },

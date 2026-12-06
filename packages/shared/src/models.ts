@@ -59,6 +59,22 @@ export type TaskPriority = z.infer<typeof TaskPrioritySchema>;
 export const TaskComplexitySchema = z.enum(['trivial', 'standard', 'complex', 'critical']);
 export type TaskComplexity = z.infer<typeof TaskComplexitySchema>;
 
+export const ReviewVerdictSchema = z.enum(['PASS', 'REJECT']);
+export type ReviewVerdict = z.infer<typeof ReviewVerdictSchema>;
+
+export const PhaseReviewRecordSchema = z.object({
+  phase: PhaseNumberSchema,
+  verdict: ReviewVerdictSchema,
+  reviewerAgent: z.string().default('crew-security'),
+  ownerAgent: z.string().nullable().default(null),
+  attempts: z.number().int().min(1).default(1),
+  findingsCount: z.number().int().min(0).default(0),
+  edgeCasesTested: z.array(z.string()).default([]),
+  summary: z.string(),
+  updatedAt: z.string(),
+});
+export type PhaseReviewRecord = z.infer<typeof PhaseReviewRecordSchema>;
+
 /**
  * Abstract runtime model tier keys accepted by Antigravity's `invoke_subagent`,
  * `run_workflow` (`agent(model=...)`), and custom `agents/*.md` frontmatter.
@@ -146,6 +162,8 @@ export const TaskSchema = z.object({
   maxRetries: z.number().int().min(1).default(2),
   lastError: z.string().nullable(),
   resultSummary: z.string().nullable(),
+  reviewVerdict: ReviewVerdictSchema.optional(),
+  reviewAttempts: z.number().int().min(0).optional(),
   reassignedFrom: z.array(z.string()),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -286,6 +304,7 @@ export const ProjectConfigSchema = z.object({
   workspacePath: z.string(),
   currentPhase: PhaseNumberSchema,
   phaseStatus: z.record(z.string(), z.enum(['pending', 'in_progress', 'completed', 'skipped'])),
+  phaseReviews: z.record(z.string(), PhaseReviewRecordSchema).optional(),
   status: z.enum(['active', 'waiting_approval', 'paused_context', 'paused_quota_5h', 'completed']),
   rolloverMode: ContextRolloverModeSchema.default('pause_and_prompt'),
   agents: z.record(z.string(), AgentStateSchema),

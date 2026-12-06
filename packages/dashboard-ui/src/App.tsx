@@ -1158,11 +1158,28 @@ export const AppRoot: React.FC = () => {
           <div className="phase-strip">
             {LIFECYCLE_PHASES.map((p) => {
               const st = project.phaseStatus[String(p.number)] ?? 'pending';
+              const rev = project.phaseReviews?.[String(p.number)];
               return (
-                <div key={p.number} className={`phase-pill ${st}`}>
+                <div
+                  key={p.number}
+                  className={`phase-pill ${st}${rev?.verdict === 'REJECT' ? ' review-rejected' : ''}`}
+                  title={
+                    rev
+                      ? `Code Review ${rev.verdict} (attempt #${rev.attempts}): ${rev.summary}`
+                      : undefined
+                  }
+                >
                   <div className="phase-pill-head">
                     <span className="phase-num">P{p.number}</span>
-                    {st === 'completed' ? (
+                    {rev ? (
+                      <span className={`phase-review-tag ${rev.verdict === 'PASS' ? 'pass' : 'reject'}`}>
+                        {rev.verdict === 'PASS'
+                          ? 'PASS'
+                          : rev.attempts > 1
+                            ? `REJECT #${rev.attempts}`
+                            : 'REJECT'}
+                      </span>
+                    ) : st === 'completed' ? (
                       <span className="phase-state-icon done">
                         <IconCheck size={12} strokeWidth={2.4} />
                       </span>

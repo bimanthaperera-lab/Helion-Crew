@@ -1,5 +1,5 @@
 """
-Helion Crew — Phase 7 Parallel QA, Security & Code Audit Workflow (Token-Optimized).
+Helion Crew — Phase 7 Parallel QA, Security & Adversarial Code Review Workflow (Token-Optimized).
 Invoke via `run_workflow(ScriptPath=..., Args={"scope": "...", "include_performance": True, "tester_model": "flash", "security_model": "inherit"})`.
 """
 
@@ -12,26 +12,39 @@ REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
         "reviewer": {"type": "string"},
+        "verdict": {"type": "string", "enum": ["PASS", "REJECT"]},
         "passed": {"type": "boolean"},
+        "ownerAgent": {"type": "string"},
+        "edgeCasesTested": {"type": "array", "items": {"type": "string"}},
         "criticalIssues": {"type": "array", "items": {"type": "string"}},
         "warnings": {"type": "array", "items": {"type": "string"}},
         "summary": {"type": "string"},
     },
-    "required": ["reviewer", "passed", "criticalIssues", "warnings", "summary"],
+    "required": ["reviewer", "verdict", "passed", "criticalIssues", "warnings", "summary"],
 }
 
-security_mission = (
-    "Security Audit, Diff Code Review, and Performance Check (load performance-auditing only if needed)"
+perf_clause = (
+    " Also run a performance check (load performance-auditing only if needed)."
     if include_performance
-    else "Security Vulnerability Audit and Diff Code Quality Review"
+    else ""
+)
+
+security_review_mission = (
+    "Security Audit & Adversarial Code Review: FIRST run `git diff -- '*test*' '*spec*' '*__tests__*'` to verify "
+    "zero unauthorized test tampering or fake-green mocks; then audit OWASP/dependencies/secrets and hunt for "
+    "missed Spec/contract requirements, unhandled async/null/race bugs, security holes (SQL/NoSQL injection, "
+    "hardcoded secrets, missing auth checks), and structural over-engineering. Invent 3 concrete edge cases and "
+    "try to break the code. Reject ONLY for real defects (never subjective formatting/naming nitpicks). Record "
+    "verdict via `crew_record_review`; return PASS ONLY if zero real defects exist, otherwise REJECT with exact "
+    f"filePath#Lstart-Lend line numbers, ownerAgent, and fixes.{perf_clause}"
 )
 
 reviewers = [
-    ("crew-tester", "QA Functional, Integration & Regression Suite Verification", tester_model),
-    ("crew-security", security_mission, security_model),
+    ("crew-tester", "QA Unit, Integration, Functional & E2E Regression Suite Verification", tester_model),
+    ("crew-security", security_review_mission, security_model),
 ]
 
-phase("Phase 7 - Parallel Testing & Security Review")
+phase("Phase 7 - Parallel Testing, Security & Adversarial Code Review")
 log(f"Running {len(reviewers)} isolated review agents across: {scope}")
 
 reports = await parallel(
@@ -39,8 +52,8 @@ reports = await parallel(
     lambda item: agent(
         prompt=(
             f"Scope: {scope}\nMission: {item[1]}\n\n"
-            "Inspect relevant files/diffs, run test/audit commands, save brief notes via "
-            "`crew_save_note`, and return a concise JSON report (<=160 words)."
+            "Inspect relevant Spec docs, files, and diffs; verify exact line numbers; run test/audit commands; "
+            "save brief notes via `crew_save_note`; and return a concise JSON report (<=180 words)."
         ),
         schema=REVIEW_SCHEMA,
         type_name=item[0],
@@ -50,8 +63,8 @@ reports = await parallel(
     ),
 )
 
-all_passed = all(r["passed"] for r in reports)
+all_passed = all(r["passed"] and r["verdict"] == "PASS" for r in reports)
 for r in reports:
-    log(f"[{r['reviewer']}] passed={r['passed']} critical={len(r['criticalIssues'])} warnings={len(r['warnings'])}")
+    log(f"[{r['reviewer']}] verdict={r['verdict']} passed={r['passed']} critical={len(r['criticalIssues'])} warnings={len(r['warnings'])}")
 
 print({"allPassed": all_passed, "reports": reports})

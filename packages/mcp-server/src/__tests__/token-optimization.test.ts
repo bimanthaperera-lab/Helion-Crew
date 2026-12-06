@@ -8,6 +8,7 @@ import {
   buildModelToolResult,
   buildUiToolResult,
   classifyTaskComplexity,
+  getFastTrackPhasePlan,
   recommendModelForTask,
 } from '../engine/token-optimizer.js';
 import { SkillManager } from '../skills/skill-manager.js';
@@ -80,7 +81,26 @@ test('Per-task dynamic model router maps trivial/standard/complex/critical tasks
   assert.equal(critRec.modelTierKey, 'user_selected');
   assert.equal(critRec.recommendedModel, 'inherit');
 
-  // 4. Independent User Preference Lock ('user_selected') -> forces 'inherit' even on trivial/standard tasks
+  // 4. Adversarial Security/Code Review phase-gate task -> critical & pinned to User Selected model ('inherit')
+  const reviewerComp = classifyTaskComplexity({
+    phase: 6,
+    priority: 'medium',
+    assignedAgent: 'crew-security',
+    title: 'Phase 6 adversarial batch review',
+    description: 'Verify spec compliance, async/null/race bugs, and 3 edge-case break attempts',
+    deliverables: ['review-report'],
+  });
+  assert.equal(reviewerComp, 'critical');
+  const reviewerRec = recommendModelForTask({
+    complexity: reviewerComp,
+    assignedAgent: 'crew-security',
+    phase: 6,
+    config: balanced,
+  });
+  assert.equal(reviewerRec.modelTierKey, 'user_selected');
+  assert.equal(reviewerRec.recommendedModel, 'inherit');
+
+  // 5. Independent User Preference Lock ('user_selected') -> forces 'inherit' even on trivial/standard tasks
   const lockedConfig = { ...balanced, modelRouting: 'user_selected' as const };
   const lockedStdRec = recommendModelForTask({
     complexity: 'standard',
@@ -309,4 +329,38 @@ test('Compact MCP modelResult omits structuredContent unless verbose=true while 
 
   const ui = buildUiToolResult('Snapshot loaded', payload);
   assert.deepEqual(ui.structuredContent, payload);
+});
+
+test('getFastTrackPhasePlan scopes crew-security review to Phases 6-7 on economy/small projects and Phases 3-8 on full/max_quality builds', () => {
+  const economy = createTokenOptimizationPreset('economy');
+  const balanced = createTokenOptimizationPreset('balanced');
+  const maxQuality = createTokenOptimizationPreset('max_quality');
+
+  const econPlan = getFastTrackPhasePlan({
+    projectType: 'fullstack-web',
+    activeAgentsCount: 10,
+    config: economy,
+  });
+  assert.deepEqual(econPlan.reviewerPhases, [6, 7]);
+
+  const smallBalancedPlan = getFastTrackPhasePlan({
+    projectType: 'cli-tool',
+    activeAgentsCount: 6,
+    config: balanced,
+  });
+  assert.deepEqual(smallBalancedPlan.reviewerPhases, [6, 7]);
+
+  const fullBalancedPlan = getFastTrackPhasePlan({
+    projectType: 'fullstack-web',
+    activeAgentsCount: 10,
+    config: balanced,
+  });
+  assert.deepEqual(fullBalancedPlan.reviewerPhases, [3, 4, 5, 6, 7, 8]);
+
+  const maxPlan = getFastTrackPhasePlan({
+    projectType: 'cli-tool',
+    activeAgentsCount: 5,
+    config: maxQuality,
+  });
+  assert.deepEqual(maxPlan.reviewerPhases, [3, 4, 5, 6, 7, 8]);
 });

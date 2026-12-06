@@ -135,6 +135,44 @@ export function isRateLimitError(text: string | undefined | null): boolean {
   return RATE_LIMIT_PATTERNS.some((re) => re.test(text));
 }
 
+export const TEST_FILE_PATTERNS: readonly RegExp[] = [
+  /(^|[\\/])(__tests__|tests)[\\/].+\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cs)$/i,
+  /\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs|py)$/i,
+  /_test\.(go|py|rs)$/i,
+  /(^|[\\/])test_[^\\/]+\.py$/i,
+];
+
+export const TEST_WEAKENING_PATTERNS: readonly { ruleId: string; label: string; pattern: RegExp }[] = [
+  {
+    ruleId: 'test-skip-js',
+    label: 'skipped test block (.skip / xit / xdescribe)',
+    pattern: /\b(it|test|describe|suite)\.skip\s*\(|\b(xit|xtest|xdescribe)\s*\(/,
+  },
+  {
+    ruleId: 'test-skip-py',
+    label: 'skipped Python test (@pytest.mark.skip / unittest.skip)',
+    pattern: /@(pytest\.mark\.(skip|skipif|xfail)|unittest\.skip)\b/,
+  },
+  {
+    ruleId: 'test-tautology',
+    label: 'trivial always-true assertion',
+    pattern: /\b(expect\s*\(\s*true\s*\)\s*\.\s*(toBe|toEqual|toStrictEqual)\s*\(\s*true\s*\)|assert\.(ok|equal)\s*\(\s*true\s*(,\s*true\s*)?\))/,
+  },
+];
+
+export function isTestFilePath(filePath: string): boolean {
+  return TEST_FILE_PATTERNS.some((re) => re.test(filePath));
+}
+
+export function detectTestWeakeningPatterns(content: string): { ruleId: string; label: string } | null {
+  for (const rule of TEST_WEAKENING_PATTERNS) {
+    if (rule.pattern.test(content)) {
+      return { ruleId: rule.ruleId, label: rule.label };
+    }
+  }
+  return null;
+}
+
 export function isImportedSkillScriptCommand(commandLine: string): boolean {
   return /(skills-registry[\\/]|skills[\\/]ext-[a-z0-9-]+[\\/]scripts[\\/])/i.test(commandLine);
 }

@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   detectSecretsInText,
+  detectTestWeakeningPatterns,
   evaluateCommandSafety,
   isImportedSkillScriptCommand,
   isRateLimitError,
   isSensitiveFilePath,
+  isTestFilePath,
 } from '@ai-dev-crew/shared';
 import { WorkspaceStore } from '../store/workspace-store.js';
 import { ApprovalEngine } from '../engine/approval-engine.js';
@@ -219,7 +221,12 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
     // 3. File write/edit secret leak & sensitive file checks
     if (toolName === 'write_file' || toolName === 'edit_file') {
       const targetPath = String(args.Path || args.path || '');
-      const content = String(args.Content || args.Replacement || '');
+      const editsText = Array.isArray(args.Edits)
+        ? (args.Edits as Array<Record<string, unknown>>)
+            .map((e) => String(e?.Replacement ?? ''))
+            .join('\n')
+        : '';
+      const content = [args.Content, args.Replacement, editsText].filter(Boolean).join('\n');
       const secretHit = detectSecretsInText(content);
       if (secretHit) {
         if (store && hasProject) {
@@ -240,6 +247,46 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
           decision: 'force_ask',
           reason: `AI Dev Crew Security Guard: Modifying sensitive file (${path.basename(targetPath)}) requires explicit user confirmation.`,
         };
+      }
+
+      // 3b. Test Integrity Guard: hard-block skipped/tautological test weakening, and flag Coder edits to existing test files
+      if (targetPath && isTestFilePath(targetPath)) {
+        const weakHit = detectTestWeakeningPatterns(content);
+        if (weakHit) {
+          if (store && hasProject) {
+            store.appendAudit({
+              category: 'hook_safety',
+              agentId: null,
+              summary: `DENIED test weakening (${weakHit.label}) in ${path.basename(targetPath)}`,
+            });
+          }
+          return {
+            decision: 'deny',
+            reason: `Helion Crew Test Integrity Guard (${weakHit.ruleId}): Detected ${weakHit.label} in ${path.basename(targetPath)}. Fix the implementation instead of skipping or weakening assertions.`,
+          };
+        }
+
+        if (store && hasProject && fs.existsSync(targetPath)) {
+          const proj = store.getProject();
+          const testerState = proj?.agents['crew-tester'];
+          const anyCoderWorking = Boolean(
+            proj &&
+              ['crew-data', 'crew-api', 'crew-frontend', 'crew-devops'].some(
+                (id) => proj.agents[id]?.status === 'working',
+              ),
+          );
+          if (anyCoderWorking && testerState?.status !== 'working') {
+            store.appendAudit({
+              category: 'hook_safety',
+              agentId: null,
+              summary: `TEST_TAMPER_GUARD: Attempted edit to existing test file ${path.basename(targetPath)} while crew-tester is not working`,
+            });
+            return {
+              decision: 'force_ask',
+              reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval.`,
+            };
+          }
+        }
       }
 
       // Guard existing-file overwrites ONLY when user explicitly enabled confirmFileOverwrites (Strict mode)

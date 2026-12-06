@@ -132,19 +132,19 @@ export const AGENT_CATALOG: readonly AgentDefinition[] = [
     defaultPhases: [6, 7],
     onDemandSkills: [],
     summary:
-      'Unit, integration, functional & E2E testing, deterministic root-cause debugging, surgical bug fixes with regression tests, and QA coordination.',
+      'Strict test-first TDD unit & integration test authoring from locked Phase 3 contracts before coding, E2E suites, deterministic root-cause debugging, surgical fixes, and regression tests.',
   },
   {
     id: 'crew-security',
     name: 'Security',
-    role: 'Security Engineer',
+    role: 'Security & Adversarial Code Reviewer',
     team: 'quality_ops',
     teamLabel: TEAM_LABELS.quality_ops,
     tools: ['read_file', 'search_web', 'run_command'],
-    defaultPhases: [3, 7, 8],
+    defaultPhases: [3, 4, 5, 6, 7, 8],
     onDemandSkills: ['performance-auditing', 'third-party-integrations'],
     summary:
-      'Threat modeling, vulnerability & dependency reviews, secret hygiene audits, diff-level code reviews, and performance reviews.',
+      'Threat modeling, OWASP/dependency/secret audits, performance checks, and phase-by-phase adversarial code review hunting spec/contract gaps, async/null/race bugs, over-engineering, 3-edge-case break tests, and strict PASS/REJECT gating.',
   },
   {
     id: 'crew-devops',
@@ -174,6 +174,8 @@ export const LEGACY_AGENT_ALIAS_MAP: Record<string, string> = {
   'crew-mobile': 'crew-frontend',
   'crew-integrator': 'crew-api',
   'crew-debugger': 'crew-tester',
+  'crew-reviewer': 'crew-security',
+  'crew-code-reviewer': 'crew-security',
   'crew-auditor': 'crew-security',
   'crew-performance': 'crew-security',
   'crew-researcher': 'crew-sherlock',
