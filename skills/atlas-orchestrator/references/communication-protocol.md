@@ -5,11 +5,12 @@ All 11 core agents run in isolated context windows and report back to Atlas. Cro
 1. **Persistent Bus (`crew_post_message` / `crew_read_inbox`)**: Specialists post structured `handoff`, `question`, `blocker`, `review`, or `resolution` messages stored in `.ai-dev-crew/messages.jsonl` and visible in the Dashboard.
 2. **Active Routing (`send_message`)**: When Agent A posts a question, test suite handoff, review rejection, or contract change affecting Agent B, Atlas forwards the concise payload to Agent B (or seeds it into Agent B's fresh context).
 
-## Spec-First / Parallel QA Handoff Protocol
-Before (or in parallel with) every Coder implementation task (`crew-data`, `crew-api`, `crew-frontend`, `crew-devops`):
-1. Atlas dispatches `crew-tester` with Spec pointers (`docs/02-requirements.md`, `docs/03-architecture.md`, acceptance criteria) to write Unit & Integration tests first or concurrently.
-2. `crew-tester` posts test file pointers (`path#Lstart-Lend`) via `crew_post_message(kind="handoff")` to Atlas and the owning Coder agent.
-3. The Coder agent implements against those tests and verifies they pass **without weakening assertions** before handing off to `crew-reviewer`.
+## Strict Test-First TDD & Phase 3 Contract-Lock Handoff Protocol
+Before every Coder implementation batch (`crew-data`, `crew-api`, `crew-frontend`, `crew-devops`):
+1. Confirm Phase 3 (`docs/03-architecture.md`) contains the **Locked File-Path, Export & API Contract Table**.
+2. **Phase 6A (Red)**: Atlas dispatches `crew-tester` FIRST with Spec & locked contract pointers to write failing Unit & Integration tests.
+3. `crew-tester` posts test file pointers (`path#Lstart-Lend`) via `crew_post_message(kind="handoff")` to Atlas and the owning Coder agent.
+4. **Phase 6B (Green)**: The Coder agent implements strictly matching the locked paths/exports and makes `crew-tester`'s pre-authored tests pass **without weakening assertions** before handing off to `crew-reviewer`.
 
 ## Adversarial Code Review Gate (`PASS` / `REJECT` → Transfer Loop)
 At each active gate in `fastTrack.reviewerPhases` (`economy`/small projects: Phases 6–7; full `balanced`/`max_quality`: Phases 3–8 + every Phase 6 batch):

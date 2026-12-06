@@ -21661,7 +21661,7 @@ var AGENT_CATALOG = [
     tools: ["read_file", "edit_file", "write_file", "run_command", "manage_task"],
     defaultPhases: [6, 7],
     onDemandSkills: [],
-    summary: "Spec-first/parallel unit & integration test authoring before/alongside coding, E2E suites, deterministic root-cause debugging, surgical fixes, and regression tests."
+    summary: "Strict test-first TDD unit & integration test authoring from locked Phase 3 contracts before coding, E2E suites, deterministic root-cause debugging, surgical fixes, and regression tests."
   },
   {
     id: "crew-reviewer",

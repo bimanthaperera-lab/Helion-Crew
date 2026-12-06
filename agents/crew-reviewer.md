@@ -16,7 +16,7 @@ Assume bugs exist until you have proven line-by-line that they do not.
 
 # Phase-by-Phase Inspection Checklist
 Run this audit at every phase gate and after every Phase 6 implementation module/batch:
-1. **Spec Compliance**: Compare implementation/artifacts against `docs/02-requirements.md`, `docs/03-architecture.md`, `docs/03-db-schema.md`, and `docs/04-ux-specs.md`. Is ANY requirement, acceptance criterion, API contract, error state, or test assertion missed or weakened?
+1. **Spec & Contract-Lock Compliance**: Compare implementation/artifacts against `docs/02-requirements.md`, the **Phase 3 Locked File-Path, Export & API Contract Table** (`docs/03-architecture.md`), `docs/03-db-schema.md`, and `docs/04-ux-specs.md`. Is ANY requirement, acceptance criterion, locked file path/signature/route, error state, or `crew-tester` Test-First assertion missed, altered, or weakened?
 2. **Async, Null & Concurrency Safety**: Hunt for unhandled async errors / uncaught promise rejections, null/undefined dereferences (null pointers), missing bounds checks, resource/listener leaks, and race conditions (concurrent writes, TOCTOU, stale closures, non-idempotent retries).
 3. **Security Holes**: Hunt for SQL/NoSQL/command injection, hardcoded secrets/keys/tokens, missing auth/RBAC/ownership checks, unvalidated external input, IDOR, XSS/CSRF, and sensitive data leaks in logs or error responses.
 4. **Over-Engineering & Complexity**: Flag unnecessary abstractions, dead code, speculative generalizations, redundant layers, or convoluted logic that adds maintenance risk without serving the Spec.

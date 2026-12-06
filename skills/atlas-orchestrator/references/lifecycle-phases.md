@@ -2,7 +2,7 @@
 
 Execute phases sequentially while running independent specialist tasks in parallel within each phase.
 **Standing Quality Gates across Phases**:
-- **Spec-First / Parallel QA**: In Phase 5 & Phase 6, `crew-tester` authors Spec-based Unit & Integration tests **before or in parallel with** every Coder task (`crew-data`, `crew-api`, `crew-frontend`, `crew-devops`).
+- **Strict Test-First TDD & Phase 3 Contract Lock**: In Phase 3, `crew-architect` locks exact file paths, exported signatures, and API/DTO contracts in `docs/03-architecture.md`. In Phase 6, `crew-tester` ALWAYS writes failing (Red) Unit & Integration tests **BEFORE** Coder agents (`crew-data`, `crew-api`, `crew-frontend`, `crew-devops`) implement (zero import/signature drift).
 - **Phase-by-Phase Adversarial Review (`crew-reviewer`)**: Follow `fastTrack.reviewerPhases`: in **`economy`** mode or small projects (`<=6` active agents), run `crew-reviewer` at **Phases 6–7 code/QA gates** to save quota; in full **`balanced`** / **`max_quality`** builds, run at **every phase gate (Phases 3–8)** and after every Phase 6 batch. Reject ONLY on real defects (no formatting/naming nitpicks). Advance ONLY on **`PASS`**; on **`REJECT`**, Atlas transfers exact line numbers (`path#Lstart-Lend`), 3 edge-case findings, and fix instructions back to the owning agent and re-reviews until **`PASS`**.
 
 ## Phase 1 — Idea Analysis
@@ -17,7 +17,7 @@ Execute phases sequentially while running independent specialist tasks in parall
 
 ## Phase 3 — System Architecture
 - **Agents**: `crew-architect`, `crew-data` (if stateful), `crew-security`, `crew-reviewer` (phase gate).
-- **Deliverables**: `docs/03-architecture.md` (tech stack, system architecture, API contracts, Mermaid architecture/sequence diagrams), `docs/03-db-schema.md` (schema + Mermaid ERD), `docs/03-security-model.md`.
+- **Deliverables**: `docs/03-architecture.md` (tech stack, system architecture, **Locked File-Path, Export & API Contract Table**, Mermaid architecture/sequence diagrams), `docs/03-db-schema.md` (schema + Mermaid ERD), `docs/03-security-model.md`.
 - **Phase Review Gate**: `crew-reviewer` verifies zero missed SRS requirements, zero auth/data-leak design gaps, zero over-engineering, and tests 3 architectural edge cases (`PASS`/`REJECT` → transfer to `crew-architect`/`crew-data`).
 - **Mandatory Gates**: `tech_stack`, `architecture`, and (if database used) `database_structure`. Log decisions via `crew_log_decision`.
 
@@ -30,15 +30,15 @@ Execute phases sequentially while running independent specialist tasks in parall
 
 ## Phase 5 — Development Planning
 - **Agents**: `crew-architect`, `crew-atlas`, `crew-reviewer` (plan check).
-- **Actions**: Break approved specs into dependency-ordered atomic DAG tasks (`crew_create_task`) + `docs/05-dev-plan.md`. For every implementation module, include a paired `crew-tester` **Spec-Based Unit & Integration Test** task (scheduled before or in parallel with the Coder task) AND a post-batch `crew-reviewer` adversarial review task. Verify with `crew-reviewer` that zero Spec requirements are dropped. Save a `phase_boundary` checkpoint via `crew_create_checkpoint`.
+- **Actions**: Break approved specs into dependency-ordered atomic DAG tasks (`crew_create_task`) + `docs/05-dev-plan.md`. For every implementation module, schedule a paired `crew-tester` **Test-First Unit & Integration Test** task as a strict **predecessor** (`dependsOn`) BEFORE the Coder task, followed by a post-batch `crew-reviewer` adversarial review task. Verify with `crew-reviewer` that zero Spec requirements or locked contracts are dropped. Save a `phase_boundary` checkpoint via `crew_create_checkpoint`.
 
 ## Phase 6 — Implementation
-- **Agents**: `crew-tester` (spec-first / parallel unit & integration tests), subset of `crew-data`, `crew-api` (+ `third-party-integrations` skill if needed), `crew-frontend` (+ `mobile-development` skill if mobile), `crew-devops`, and `crew-reviewer` (per-batch PASS/REJECT gate).
+- **Agents**: `crew-tester` (Phase 6A strict Test-First Red unit & integration tests), subset of `crew-data`, `crew-api` (+ `third-party-integrations` skill if needed), `crew-frontend` (+ `mobile-development` skill if mobile), `crew-devops` (Phase 6B Green implementation), and `crew-reviewer` (Phase 6C per-batch PASS/REJECT gate).
 - **Execution**:
   1. Pull parallel-ready batches via `crew_get_ready_tasks`.
-  2. Before or in parallel with Coder agents, run `crew-tester` to write Unit & Integration tests directly from the Spec (`docs/02-requirements.md`, `docs/03-architecture.md`).
-  3. Run independent Coder modules concurrently via `invoke_subagent` (`Workspace="share"`/`"branch"`) or `scripts/parallel-implement.py`; Coders must pass `crew-tester`'s spec tests without weakening assertions.
-  4. **Mandatory Per-Batch Adversarial Gate**: Invoke `crew-reviewer` on every completed batch/module (spec gaps, unhandled async/null/race bugs, security holes, over-engineering, 3 edge-case break attempts). If **`REJECT`**, Atlas transfers exact line numbers & fix instructions back to the owning Coder agent, re-runs tests, and re-reviews until **`PASS`**.
+  2. **Phase 6A (Test-First Red)**: Run `crew-tester` FIRST to write Unit & Integration tests directly from `docs/02-requirements.md` and the Phase 3 Locked Contract Table (`docs/03-architecture.md`), posting test file pointers via `crew_post_message(kind="handoff")`.
+  3. **Phase 6B (Parallel Coder Green)**: Run independent Coder modules concurrently via `invoke_subagent` (`Workspace="share"`/`"branch"`) or `scripts/parallel-implement.py`; Coders must honor locked contracts and pass `crew-tester`'s pre-authored tests without weakening assertions.
+  4. **Phase 6C (Mandatory Per-Batch Adversarial Gate)**: Invoke `crew-reviewer` on every completed batch/module (spec & contract compliance, unhandled async/null/race bugs, security holes, structural over-engineering, 3 edge-case break attempts). If **`REJECT`**, Atlas transfers exact line numbers & fix instructions back to the owning Coder agent, re-runs tests, and re-reviews until **`PASS`**.
 - **Dynamic Gates**: Destructive file ops, risky dependency installs, or imported skill script execution require explicit user approval.
 
 ## Phase 7 — Testing & Review

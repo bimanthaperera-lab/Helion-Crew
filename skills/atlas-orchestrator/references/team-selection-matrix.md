@@ -1,6 +1,6 @@
 # Dynamic 11-Core-Agent Team Selection Matrix
 
-Select the smallest effective subset of the **11 core agents** via `crew_select_team`, always keeping `crew-tester` (spec-first/parallel unit & integration tests) and `crew-reviewer` (phase-by-phase adversarial `PASS`/`REJECT` code reviewer) active, and activate built-in on-demand specialist skills only when required.
+Select the smallest effective subset of the **11 core agents** via `crew_select_team`, always keeping `crew-tester` (strict Test-First TDD unit & integration tests from locked Phase 3 contracts) and `crew-reviewer` (phase-by-phase adversarial `PASS`/`REJECT` code reviewer) active, and activate built-in on-demand specialist skills only when required.
 
 | Project Archetype | Active Core Agents | Inactive Core Agents | On-Demand Specialist Skills |
 | :--- | :--- | :--- | :--- |

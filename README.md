@@ -20,7 +20,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![MCP Tools](https://img.shields.io/badge/MCP_Tools-56_Verified-087BFF?style=flat-square)
 ![Core Agents](https://img.shields.io/badge/Core_Agents-11_Isolated-8B5CF6?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-26%2F26_Passing-10B981?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-27%2F27_Passing-10B981?style=flat-square)
 
 <p>
   <a href="#-screenshots">Screenshots</a> •
@@ -50,7 +50,7 @@
 
 | Capability | What It Solves |
 | :--- | :--- |
-| **11 Isolated Specialist Agents** | Keeps each specialist's context window clean and focused — with dedicated **Spec-First / Parallel QA (`crew-tester`)** and an adversarial **Phase-Gate Code Reviewer (`crew-reviewer`)** enforcing `PASS`/`REJECT` line-level gating before advancing. |
+| **11 Isolated Specialist Agents** | Keeps each specialist's context window clean and focused — with **Phase 3 Contract Locking**, strict **Test-First TDD (`crew-tester`)**, and an adversarial **Phase-Gate Code Reviewer (`crew-reviewer`)** enforcing high-signal `PASS`/`REJECT` line-level gating. |
 | **Token Optimizer & Nov 2026 Model Routing** | Cuts per-turn overhead up to ~55% via non-destructive skill slimming (`<=3 KB`), stack auto-pruning, compact MCP replies, and adaptive **Gemini 4 Hydrogen** / **Neon / Carbon / Claude 5.5** routing. |
 | **Essentials-First MCP App Dashboard** | Single-file React UI embedded natively in Antigravity's Side Pane & Left Sidebar with **4 switchable themes**, **Project-Wise Agent Usage**, **Skills Manager**, and a dedicated **Settings (`⚙️`)** page. |
 | **GitHub Skill Manager & Security Scanner** | Safely imports & adapts open-source skills (including Claude Code `SKILL.md` repos) with automated RCE, secret-leak, and obfuscation scanning. |
@@ -121,14 +121,14 @@ Every specialist runs in its **own isolated Antigravity subagent context window*
 
 | # | Agent ID | Specialist | Core Responsibilities |
 | :-: | :--- | :--- | :--- |
-| 1 | `crew-atlas` | **Atlas** — Project Manager | Phases 1–9 orchestration, dynamic team selection, Spec-first/parallel QA dispatch, `crew-reviewer` `REJECT`-to-owner routing, approval risk briefs, persistent memory/ADRs, and verified checkpoints. |
+| 1 | `crew-atlas` | **Atlas** — Project Manager | Phases 1–9 orchestration, dynamic team selection, strict Test-First TDD dispatch, `crew-reviewer` `REJECT`-to-owner routing, approval risk briefs, persistent memory/ADRs, and verified checkpoints. |
 | 2 | `crew-sherlock` | **Sherlock** — Requirements Analyst | Business analysis, market/domain research, MVP scoping, SRS (`docs/01-idea-brief.md`, `docs/02-requirements.md`), user stories, and testable acceptance criteria. |
-| 3 | `crew-architect` | **Architect** — System Architect | Tech stack selection, feasibility research, modular architecture, API contracts, Mermaid diagrams, conflict resolution, and test-first/review-gated DAG task planning. |
+| 3 | `crew-architect` | **Architect** — System Architect | Tech stack selection, feasibility research, modular architecture, **Phase 3 Locked File-Path/Export/API Contract Table**, Mermaid diagrams, conflict resolution, and Test-First/review-gated DAG task planning. |
 | 4 | `crew-pixel` | **Pixel** — UI/UX & Prototype Designer | User flows, wireframes, WCAG AA accessibility, design tokens, dark/light themes, and clickable interactive prototypes. |
 | 5 | `crew-data` | **Data** — Database Engineer | Relational/document schemas, Mermaid ERDs, constraints, indexes, reversible migrations, seeds, repositories, and query tuning. |
 | 6 | `crew-api` | **API** — Backend Developer | REST/GraphQL/RPC APIs, validation, auth/RBAC, business logic, third-party API/webhook integrations, and backend tests. |
 | 7 | `crew-frontend` | **Frontend** — Frontend Developer | Accessible responsive web UI, components, state management, typed API clients, UI tests, and on-demand cross-platform mobile apps. |
-| 8 | `crew-tester` | **Tester** — QA & Debugging Engineer | Spec-first/parallel unit & integration test authoring before/alongside coding, E2E suites, root-cause debugging, surgical fixes with regression tests, and QA sign-off. |
+| 8 | `crew-tester` | **Tester** — QA & Debugging Engineer | Strict Test-First TDD unit & integration test authoring from locked Phase 3 contracts before coding, E2E suites, root-cause debugging, surgical fixes with regression tests, and QA sign-off. |
 | 9 | `crew-reviewer` | **Code Reviewer** — Adversarial Code Reviewer | Phase-by-phase adversarial review hunting missed Spec requirements, unhandled async/null/race bugs, security holes, over-engineering, 3 concrete edge-case break attempts, and strict `PASS`/`REJECT` gating with exact line numbers & fix instructions. |
 | 10 | `crew-security` | **Security** — Security Engineer | Threat modeling, OWASP & dependency audits, secret hygiene verification, and performance bottleneck reviews. |
 | 11 | `crew-devops` | **DevOps** — DevOps Engineer | Git checkpoint hygiene, `.env.example` configs, Docker/Compose, CI/CD pipelines, infrastructure, and approval-gated production deploys. |
@@ -265,7 +265,7 @@ npm run import:skills
 ```bash
 npm run build                    # Build shared, MCP server, single-file Dashboard UI & root bundle
 npm run typecheck                # Strict TypeScript check across all 3 workspaces
-npm run test                     # Run all 26 unit & integration tests (4 shared + 22 mcp-server)
+npm run test                     # Run all 27 unit & integration tests (4 shared + 23 mcp-server)
 npm run validate:plugin          # Validate manifest, hooks, rules, 11 agents, 6 skills & root bundle
 node scripts/smoke-test-mcp.mjs  # Verify Stdio MCP server (56 tools) & dashboard HTML resource
 npm run install:plugin           # Deploy built bundle to ~/.gemini/config/plugins/ai-dev-crew

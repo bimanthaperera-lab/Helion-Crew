@@ -132,7 +132,7 @@ export const AGENT_CATALOG: readonly AgentDefinition[] = [
     defaultPhases: [6, 7],
     onDemandSkills: [],
     summary:
-      'Spec-first/parallel unit & integration test authoring before/alongside coding, E2E suites, deterministic root-cause debugging, surgical fixes, and regression tests.',
+      'Strict test-first TDD unit & integration test authoring from locked Phase 3 contracts before coding, E2E suites, deterministic root-cause debugging, surgical fixes, and regression tests.',
   },
   {
     id: 'crew-reviewer',
