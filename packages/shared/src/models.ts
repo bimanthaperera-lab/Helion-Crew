@@ -65,7 +65,7 @@ export type ReviewVerdict = z.infer<typeof ReviewVerdictSchema>;
 export const PhaseReviewRecordSchema = z.object({
   phase: PhaseNumberSchema,
   verdict: ReviewVerdictSchema,
-  reviewerAgent: z.string().default('crew-reviewer'),
+  reviewerAgent: z.string().default('crew-security'),
   ownerAgent: z.string().nullable().default(null),
   attempts: z.number().int().min(1).default(1),
   findingsCount: z.number().int().min(0).default(0),

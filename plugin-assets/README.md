@@ -2,22 +2,21 @@
   <img src="assets/logo.svg" alt="Helion Crew Logo" width="120" />
 </p>
 
-# Helion Crew — Google Antigravity Plugin (v2.3 — 11 Core Agents)
+# Helion Crew — Google Antigravity Plugin (v2.3 — 10 Core Agents)
 
-A streamlined, token-efficient **11-Core-Agent AI Software Development Crew** + **5 On-Demand Specialist Skills** + **GitHub Skill Manager** for Google Antigravity, coordinated by **Atlas (Project Manager)** with **Spec-First/Parallel QA** and **Phase-by-Phase Adversarial Code Review**.
+A streamlined, token-efficient **10-Core-Agent AI Software Development Crew** + **5 On-Demand Specialist Skills** + **GitHub Skill Manager** for Google Antigravity, coordinated by **Atlas (Project Manager)** with **Strict Test-First TDD (Phase 3 Contract Lock)** and **Phase-by-Phase Adversarial Code Review**.
 
-## 11 Core Agents
+## 10 Core Agents
 1. **Atlas (`crew-atlas`)** — Project Manager (coordination, delegation, REJECT-to-owner routing, approvals, memory/checkpoints)
 2. **Sherlock (`crew-sherlock`)** — Requirements Analyst (business analysis, SRS, user stories, domain research)
-3. **Architect (`crew-architect`)** — System Architect (architecture, tech stack, diagrams, test-first/review-gated DAG task planning)
+3. **Architect (`crew-architect`)** — System Architect (architecture, tech stack, Phase 3 contract lock, diagrams, test-first/review-gated DAG task planning)
 4. **Pixel (`crew-pixel`)** — UI/UX & Prototype Designer (UX flows, design systems, interactive prototypes)
 5. **Data (`crew-data`)** — Database Engineer (schemas, ER diagrams, migrations, query optimization)
 6. **API (`crew-api`)** — Backend Developer (APIs, business logic, auth, third-party integrations)
 7. **Frontend (`crew-frontend`)** — Frontend Developer (web UI, state, API clients, on-demand mobile)
-8. **Tester (`crew-tester`)** — QA & Debugging Engineer (spec-first/parallel unit & integration tests before/alongside coding, E2E suites, root-cause debugging & fixes)
-9. **Code Reviewer (`crew-reviewer`)** — Adversarial Code Reviewer (phase-by-phase spec compliance, async/null/race bug hunting, security holes, over-engineering checks, 3-edge-case break tests, strict PASS/REJECT with exact line numbers & fix instructions)
-10. **Security (`crew-security`)** — Security Engineer (threat modeling, OWASP/dependency/secret hygiene audits, performance reviews)
-11. **DevOps (`crew-devops`)** — DevOps Engineer (Git, env setup, Docker, CI/CD, approval-gated deployments)
+8. **Tester (`crew-tester`)** — QA & Debugging Engineer (strict test-first TDD True Red unit & integration suites, E2E suites, root-cause debugging & fixes)
+9. **Security (`crew-security`)** — Security & Adversarial Code Reviewer (threat modeling, OWASP/dependency/secret audits, performance checks, and phase-by-phase adversarial code review: test-tamper check, spec/contract compliance, async/null/race bugs, over-engineering, 3-edge-case break tests, strict PASS/REJECT via `crew_record_review`)
+10. **DevOps (`crew-devops`)** — DevOps Engineer (Git, env setup, Docker, CI/CD, approval-gated deployments)
 
 ## 5 Built-in On-Demand Specialist Skills
 - `mobile-development`, `third-party-integrations`, `interactive-prototyping`, `performance-auditing`, `technical-documentation` — plus full **GitHub Skill Import & Management** (`Skills Manager` tab in Crew Dashboard).

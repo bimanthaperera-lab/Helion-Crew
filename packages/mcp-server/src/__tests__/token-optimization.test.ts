@@ -81,11 +81,11 @@ test('Per-task dynamic model router maps trivial/standard/complex/critical tasks
   assert.equal(critRec.modelTierKey, 'user_selected');
   assert.equal(critRec.recommendedModel, 'inherit');
 
-  // 4. Adversarial Code Reviewer phase-gate task -> critical & pinned to User Selected model ('inherit')
+  // 4. Adversarial Security/Code Review phase-gate task -> critical & pinned to User Selected model ('inherit')
   const reviewerComp = classifyTaskComplexity({
     phase: 6,
     priority: 'medium',
-    assignedAgent: 'crew-reviewer',
+    assignedAgent: 'crew-security',
     title: 'Phase 6 adversarial batch review',
     description: 'Verify spec compliance, async/null/race bugs, and 3 edge-case break attempts',
     deliverables: ['review-report'],
@@ -93,7 +93,7 @@ test('Per-task dynamic model router maps trivial/standard/complex/critical tasks
   assert.equal(reviewerComp, 'critical');
   const reviewerRec = recommendModelForTask({
     complexity: reviewerComp,
-    assignedAgent: 'crew-reviewer',
+    assignedAgent: 'crew-security',
     phase: 6,
     config: balanced,
   });
@@ -331,14 +331,14 @@ test('Compact MCP modelResult omits structuredContent unless verbose=true while 
   assert.deepEqual(ui.structuredContent, payload);
 });
 
-test('getFastTrackPhasePlan scopes crew-reviewer to Phases 6-7 on economy/small projects and Phases 3-8 on full/max_quality builds', () => {
+test('getFastTrackPhasePlan scopes crew-security review to Phases 6-7 on economy/small projects and Phases 3-8 on full/max_quality builds', () => {
   const economy = createTokenOptimizationPreset('economy');
   const balanced = createTokenOptimizationPreset('balanced');
   const maxQuality = createTokenOptimizationPreset('max_quality');
 
   const econPlan = getFastTrackPhasePlan({
     projectType: 'fullstack-web',
-    activeAgentsCount: 11,
+    activeAgentsCount: 10,
     config: economy,
   });
   assert.deepEqual(econPlan.reviewerPhases, [6, 7]);

@@ -72,7 +72,7 @@ if (fs.existsSync(rulesPath)) {
   errors.push('Missing rules/AGENTS.md');
 }
 
-// 4. Validate all 11 core agents
+// 4. Validate all 10 core agents
 const EXPECTED_CORE_AGENTS = new Set([
   'crew-atlas',
   'crew-sherlock',
@@ -82,15 +82,14 @@ const EXPECTED_CORE_AGENTS = new Set([
   'crew-api',
   'crew-frontend',
   'crew-tester',
-  'crew-reviewer',
   'crew-security',
   'crew-devops',
 ]);
 const agentsDir = path.join(assetsDir, 'agents');
 if (fs.existsSync(agentsDir)) {
   const files = fs.readdirSync(agentsDir).filter((f) => f.endsWith('.md'));
-  if (files.length !== 11) {
-    errors.push(`Expected exactly 11 core agent files, found ${files.length}`);
+  if (files.length !== 10) {
+    errors.push(`Expected exactly 10 core agent files, found ${files.length}`);
   }
   const seenNames = new Set();
   for (const file of files) {
@@ -181,4 +180,4 @@ if (fs.existsSync(rootManifestPath)) {
   }
 }
 
-console.log('Plugin validation passed (source assets + self-contained root Marketplace bundle, 11 core agents, 6 built-in skills, runtime dist).');
+console.log('Plugin validation passed (source assets + self-contained root Marketplace bundle, 10 core agents, 6 built-in skills, runtime dist).');

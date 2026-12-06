@@ -1,12 +1,11 @@
 """
-Helion Crew — Phase 7 Parallel QA, Adversarial Code Review & Security Audit Workflow (Token-Optimized).
-Invoke via `run_workflow(ScriptPath=..., Args={"scope": "...", "include_performance": True, "tester_model": "flash", "reviewer_model": "inherit", "security_model": "inherit"})`.
+Helion Crew — Phase 7 Parallel QA, Security & Adversarial Code Review Workflow (Token-Optimized).
+Invoke via `run_workflow(ScriptPath=..., Args={"scope": "...", "include_performance": True, "tester_model": "flash", "security_model": "inherit"})`.
 """
 
 scope = args.get("scope", "entire workspace")
 include_performance = args.get("include_performance", True)
 tester_model = args.get("tester_model", "inherit")
-reviewer_model = args.get("reviewer_model", "inherit")
 security_model = args.get("security_model", "inherit")
 
 REVIEW_SCHEMA = {
@@ -24,29 +23,28 @@ REVIEW_SCHEMA = {
     "required": ["reviewer", "verdict", "passed", "criticalIssues", "warnings", "summary"],
 }
 
-reviewer_mission = (
-    "Adversarial Code Review: FIRST run `git diff -- '*test*' '*spec*' '*__tests__*'` to verify zero unauthorized "
-    "test tampering or fake-green mocks; then hunt for missed Spec/contract requirements, unhandled async/null/race "
-    "bugs, security holes (SQL/NoSQL injection, hardcoded secrets, missing auth checks), and structural "
-    "over-engineering. Invent 3 concrete edge cases and try to break the code. Reject ONLY for real defects "
-    "(never subjective formatting/naming nitpicks). Record verdict via `crew_record_review`; return PASS ONLY if "
-    "zero real defects exist, otherwise REJECT with exact filePath#Lstart-Lend line numbers, ownerAgent, and fixes."
+perf_clause = (
+    " Also run a performance check (load performance-auditing only if needed)."
+    if include_performance
+    else ""
 )
 
-security_mission = (
-    "Security Vulnerability Audit (OWASP, dependencies, secret hygiene) and Performance Check "
-    "(load performance-auditing only if needed)"
-    if include_performance
-    else "Security Vulnerability Audit (OWASP, dependencies, secret hygiene)"
+security_review_mission = (
+    "Security Audit & Adversarial Code Review: FIRST run `git diff -- '*test*' '*spec*' '*__tests__*'` to verify "
+    "zero unauthorized test tampering or fake-green mocks; then audit OWASP/dependencies/secrets and hunt for "
+    "missed Spec/contract requirements, unhandled async/null/race bugs, security holes (SQL/NoSQL injection, "
+    "hardcoded secrets, missing auth checks), and structural over-engineering. Invent 3 concrete edge cases and "
+    "try to break the code. Reject ONLY for real defects (never subjective formatting/naming nitpicks). Record "
+    "verdict via `crew_record_review`; return PASS ONLY if zero real defects exist, otherwise REJECT with exact "
+    f"filePath#Lstart-Lend line numbers, ownerAgent, and fixes.{perf_clause}"
 )
 
 reviewers = [
     ("crew-tester", "QA Unit, Integration, Functional & E2E Regression Suite Verification", tester_model),
-    ("crew-reviewer", reviewer_mission, reviewer_model),
-    ("crew-security", security_mission, security_model),
+    ("crew-security", security_review_mission, security_model),
 ]
 
-phase("Phase 7 - Parallel Testing, Adversarial Code Review & Security Audit")
+phase("Phase 7 - Parallel Testing, Security & Adversarial Code Review")
 log(f"Running {len(reviewers)} isolated review agents across: {scope}")
 
 reports = await parallel(

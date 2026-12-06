@@ -109,26 +109,15 @@ var AGENT_CATALOG = [
     summary: "Strict test-first TDD unit & integration test authoring from locked Phase 3 contracts before coding, E2E suites, deterministic root-cause debugging, surgical fixes, and regression tests."
   },
   {
-    id: "crew-reviewer",
-    name: "Code Reviewer",
-    role: "Adversarial Code Reviewer",
-    team: "quality_ops",
-    teamLabel: TEAM_LABELS.quality_ops,
-    tools: ["read_file", "run_command"],
-    defaultPhases: [3, 4, 5, 6, 7, 8],
-    onDemandSkills: ["performance-auditing"],
-    summary: "Phase-by-phase adversarial code review hunting spec gaps, unhandled async/null/race bugs, security holes, over-engineering, 3-edge-case break tests, and strict PASS/REJECT gating with exact line numbers and fix instructions."
-  },
-  {
     id: "crew-security",
     name: "Security",
-    role: "Security Engineer",
+    role: "Security & Adversarial Code Reviewer",
     team: "quality_ops",
     teamLabel: TEAM_LABELS.quality_ops,
     tools: ["read_file", "search_web", "run_command"],
-    defaultPhases: [3, 7, 8],
+    defaultPhases: [3, 4, 5, 6, 7, 8],
     onDemandSkills: ["performance-auditing", "third-party-integrations"],
-    summary: "Threat modeling, OWASP/dependency/supply-chain vulnerability audits, secret hygiene verification, and performance reviews."
+    summary: "Threat modeling, OWASP/dependency/secret audits, performance checks, and phase-by-phase adversarial code review hunting spec/contract gaps, async/null/race bugs, over-engineering, 3-edge-case break tests, and strict PASS/REJECT gating."
   },
   {
     id: "crew-devops",
@@ -4224,7 +4213,7 @@ var ReviewVerdictSchema = external_exports.enum(["PASS", "REJECT"]);
 var PhaseReviewRecordSchema = external_exports.object({
   phase: PhaseNumberSchema,
   verdict: ReviewVerdictSchema,
-  reviewerAgent: external_exports.string().default("crew-reviewer"),
+  reviewerAgent: external_exports.string().default("crew-security"),
   ownerAgent: external_exports.string().nullable().default(null),
   attempts: external_exports.number().int().min(1).default(1),
   findingsCount: external_exports.number().int().min(0).default(0),

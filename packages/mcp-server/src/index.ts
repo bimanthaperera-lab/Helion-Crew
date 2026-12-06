@@ -65,7 +65,7 @@ server.registerResource(
   APP_URI,
   {
     title: 'Helion Crew Dashboard',
-    description: 'Interactive monitoring dashboard, 11-core-agent roster, approval queue, and 5-hour quota guard.',
+    description: 'Interactive monitoring dashboard, 10-core-agent roster, approval queue, and 5-hour quota guard.',
     mimeType: 'text/html;profile=mcp-app',
     _meta: {
       ui: {
@@ -192,7 +192,7 @@ server.registerTool(
   {
     title: 'Set Project Lifecycle Phase',
     description:
-      'Transition project to Phase 1-9 and optionally mark inapplicable phases as skipped. Enforces crew-reviewer PASS gate on active reviewerPhases unless bypassReviewGate=true.',
+      'Transition project to Phase 1-9 and optionally mark inapplicable phases as skipped. Enforces crew-security adversarial PASS gate on active reviewerPhases unless bypassReviewGate=true.',
     inputSchema: {
       workspacePath: z.string().optional(),
       phase: PhaseNumberSchema,
@@ -200,7 +200,7 @@ server.registerTool(
       bypassReviewGate: z
         .boolean()
         .optional()
-        .describe('Explicitly bypass the crew-reviewer PASS phase gate (only when instructed by user).'),
+        .describe('Explicitly bypass the crew-security PASS phase gate (only when instructed by user).'),
     },
   },
   async (args) => {
@@ -218,7 +218,7 @@ server.registerTool(
   {
     title: 'Record Code Review Verdict',
     description:
-      'Record an adversarial crew-reviewer PASS or REJECT verdict for a lifecycle phase (and optional task), including tested edge cases, findings count, and ownerAgent for Atlas routing.',
+      'Record an adversarial crew-security PASS or REJECT code review verdict for a lifecycle phase (and optional task), including tested edge cases, findings count, and ownerAgent for Atlas routing.',
     inputSchema: {
       workspacePath: z.string().optional(),
       phase: PhaseNumberSchema,

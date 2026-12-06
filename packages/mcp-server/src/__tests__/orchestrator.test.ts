@@ -32,7 +32,7 @@ describe('OrchestratorService integration', () => {
       projectType: 'fullstack-web',
     });
     assert.equal(project.currentPhase, 1);
-    assert.equal(Object.keys(project.agents).length, 11);
+    assert.equal(Object.keys(project.agents).length, 10);
 
     const updated = service.selectTeam({
       workspacePath: workspaceDir,
@@ -396,7 +396,7 @@ describe('OrchestratorService integration', () => {
     assert.equal(snapshot.projectUsage?.length, 2);
   });
 
-  it('tracks crew-reviewer PASS/REJECT verdicts and enforces review gate on setPhase', () => {
+  it('tracks crew-security adversarial PASS/REJECT verdicts and enforces review gate on setPhase', () => {
     service.initProject({
       workspacePath: workspaceDir,
       name: 'GateApp',
@@ -405,7 +405,7 @@ describe('OrchestratorService integration', () => {
     });
     service.selectTeam({
       workspacePath: workspaceDir,
-      activeAgentIds: ['crew-api', 'crew-tester', 'crew-reviewer'],
+      activeAgentIds: ['crew-api', 'crew-tester', 'crew-security'],
     });
     // Small project (4 active agents) -> reviewerPhases = [6, 7], so moving to Phase 6 is allowed
     const p6 = service.setPhase({ workspacePath: workspaceDir, phase: 6 });
@@ -419,10 +419,10 @@ describe('OrchestratorService integration', () => {
       assignedAgent: 'crew-api',
     });
 
-    // Attempting to advance Phase 6 -> Phase 7 without crew-reviewer PASS MUST throw
+    // Attempting to advance Phase 6 -> Phase 7 without crew-security PASS MUST throw
     assert.throws(
       () => service.setPhase({ workspacePath: workspaceDir, phase: 7 }),
-      /crew-reviewer has not recorded a PASS verdict for Phase 6/,
+      /crew-security has not recorded a PASS verdict for Phase 6/,
     );
 
     // Record REJECT verdict (attempt #1) -> updates phaseReviews & task.reviewVerdict, still blocks setPhase

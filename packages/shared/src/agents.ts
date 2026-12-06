@@ -135,28 +135,16 @@ export const AGENT_CATALOG: readonly AgentDefinition[] = [
       'Strict test-first TDD unit & integration test authoring from locked Phase 3 contracts before coding, E2E suites, deterministic root-cause debugging, surgical fixes, and regression tests.',
   },
   {
-    id: 'crew-reviewer',
-    name: 'Code Reviewer',
-    role: 'Adversarial Code Reviewer',
-    team: 'quality_ops',
-    teamLabel: TEAM_LABELS.quality_ops,
-    tools: ['read_file', 'run_command'],
-    defaultPhases: [3, 4, 5, 6, 7, 8],
-    onDemandSkills: ['performance-auditing'],
-    summary:
-      'Phase-by-phase adversarial code review hunting spec gaps, unhandled async/null/race bugs, security holes, over-engineering, 3-edge-case break tests, and strict PASS/REJECT gating with exact line numbers and fix instructions.',
-  },
-  {
     id: 'crew-security',
     name: 'Security',
-    role: 'Security Engineer',
+    role: 'Security & Adversarial Code Reviewer',
     team: 'quality_ops',
     teamLabel: TEAM_LABELS.quality_ops,
     tools: ['read_file', 'search_web', 'run_command'],
-    defaultPhases: [3, 7, 8],
+    defaultPhases: [3, 4, 5, 6, 7, 8],
     onDemandSkills: ['performance-auditing', 'third-party-integrations'],
     summary:
-      'Threat modeling, OWASP/dependency/supply-chain vulnerability audits, secret hygiene verification, and performance reviews.',
+      'Threat modeling, OWASP/dependency/secret audits, performance checks, and phase-by-phase adversarial code review hunting spec/contract gaps, async/null/race bugs, over-engineering, 3-edge-case break tests, and strict PASS/REJECT gating.',
   },
   {
     id: 'crew-devops',
@@ -173,7 +161,7 @@ export const AGENT_CATALOG: readonly AgentDefinition[] = [
 ] as const;
 
 /**
- * Maps retired v1 (24-agent) IDs to their consolidated v2 (11-core-agent) successors
+ * Maps retired v1 (24-agent) IDs to their consolidated v2 (10-core-agent) successors
  * so existing workspace checkpoints, tasks, and skill assignments stay 100% compatible.
  */
 export const LEGACY_AGENT_ALIAS_MAP: Record<string, string> = {
@@ -186,7 +174,8 @@ export const LEGACY_AGENT_ALIAS_MAP: Record<string, string> = {
   'crew-mobile': 'crew-frontend',
   'crew-integrator': 'crew-api',
   'crew-debugger': 'crew-tester',
-  'crew-code-reviewer': 'crew-reviewer',
+  'crew-reviewer': 'crew-security',
+  'crew-code-reviewer': 'crew-security',
   'crew-auditor': 'crew-security',
   'crew-performance': 'crew-security',
   'crew-researcher': 'crew-sherlock',

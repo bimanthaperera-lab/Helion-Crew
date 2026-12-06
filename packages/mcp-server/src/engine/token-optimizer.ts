@@ -57,10 +57,7 @@ export function classifyTaskComplexity(params: {
   if (params.priority === 'critical' || CRITICAL_TASK_PATTERN.test(text)) {
     return 'critical';
   }
-  if (agent === 'crew-security' && (params.phase === 3 || params.phase === 7 || params.phase === 8)) {
-    return 'critical';
-  }
-  if (agent === 'crew-reviewer') {
+  if (agent === 'crew-security') {
     return 'critical';
   }
   if (agent === 'crew-architect' && params.phase === 3) {
@@ -140,8 +137,7 @@ export function recommendModelForTask(params: {
     if (
       params.config.mode === 'economy' &&
       agent !== 'crew-architect' &&
-      agent !== 'crew-security' &&
-      agent !== 'crew-reviewer'
+      agent !== 'crew-security'
     ) {
       const tier = ANTIGRAVITY_MODEL_TIERS.hydrogen;
       return {
@@ -209,7 +205,7 @@ export function getFastTrackPhasePlan(params: {
       mergePhase8And9: false,
       reviewerPhases: fullReviewerPhases,
       summary:
-        'Full 9-phase separation active (no phase merging); crew-reviewer runs across Phases 3–8.',
+        'Full 9-phase separation active (no phase merging); crew-security adversarial review runs across Phases 3–8.',
     };
   }
 
@@ -219,7 +215,7 @@ export function getFastTrackPhasePlan(params: {
       mergePhase8And9: true,
       reviewerPhases: codeOnlyReviewerPhases,
       summary:
-        'Economy Fast-Track active: merge Phase 1+2 and Phase 8+9; scope crew-reviewer to Phases 6–7 code/QA gates to save quota.',
+        'Economy Fast-Track active: merge Phase 1+2 and Phase 8+9; scope crew-security code review to Phases 6–7 gates to save quota.',
     };
   }
 
@@ -234,7 +230,7 @@ export function getFastTrackPhasePlan(params: {
       mergePhase8And9: true,
       reviewerPhases: fullReviewerPhases,
       summary:
-        'Large scope: keep P1 & P2 separate, merge P8 + P9; crew-reviewer runs across Phases 3–8.',
+        'Large scope: keep P1 & P2 separate, merge P8 + P9; crew-security adversarial review runs across Phases 3–8.',
     };
   }
 
@@ -244,8 +240,8 @@ export function getFastTrackPhasePlan(params: {
     mergePhase8And9: true,
     reviewerPhases: isSmallProject ? codeOnlyReviewerPhases : fullReviewerPhases,
     summary: isSmallProject
-      ? 'Small-project Fast-Track: combine P1+P2 & P8+P9; scope crew-reviewer to Phases 6–7 code/QA gates.'
-      : 'Fast-Track active: combine Phase 1+2 in a single Sherlock pass and Phase 8+9 in a single DevOps/Docs pass; crew-reviewer runs across Phases 3–8.',
+      ? 'Small-project Fast-Track: combine P1+P2 & P8+P9; scope crew-security code review to Phases 6–7 gates.'
+      : 'Fast-Track active: combine Phase 1+2 in a single Sherlock pass and Phase 8+9 in a single DevOps/Docs pass; crew-security adversarial review runs across Phases 3–8.',
   };
 }
 

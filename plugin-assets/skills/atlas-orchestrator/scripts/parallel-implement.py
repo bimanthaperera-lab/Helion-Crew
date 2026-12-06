@@ -3,7 +3,7 @@ Helion Crew — Phase 6 Strict Test-First TDD & Parallel Coder Implementation Te
 Invoke via `run_workflow(ScriptPath=..., Args={"test_tasks": [...], "tasks": [...], "workspace_mode": "share"})`.
 - Phase 6A (Strict Test-First Red): ALWAYS runs `crew-tester` Unit & Integration test tasks FIRST against `docs/02-requirements.md` and the Phase 3 Locked File-Path, Export & API Contract Table (`docs/03-architecture.md`).
 - Phase 6B (Parallel Coder Green): Runs independent Coder tasks in parallel against the pre-authored tests and locked contracts.
-- Phase 6C (Post-Batch Gate): After this workflow returns, Atlas MUST run `crew-reviewer` (PASS/REJECT gate) and transfer any REJECT findings back to the owning Coder agent.
+- Phase 6C (Post-Batch Gate): After this workflow returns, Atlas MUST run `crew-security` (adversarial PASS/REJECT gate via `crew_record_review`) and transfer any REJECT findings back to the owning Coder agent.
 Honors per-task `recommendedModel` ('flash_lite' / 'flash' -> Gemini 4 Hydrogen, 'inherit' -> User Selected).
 Never place user approval checkpoints inside a run_workflow script.
 """
@@ -36,7 +36,7 @@ def build_agent_call(t):
         else "Read the Phase 3 Locked Contract Table (`docs/03-architecture.md`) and `crew-tester`'s pre-authored "
         "Test-First suites, implement cleanly matching locked file paths/exports without over-engineering or "
         "security/async/null/race flaws, NEVER modify `crew-tester`'s existing test files or weaken assertions, "
-        "pass all tests, and prepare for strict `crew-reviewer` PASS/REJECT gating via `crew_record_review`."
+        "pass all tests, and prepare for strict `crew-security` adversarial PASS/REJECT gating via `crew_record_review`."
     )
     return agent(
         prompt=(
@@ -71,4 +71,4 @@ results = await parallel(tasks, build_agent_call)
 for r in results:
     log(f"[{r['status']}] {r['taskId']} -> {len(r['filesChanged'])} file(s) changed")
 
-print({"testResults": test_results, "results": results, "nextRequiredGate": "crew-reviewer"})
+print({"testResults": test_results, "results": results, "nextRequiredGate": "crew-security"})

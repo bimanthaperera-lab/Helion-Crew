@@ -251,7 +251,7 @@ describe('Lifecycle hooks safety, context, and 5h quota guard', () => {
     // 2. When a Coder (crew-api) is working and crew-tester is NOT working, editing an existing test file triggers force_ask
     service.selectTeam({
       workspacePath: workspaceDir,
-      activeAgentIds: ['crew-api', 'crew-tester', 'crew-reviewer'],
+      activeAgentIds: ['crew-api', 'crew-tester', 'crew-security'],
     });
     const apiTask = service.createTask({
       workspacePath: workspaceDir,

@@ -209,8 +209,8 @@ export class OrchestratorService {
 
     const skipped = new Set(input.skipPhases ?? []);
 
-    // Enforce crew-reviewer PASS gate when advancing forward past an active reviewer phase
-    const reviewerActive = Boolean(project.agents['crew-reviewer']?.active);
+    // Enforce crew-security adversarial PASS gate when advancing forward past an active reviewer phase
+    const reviewerActive = Boolean(project.agents['crew-security']?.active);
     if (reviewerActive && !input.bypassReviewGate && input.phase > project.currentPhase) {
       const activeAgentsCount = Object.values(project.agents).filter((a) => a.active).length;
       const fastTrack = getFastTrackPhasePlan({
@@ -226,7 +226,7 @@ export class OrchestratorService {
         if (review?.verdict !== 'PASS') {
           const currentState = review ? `${review.verdict} (attempt #${review.attempts})` : 'NOT_REVIEWED';
           throw new Error(
-            `Cannot advance from Phase ${pNum} to Phase ${input.phase}: crew-reviewer has not recorded a PASS verdict for Phase ${pNum} (current: ${currentState}). Run crew-reviewer and record its verdict via crew_record_review before advancing.`,
+            `Cannot advance from Phase ${pNum} to Phase ${input.phase}: crew-security has not recorded a PASS verdict for Phase ${pNum} (current: ${currentState}). Run crew-security adversarial review and record its verdict via crew_record_review before advancing.`,
           );
         }
       }
@@ -276,7 +276,7 @@ export class OrchestratorService {
     if (!project) throw new Error('Project not initialized in workspace.');
 
     const now = new Date().toISOString();
-    const reviewerId = resolveAgentId(input.reviewerAgent ?? 'crew-reviewer');
+    const reviewerId = resolveAgentId(input.reviewerAgent ?? 'crew-security');
     const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
     if (!project.phaseReviews) project.phaseReviews = {};
     const prev = project.phaseReviews[String(input.phase)];
