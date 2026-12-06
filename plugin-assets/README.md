@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" alt="Helion Crew Logo" width="120" />
 </p>
 
-# Helion Crew — Google Antigravity Plugin (v2.2 — 11 Core Agents)
+# Helion Crew — Google Antigravity Plugin (v2.3 — 11 Core Agents)
 
 A streamlined, token-efficient **11-Core-Agent AI Software Development Crew** + **5 On-Demand Specialist Skills** + **GitHub Skill Manager** for Google Antigravity, coordinated by **Atlas (Project Manager)** with **Spec-First/Parallel QA** and **Phase-by-Phase Adversarial Code Review**.
 
