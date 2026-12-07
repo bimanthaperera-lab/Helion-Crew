@@ -164,7 +164,7 @@ Upgrading a project mid-flight (e.g., `small` → `standard`) preserves every co
 
 ### 2. Interactive MCP App Dashboard & Dedicated Settings Page (`⚙️`)
 Bundled into a single self-contained HTML MCP App (`ui://ai-dev-crew/dashboard.html`) available from both Antigravity's **Side Pane (`+` → Helion Crew)** and **Left Sidebar (`Helion Crew`)**:
-- **6 Operational Tabs** with pagination across high-volume views: **Crew Roster & Agent Detail Drawer**, **Project Usage** (`By Project` & `Agent × Project Matrix`, also queryable via `crew_project_agent_usage`), **Approvals Queue**, **Skills Manager**, **Activity & Audit Log**, and **Memory & Checkpoints**.
+- **6 Operational Tabs** with pagination across high-volume views: **Crew Roster & Agent Detail Drawer** (per-agent live transcript token & default context window meters + **`Reset & Compact`** / **`Checkpoint for /compact`** with `>=50%` smart highlight), **Project Usage** (strictly scoped to the active selected project's specialists & token footprint), **Approvals Queue**, **Skills Manager**, **Activity & Audit Log**, and **Memory & Checkpoints**.
 - **Floating Essential-Only Push Notifications**: Unobtrusive live alerts for critical actions without cluttering the workspace.
 - **4 Switchable Color Themes** *(persisted across sessions)*:
   - **Helion Midnight** *(Default — `#080D1B` / `#101A30` / `#087BFF` / `#00D9FF` / `#8B5CF6`)*

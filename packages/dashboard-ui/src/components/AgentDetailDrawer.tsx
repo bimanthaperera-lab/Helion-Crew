@@ -223,60 +223,77 @@ export const AgentDetailDrawer: React.FC<Props> = ({
             <span className="badge">Completed: {agentState.completedTasks}</span>
             <span className="badge">Failed: {agentState.failedTasks}</span>
           </div>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-              flexWrap: 'wrap',
-              marginBottom: 10,
-              padding: '7px 9px',
-              borderRadius: 8,
-              background: 'var(--bg-primary)',
-              border: '1px solid var(--border-secondary)',
-            }}
-          >
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span className="badge violet">
-                  Tokens:{' '}
-                  {agentState.estimatedTokensUsed && agentState.estimatedTokensUsed > 0
-                    ? `${agentState.tokenMetricSource === 'transcript' ? '' : '~'}${agentState.estimatedTokensUsed.toLocaleString()}`
-                    : '0'}{' '}
-                  / {(agentState.contextWindowTokens ?? 200_000).toLocaleString()} (
-                  {agentState.estimatedContextPercent ?? 0}%)
-                  {agentState.tokenMetricSource === 'transcript'
-                    ? ` · Live Transcript${agentState.transcriptBytes ? ` (${(agentState.transcriptBytes / 1024).toFixed(1)} KB)` : ''}`
-                    : ' · Est.'}
-                </span>
-                {(agentState.estimatedContextPercent ?? 0) >= 50 && (
-                  <span className="badge warning">Compact recommended</span>
+          {(() => {
+            const ctxPct = agentState.estimatedContextPercent ?? 0;
+            const usedTok = agentState.estimatedTokensUsed ?? 0;
+            const isHighContext = ctxPct >= 50;
+            const canTriggerCompact = agentDef.isCoordinator || usedTok > 0;
+            const buttonLabel = agentDef.isCoordinator
+              ? 'Checkpoint for /compact'
+              : 'Reset & Compact';
+
+            return (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  marginBottom: 10,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: isHighContext ? 'var(--warning-bg)' : 'var(--bg-primary)',
+                  border: `1px solid ${isHighContext ? 'var(--warning)' : 'var(--border-secondary)'}`,
+                }}
+              >
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span className={`badge ${isHighContext ? 'waiting_approval' : 'violet'}`}>
+                      Tokens:{' '}
+                      {usedTok > 0
+                        ? `${agentState.tokenMetricSource === 'transcript' ? '' : '~'}${usedTok.toLocaleString()}`
+                        : '0'}{' '}
+                      / {(agentState.contextWindowTokens ?? 200_000).toLocaleString()} ({ctxPct}%)
+                      {agentState.tokenMetricSource === 'transcript'
+                        ? ` · Live Transcript${agentState.transcriptBytes ? ` (${(agentState.transcriptBytes / 1024).toFixed(1)} KB)` : ''}`
+                        : ' · Est.'}
+                    </span>
+                    {isHighContext && <span className="badge waiting_approval">Recommended</span>}
+                  </div>
+                  {isHighContext ? (
+                    <div className="brand-sub" style={{ marginTop: 4, color: 'var(--warning)' }}>
+                      {agentDef.isCoordinator
+                        ? 'High main-chat context (>=50%) — save a checkpoint, then run /compact in chat.'
+                        : 'High subagent context (>=50%) — Reset & Compact prevents context rot on the next turn.'}
+                    </div>
+                  ) : agentState.compactedAt ? (
+                    <div className="brand-sub" style={{ marginTop: 4 }}>
+                      Last compacted: {new Date(agentState.compactedAt).toLocaleTimeString()}
+                    </div>
+                  ) : null}
+                </div>
+                {onCompactContext && (
+                  <button
+                    type="button"
+                    className={`btn-with-icon ${isHighContext ? 'btn-compact-recommended' : 'btn-compact-subtle'}`}
+                    disabled={busy || !canTriggerCompact}
+                    title={
+                      agentDef.isCoordinator
+                        ? 'Save a verified checkpoint & compact handoff brief, then run /compact in your Antigravity chat'
+                        : canTriggerCompact
+                          ? 'Save a compact working brief & clear session ID so the next subagent delegation opens a fresh context window'
+                          : 'No subagent context accumulated yet'
+                    }
+                    onClick={() => onCompactContext(agentDef.id)}
+                  >
+                    <IconMinimize size={13} />
+                    <span>{buttonLabel}</span>
+                  </button>
                 )}
               </div>
-              {agentState.compactedAt && (
-                <div className="brand-sub" style={{ marginTop: 4 }}>
-                  Last compacted: {new Date(agentState.compactedAt).toLocaleTimeString()}
-                </div>
-              )}
-            </div>
-            {onCompactContext && (
-              <button
-                type="button"
-                className={`btn-with-icon ${(agentState.estimatedContextPercent ?? 0) >= 50 ? 'btn-warn-compact' : ''}`}
-                disabled={busy}
-                title={
-                  agentDef.isCoordinator
-                    ? 'Save a verified checkpoint & compact handoff brief, then run /compact in chat'
-                    : 'Save compact working brief & clear session ID so next run starts with a fresh context window'
-                }
-                onClick={() => onCompactContext(agentDef.id)}
-              >
-                <IconMinimize size={13} />
-                <span>{agentDef.isCoordinator ? 'Checkpoint for /compact' : 'Reset & Compact'}</span>
-              </button>
-            )}
-          </div>
+            );
+          })()}
           <p style={{ margin: '0 0 8px 0', color: 'var(--text-secondary)' }}>{agentDef.summary}</p>
           <div style={{ fontSize: 11.5 }}>
             <strong>Tools:</strong> {agentDef.tools.join(', ')}

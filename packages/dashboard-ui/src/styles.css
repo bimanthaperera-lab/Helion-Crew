@@ -1680,15 +1680,31 @@ button.btn-primary:hover:not(:disabled) {
   border-radius: 7px;
 }
 
-.btn-warn-compact {
-  border-color: var(--warning);
-  background: var(--warning-bg);
-  color: var(--warning);
+.btn-compact-subtle {
+  background: var(--bg-secondary);
+  border-color: var(--border-secondary);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  padding: 5px 9px;
 }
 
-.btn-warn-compact:hover:not(:disabled) {
+.btn-compact-subtle:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.btn-compact-recommended {
+  background: var(--warning-bg);
   border-color: var(--warning);
-  filter: brightness(1.08);
+  color: var(--warning);
+  font-size: 11.5px;
+  padding: 5px 10px;
+}
+
+.btn-compact-recommended:hover:not(:disabled) {
+  background: var(--warning);
+  color: #080d1b;
+  border-color: var(--warning);
 }
 
 /* Floating Push Notifications (Zero Layout Shift) */
