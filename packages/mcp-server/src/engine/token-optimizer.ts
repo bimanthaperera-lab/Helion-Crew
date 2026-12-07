@@ -1,16 +1,26 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   ANTIGRAVITY_MODEL_TIERS,
+  WORKFLOW_PROFILES,
   resolveAgentId,
+  type AgentMessage,
+  type AgentState,
   type AntigravityModelKey,
+  type AuditEvent,
+  type ContextHealth,
   type CrewTask,
   type ImportedSkillRecord,
+  type PhaseNumber,
   type RuntimeModelTier,
   type TaskComplexity,
   type TaskPriority,
+  type TokenMetricSource,
   type TokenOptimizationConfig,
   type TokenSavingsSummary,
+  type WorkflowProfile,
+  type WorkflowProfilePreference,
 } from '@ai-dev-crew/shared';
 
 // Measured v2.1.0 baseline per-turn overhead:
@@ -26,6 +36,103 @@ const COMPLEX_TASK_PATTERN =
 
 const TRIVIAL_TASK_PATTERN =
   /\b(readme|changelog|env\.example|gitignore|license|typo|badge|smoke[- ]check|format|lint|status[- ]summary|seed[- ]data|mock[- ]data|fixture|copywriting|placeholder|boilerplate[- ]types)\b/i;
+
+const ENTERPRISE_PROJECT_PATTERN =
+  /\b(enterprise|microservices|distributed|multi[- ]tenant|kubernetes|k8s|hipaa|soc2|pci[- ]dss|compliance|high[- ]availability|multi[- ]region|monorepo|erp|banking|healthcare)\b/i;
+
+const MICRO_PROJECT_PATTERN =
+  /\b(bug[- ]?fix|hotfix|quick[- ]?fix|patch|typo|snippet|one[- ]?off|small[- ]?script|single[- ]?component|config[- ]?tweak|minor[- ]?edit|refactor[- ]?function|fix[- ]?bug|utility[- ]?script)\b/i;
+
+const SMALL_PROJECT_PATTERN =
+  /\b(landing[- ]?page|portfolio|static[- ]?site|brochure|calculator|todo|to-do|counter|timer|pomodoro|weather[- ]?widget|widget|mini[- ]?app|mini[- ]?api|prototype|poc|proof[- ]of[- ]concept|chrome[- ]?extension|browser[- ]?extension|markdown[- ]?preview|simple[- ]?cli|cli[- ]?tool|cli[- ]?utility|small[- ]?app|personal[- ]?blog|resume[- ]?site)\b/i;
+
+const STANDARD_HEAVY_SIGNAL_PATTERN =
+  /\b(full[- ]?stack|saas|auth|authentication|oauth|jwt|rbac|database|postgres|postgresql|mysql|mongodb|prisma|drizzle|supabase|stripe|payment|billing|subscription|checkout|ecommerce|e-commerce|marketplace|dashboard|admin[- ]?panel|realtime|websocket|mobile[- ]?app|react[- ]?native|flutter|expo|graphql|rest[- ]?api|backend[- ]?api|api[- ]?service)\b/i;
+
+export interface WorkflowClassificationResult {
+  workflowProfile: WorkflowProfile;
+  source: 'explicit' | 'global_default' | 'auto_detected';
+  reason: string;
+}
+
+export function classifyProjectWorkflowProfile(params: {
+  name: string;
+  idea: string;
+  projectType: string;
+  explicitProfile?: WorkflowProfilePreference;
+  defaultPreference?: WorkflowProfilePreference;
+  tokenMode?: TokenOptimizationConfig['mode'];
+}): WorkflowClassificationResult {
+  if (params.explicitProfile && params.explicitProfile !== 'auto') {
+    const info = WORKFLOW_PROFILES[params.explicitProfile];
+    return {
+      workflowProfile: params.explicitProfile,
+      source: 'explicit',
+      reason: `Explicitly selected ${info.label} (${info.shortBadge}).`,
+    };
+  }
+
+  if (params.defaultPreference && params.defaultPreference !== 'auto') {
+    const info = WORKFLOW_PROFILES[params.defaultPreference];
+    return {
+      workflowProfile: params.defaultPreference,
+      source: 'global_default',
+      reason: `Applied Settings default workflow profile: ${info.label} (${info.shortBadge}).`,
+    };
+  }
+
+  if (params.tokenMode === 'max_quality') {
+    return {
+      workflowProfile: 'enterprise',
+      source: 'global_default',
+      reason: 'Max Quality mode defaults to Full 9-Phase Enterprise workflow.',
+    };
+  }
+
+  const combined = `${params.name} ${params.idea} ${params.projectType}`;
+  const normalizedType = params.projectType.trim().toLowerCase();
+
+  if (ENTERPRISE_PROJECT_PATTERN.test(combined)) {
+    return {
+      workflowProfile: 'enterprise',
+      source: 'auto_detected',
+      reason: 'Detected enterprise/distributed/regulated scope signals -> Full 9-Phase workflow.',
+    };
+  }
+
+  const hasHeavySignals = STANDARD_HEAVY_SIGNAL_PATTERN.test(combined);
+
+  if (
+    (!hasHeavySignals && MICRO_PROJECT_PATTERN.test(combined)) ||
+    /^(script|hotfix|bugfix|utility|patch)$/.test(normalizedType)
+  ) {
+    return {
+      workflowProfile: 'micro',
+      source: 'auto_detected',
+      reason: 'Detected quick fix/script/single-component scope -> Express 2-stage workflow (P6 -> P7).',
+    };
+  }
+
+  if (
+    (!hasHeavySignals && SMALL_PROJECT_PATTERN.test(combined)) ||
+    /^(static-site|landing-page|widget|chrome-extension|prototype|portfolio)$/.test(normalizedType) ||
+    (!hasHeavySignals &&
+      /^(cli-tool|cli|library)$/.test(normalizedType) &&
+      params.idea.trim().length <= 160)
+  ) {
+    return {
+      workflowProfile: 'small',
+      source: 'auto_detected',
+      reason: 'Detected compact single-module/landing/CLI scope -> Lean 3-stage workflow (P2 -> P6 -> P7).',
+    };
+  }
+
+  return {
+    workflowProfile: 'standard',
+    source: 'auto_detected',
+    reason: 'Detected multi-module/full-stack/API scope -> Standard 6-stage workflow (P5 folded into P3, P1+2 & P8+9 merged).',
+  };
+}
 
 export interface TaskModelRecommendation {
   complexity: TaskComplexity;
@@ -190,7 +297,11 @@ export function getFastTrackPhasePlan(params: {
   projectType: string;
   activeAgentsCount: number;
   config: TokenOptimizationConfig;
+  workflowProfile?: WorkflowProfile;
 }): {
+  workflowProfile: WorkflowProfile;
+  activePhases: PhaseNumber[];
+  skippedPhases: PhaseNumber[];
   mergePhase1And2: boolean;
   mergePhase8And9: boolean;
   reviewerPhases: number[];
@@ -199,8 +310,44 @@ export function getFastTrackPhasePlan(params: {
   const fullReviewerPhases = [3, 4, 5, 6, 7, 8];
   const codeOnlyReviewerPhases = [6, 7];
 
-  if (!params.config.mergeLightweightPhases || params.config.mode === 'max_quality') {
+  if (params.workflowProfile === 'micro') {
+    const info = WORKFLOW_PROFILES.micro;
     return {
+      workflowProfile: 'micro',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: [...info.defaultReviewerPhases],
+      summary:
+        'Express workflow (micro — 2 stages: P6 Build -> P7 Verify/Review); skips P1–P5 & P8–P9 (~75–85% token savings).',
+    };
+  }
+
+  if (params.workflowProfile === 'small') {
+    const info = WORKFLOW_PROFILES.small;
+    return {
+      workflowProfile: 'small',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: [...info.defaultReviewerPhases],
+      summary:
+        'Lean workflow (small — 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); skips P1, P3–P5 & P8–P9 (~55–70% token savings).',
+    };
+  }
+
+  if (
+    params.workflowProfile === 'enterprise' ||
+    !params.config.mergeLightweightPhases ||
+    params.config.mode === 'max_quality'
+  ) {
+    const info = WORKFLOW_PROFILES.enterprise;
+    return {
+      workflowProfile: 'enterprise',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
       mergePhase1And2: false,
       mergePhase8And9: false,
       reviewerPhases: fullReviewerPhases,
@@ -209,8 +356,26 @@ export function getFastTrackPhasePlan(params: {
     };
   }
 
-  if (params.config.mode === 'economy') {
+  if (params.workflowProfile === 'standard') {
+    const info = WORKFLOW_PROFILES.standard;
     return {
+      workflowProfile: 'standard',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: codeOnlyReviewerPhases,
+      summary:
+        'Standard workflow (6 stages: P1+2 merged -> P3 Arch+DAG -> optional P4 UI -> P6 Build -> P7 QA/Security -> P8+9 merged); crew-security gates P6–P7.',
+    };
+  }
+
+  if (params.config.mode === 'economy') {
+    const info = WORKFLOW_PROFILES.standard;
+    return {
+      workflowProfile: 'standard',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
       mergePhase1And2: true,
       mergePhase8And9: true,
       reviewerPhases: codeOnlyReviewerPhases,
@@ -225,7 +390,11 @@ export function getFastTrackPhasePlan(params: {
     /enterprise|distributed|microservices/i.test(params.projectType);
 
   if (isMassiveEnterprise) {
+    const info = WORKFLOW_PROFILES.enterprise;
     return {
+      workflowProfile: 'enterprise',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
       mergePhase1And2: false,
       mergePhase8And9: true,
       reviewerPhases: fullReviewerPhases,
@@ -235,7 +404,11 @@ export function getFastTrackPhasePlan(params: {
   }
 
   const isSmallProject = params.activeAgentsCount <= 6;
+  const info = WORKFLOW_PROFILES.standard;
   return {
+    workflowProfile: 'standard',
+    activePhases: [...info.activePhases],
+    skippedPhases: [...info.skippedPhases],
     mergePhase1And2: true,
     mergePhase8And9: true,
     reviewerPhases: isSmallProject ? codeOnlyReviewerPhases : fullReviewerPhases,
@@ -414,6 +587,263 @@ export function computeTokenSavingsSummary(params: {
     hydrogenTasksCount,
     frontierTasksCount,
     metricSource: 'estimated_bytes_4b_per_token',
+  };
+}
+
+export interface TranscriptTokenReading {
+  bytes: number;
+  estimatedTokens: number;
+  filePath: string;
+}
+
+const SAFE_CONVERSATION_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
+
+export function getDefaultAntigravityBrainDir(): string {
+  if (process.env.AGY_BRAIN_DIR && process.env.AGY_BRAIN_DIR.trim().length > 0) {
+    return path.resolve(process.env.AGY_BRAIN_DIR.trim());
+  }
+  return path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+}
+
+/**
+ * Reads an Antigravity conversation's real transcript JSONL file size
+ * (`transcript_full.jsonl` preferred, falling back to `transcript.jsonl`)
+ * via O(1) statSync. Rejects malformed/path-traversal conversation IDs.
+ */
+export function readConversationTranscriptTokens(
+  conversationId: string | null | undefined,
+  brainDirOverride?: string,
+): TranscriptTokenReading | null {
+  if (!conversationId || !SAFE_CONVERSATION_ID_RE.test(conversationId)) {
+    return null;
+  }
+  const brainDir = brainDirOverride ? path.resolve(brainDirOverride) : getDefaultAntigravityBrainDir();
+  const logsDir = path.join(brainDir, conversationId, '.system_generated', 'logs');
+  const candidates = [
+    path.join(logsDir, 'transcript_full.jsonl'),
+    path.join(logsDir, 'transcript.jsonl'),
+  ];
+
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const stat = fs.statSync(filePath);
+        if (stat.isFile() && stat.size > 0) {
+          return {
+            bytes: stat.size,
+            estimatedTokens: Math.max(1, Math.round(stat.size / 4)),
+            filePath,
+          };
+        }
+      }
+    } catch {
+      // Ignore transient filesystem errors
+    }
+  }
+  return null;
+}
+
+export interface AgentTokenMetrics {
+  estimatedTokensUsed: number;
+  contextWindowTokens: number;
+  activeModelTierKey: AntigravityModelKey;
+  estimatedContextPercent: number;
+  tokenMetricSource: TokenMetricSource;
+  transcriptBytes: number;
+}
+
+const COMPLEXITY_WORK_WEIGHT: Record<TaskComplexity, number> = {
+  trivial: 0.6,
+  standard: 1.0,
+  complex: 1.7,
+  critical: 2.1,
+};
+
+export function computeAgentTokenMetrics(params: {
+  agentId: string;
+  agentState?: AgentState;
+  agentTasks: CrewTask[];
+  agentMessages: AgentMessage[];
+  agentAuditEvents: AuditEvent[];
+  noteMarkdown?: string;
+  assignedSkillsCount: number;
+  contextHealth?: ContextHealth;
+  tokenConfig: TokenOptimizationConfig;
+  brainDir?: string;
+}): AgentTokenMetrics {
+  const sortedTasks = [...params.agentTasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const activeTask =
+    sortedTasks.find((t) => t.status === 'in_progress' || t.status === 'in_review') ??
+    sortedTasks[0];
+
+  const isFrontierCore =
+    params.agentId === 'crew-atlas' ||
+    params.agentId === 'crew-security' ||
+    params.agentId === 'crew-architect';
+
+  const activeModelTierKey: AntigravityModelKey =
+    activeTask?.modelTierKey ??
+    params.agentState?.activeModelTierKey ??
+    (params.tokenConfig.modelRouting === 'user_selected' ||
+    params.tokenConfig.mode === 'max_quality' ||
+    isFrontierCore
+      ? 'user_selected'
+      : 'hydrogen');
+
+  const contextWindowTokens =
+    params.agentState?.contextWindowTokens ??
+    ANTIGRAVITY_MODEL_TIERS[activeModelTierKey].defaultContextWindowTokens;
+
+  // Priority 1: Live Antigravity transcript reading via conversationId (real JSONL file bytes / 4)
+  const convIdCandidate =
+    params.agentState?.lastConversationId ??
+    (params.agentId === 'crew-atlas' ? params.contextHealth?.conversationId : null);
+  const liveTranscript = readConversationTranscriptTokens(convIdCandidate, params.brainDir);
+
+  if (liveTranscript) {
+    const estimatedTokensUsed = liveTranscript.estimatedTokens;
+    const estimatedContextPercent =
+      contextWindowTokens > 0
+        ? Math.min(100, Math.round((estimatedTokensUsed / contextWindowTokens) * 100))
+        : 0;
+    return {
+      estimatedTokensUsed,
+      contextWindowTokens,
+      activeModelTierKey,
+      estimatedContextPercent,
+      tokenMetricSource: 'transcript',
+      transcriptBytes: liveTranscript.bytes,
+    };
+  }
+
+  // Priority 2: Hook-recorded transcript bytes on AgentState or ContextHealth (Atlas)
+  if (params.agentState?.tokenMetricSource === 'transcript' && (params.agentState.transcriptBytes ?? 0) > 0) {
+    const bytes = params.agentState.transcriptBytes ?? 0;
+    const estimatedTokensUsed = Math.max(
+      params.agentState.estimatedTokensUsed ?? 0,
+      Math.round(bytes / 4),
+    );
+    const estimatedContextPercent =
+      contextWindowTokens > 0
+        ? Math.min(100, Math.round((estimatedTokensUsed / contextWindowTokens) * 100))
+        : 0;
+    return {
+      estimatedTokensUsed,
+      contextWindowTokens,
+      activeModelTierKey,
+      estimatedContextPercent,
+      tokenMetricSource: 'transcript',
+      transcriptBytes: bytes,
+    };
+  }
+
+  if (params.agentId === 'crew-atlas' && (params.contextHealth?.transcriptBytes ?? 0) > 0) {
+    const bytes = params.contextHealth?.transcriptBytes ?? 0;
+    const estimatedTokensUsed = Math.round(bytes / 4);
+    const estimatedContextPercent =
+      contextWindowTokens > 0
+        ? Math.min(100, Math.round((estimatedTokensUsed / contextWindowTokens) * 100))
+        : 0;
+    return {
+      estimatedTokensUsed,
+      contextWindowTokens,
+      activeModelTierKey,
+      estimatedContextPercent,
+      tokenMetricSource: 'transcript',
+      transcriptBytes: bytes,
+    };
+  }
+
+  // Priority 3: Heuristic fallback when no transcript conversationId is linked yet
+  const compactedAtIso = params.agentState?.compactedAt ?? null;
+  const effectiveTasks = compactedAtIso
+    ? params.agentTasks.filter((t) => t.updatedAt > compactedAtIso)
+    : params.agentTasks;
+  const effectiveMessages = compactedAtIso
+    ? params.agentMessages.filter((m) => m.createdAt > compactedAtIso)
+    : params.agentMessages;
+  const effectiveAudits = compactedAtIso
+    ? params.agentAuditEvents.filter((e) => e.timestamp > compactedAtIso)
+    : params.agentAuditEvents;
+
+  const reportedTokens = params.agentState?.estimatedTokensUsed ?? 0;
+
+  const noteBytes = Buffer.byteLength(params.noteMarkdown ?? '', 'utf8');
+  let textBytes = noteBytes;
+  for (const t of effectiveTasks) {
+    textBytes += Buffer.byteLength(
+      `${t.title}\n${t.description}\n${t.deliverables.join(' ')}\n${t.acceptanceCriteria.join(' ')}\n${t.resultSummary ?? ''}`,
+      'utf8',
+    );
+  }
+  for (const m of effectiveMessages) {
+    textBytes += Buffer.byteLength(`${m.subject}\n${m.body}`, 'utf8');
+  }
+  const textTokens = Math.round(textBytes / 4);
+  const noteOnlyTokens = Math.round(noteBytes / 4);
+
+  let estimatedTokensUsed = reportedTokens;
+
+  if (params.agentId === 'crew-atlas') {
+    const ch = params.contextHealth;
+    const chFresh = !compactedAtIso || (ch?.updatedAt ?? '') > compactedAtIso;
+    const stepTokens = chFresh && ch && ch.stepCount > 0 ? ch.stepCount * 850 : 0;
+    const hasPostCompactActivity =
+      effectiveTasks.length > 0 ||
+      effectiveMessages.length > 0 ||
+      effectiveAudits.length > 0;
+    const activityTokens = hasPostCompactActivity
+      ? Math.round(
+          2200 +
+            params.assignedSkillsCount * 280 +
+            textTokens +
+            effectiveAudits.length * 160,
+        )
+      : noteOnlyTokens;
+    estimatedTokensUsed = Math.max(reportedTokens, stepTokens, activityTokens);
+  } else {
+    const hasStartedWork =
+      effectiveTasks.some((t) => t.status !== 'pending') ||
+      effectiveMessages.length > 0 ||
+      params.agentState?.status === 'working';
+
+    if (hasStartedWork) {
+      let workTokens = 0;
+      for (const t of effectiveTasks) {
+        const w = COMPLEXITY_WORK_WEIGHT[t.complexity ?? 'standard'];
+        if (t.status === 'completed') workTokens += Math.round(5200 * w);
+        else if (t.status === 'in_progress' || t.status === 'in_review') {
+          workTokens += Math.round(3200 * w);
+        } else if (t.status === 'failed' || t.status === 'blocked') {
+          workTokens += Math.round(2800 * w);
+        }
+      }
+      const basePromptTokens = 1600 + params.assignedSkillsCount * 320;
+      const computed = Math.round(basePromptTokens + textTokens + workTokens);
+      estimatedTokensUsed = Math.max(reportedTokens, computed);
+    } else if (compactedAtIso) {
+      estimatedTokensUsed = Math.max(reportedTokens, noteOnlyTokens);
+    } else if (noteBytes > 0) {
+      estimatedTokensUsed = Math.max(reportedTokens, 1600 + noteOnlyTokens);
+    }
+  }
+
+  const computedPct =
+    contextWindowTokens > 0
+      ? Math.min(100, Math.round((estimatedTokensUsed / contextWindowTokens) * 100))
+      : 0;
+  const estimatedContextPercent = Math.max(
+    computedPct,
+    params.agentState?.estimatedContextPercent ?? 0,
+  );
+
+  return {
+    estimatedTokensUsed,
+    contextWindowTokens,
+    activeModelTierKey,
+    estimatedContextPercent,
+    tokenMetricSource: 'estimated',
+    transcriptBytes: 0,
   };
 }
 

@@ -17,6 +17,9 @@ import {
   TaskPrioritySchema,
   TaskStatusSchema,
   TokenEfficiencyModeSchema,
+  WORKFLOW_PROFILES,
+  WorkflowProfilePreferenceSchema,
+  WorkflowProfileSchema,
 } from '@ai-dev-crew/shared';
 import { OrchestratorService } from './tools/orchestrator-service.js';
 import { buildModelToolResult, buildUiToolResult } from './engine/token-optimizer.js';
@@ -49,7 +52,7 @@ const service = new OrchestratorService(dataDir, pluginRoot);
 const server = new McpServer(
   {
     name: 'helion-crew',
-    version: '2.3.0',
+    version: '2.4.0',
   },
   {
     capabilities: {
@@ -147,20 +150,47 @@ server.registerTool(
   'crew_init_project',
   {
     title: 'Initialize Crew Project',
-    description: 'Initialize a new AI Dev Crew project in a workspace and register all 24 agents.',
+    description:
+      'Initialize a new Helion Crew project in a workspace, auto-sizing its workflow tier (micro=2 stages, small=3 stages, standard=6 stages, enterprise=9 stages) to avoid unnecessary token overhead on small projects.',
     inputSchema: {
       workspacePath: z.string().describe('Absolute workspace directory path'),
       name: z.string().describe('Short project name'),
       idea: z.string().describe('Initial user software idea'),
-      projectType: z.string().describe('e.g. fullstack-web, mobile-app, api-service, cli-tool, library'),
+      projectType: z.string().describe('e.g. fullstack-web, mobile-app, api-service, landing-page, cli-tool, script, bugfix, library'),
+      workflowProfile: WorkflowProfilePreferenceSchema.optional().describe(
+        'Optional workflow size override: auto (default), micro (2 stages), small (3 stages), standard (6 stages), or enterprise (9 stages).',
+      ),
       rolloverMode: ContextRolloverModeSchema.optional(),
     },
   },
   async (args) => {
     const project = service.initProject(args);
+    const profileKey = project.workflowProfile ?? 'standard';
+    const profileInfo = WORKFLOW_PROFILES[profileKey];
     return jsonResult(
-      `Initialized AI Dev Crew project "${project.name}" (${project.projectId}) in ${project.workspacePath}.`,
-      { project },
+      `Initialized Helion Crew project "${project.name}" (${project.projectId}) in ${project.workspacePath}. Workflow: ${profileInfo.shortBadge} [Active: P${profileInfo.activePhases.join(', P')} | Starting at P${project.currentPhase} | ${profileInfo.estimatedSavingsLabel}].`,
+      { project, workflowProfile: profileInfo },
+    );
+  },
+);
+
+server.registerTool(
+  'crew_set_workflow_profile',
+  {
+    title: 'Set Project Workflow Tier',
+    description:
+      'Upgrade or switch the active project workflow profile mid-project (micro=2 stages, small=3 stages, standard=6 stages, enterprise=9 stages) while preserving completed phases and tasks.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      workflowProfile: WorkflowProfileSchema.describe('Target workflow tier: micro, small, standard, or enterprise'),
+    },
+  },
+  async (args) => {
+    const project = service.setWorkflowProfile(args);
+    const info = WORKFLOW_PROFILES[args.workflowProfile];
+    return jsonResult(
+      `Switched "${project.name}" to ${info.shortBadge} [Active: P${info.activePhases.join(', P')} | Current: P${project.currentPhase}].`,
+      { workflowProfile: args.workflowProfile, currentPhase: project.currentPhase, phaseStatus: project.phaseStatus },
     );
   },
 );
@@ -522,6 +552,30 @@ server.registerTool(
   async (args) => {
     const entry = service.logDecision(args);
     return jsonResult(`Logged project decision "${args.title}".`, { entry });
+  },
+);
+
+server.registerTool(
+  'crew_compact_agent_context',
+  {
+    title: 'Compact Agent Context Window',
+    description:
+      'Compact an agent context window by writing a concise handoff brief to .ai-dev-crew/notes/<agentId>.md, clearing its previous session ID so its next subagent launch starts with a fresh clean window (and saving a verified checkpoint for Atlas).',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string().describe('Agent ID such as crew-atlas, crew-api, crew-frontend'),
+      note: z.string().optional().describe('Optional operator note to preserve in the compact brief'),
+    },
+  },
+  async (args) => {
+    const outcome = service.compactAgentContext(args);
+    const tail = outcome.isCoordinator
+      ? `Saved checkpoint ${outcome.checkpointId ?? ''} — run /compact in chat (or open a fresh chat) to finish compacting Atlas's live conversation.`
+      : 'Cleared previous subagent session ID so the next delegation starts in a fresh context window.';
+    return jsonResult(
+      `Compacted ${outcome.agentName} context (~${outcome.previousTokens.toLocaleString()} -> ~${outcome.compactedTokens.toLocaleString()} tok). ${tail}`,
+      outcome,
+    );
   },
 );
 
@@ -989,11 +1043,12 @@ server.registerTool(
   {
     title: 'Configure Token Efficiency & Model Routing',
     description:
-      'Update Token Efficiency Mode (economy, balanced, max_quality) or toggle Per-Task Dynamic Model Routing (task_adaptive = Gemini 4 Hydrogen for routine + Neon/Carbon/Claude 5.5 for complex; user_selected = 100% locked to user selected model).',
+      'Update Token Efficiency Mode (economy, balanced, max_quality), Default Workflow Sizing (auto, micro, small, standard, enterprise), or toggle Per-Task Dynamic Model Routing.',
     inputSchema: {
       workspacePath: z.string().optional(),
       mode: TokenEfficiencyModeSchema.optional(),
       modelRouting: ModelRoutingPolicySchema.optional(),
+      defaultWorkflowProfile: WorkflowProfilePreferenceSchema.optional(),
       compactSkillBodies: z.boolean().optional(),
       autoPruneProjectSkills: z.boolean().optional(),
       compactMcpResponses: z.boolean().optional(),
@@ -1004,7 +1059,7 @@ server.registerTool(
   async (args) => {
     const res = service.setTokenOptimizationSettings(args);
     return modelResult(
-      `Updated Token Settings -> mode=${res.config.mode}, modelRouting=${res.config.modelRouting}, activeSkills=${res.savings.activeSkillsCount}/${res.savings.totalSkillsCount}.`,
+      `Updated Token Settings -> mode=${res.config.mode}, modelRouting=${res.config.modelRouting}, defaultWorkflow=${res.config.defaultWorkflowProfile}, activeSkills=${res.savings.activeSkillsCount}/${res.savings.totalSkillsCount}.`,
       res,
     );
   },
@@ -1304,11 +1359,12 @@ server.registerTool(
   'crew_ui_set_token_settings',
   {
     title: 'UI Set Token Optimization Settings',
-    description: 'App-only tool to switch Token Efficiency Mode or Per-Task Model Routing preference from the Dashboard.',
+    description: 'App-only tool to switch Token Efficiency Mode, Per-Task Model Routing, or Default Workflow Sizing from the Dashboard.',
     inputSchema: {
       workspacePath: z.string().optional(),
       mode: TokenEfficiencyModeSchema.optional(),
       modelRouting: ModelRoutingPolicySchema.optional(),
+      defaultWorkflowProfile: WorkflowProfilePreferenceSchema.optional(),
       compactSkillBodies: z.boolean().optional(),
       autoPruneProjectSkills: z.boolean().optional(),
       compactMcpResponses: z.boolean().optional(),
@@ -1322,6 +1378,29 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return uiResult('Token settings updated', { tokenSettings, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_set_workflow_profile',
+  {
+    title: 'UI Set Project Workflow Tier',
+    description: 'App-only tool to switch the active project workflow profile (micro, small, standard, enterprise) from the Dashboard.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      workflowProfile: WorkflowProfileSchema,
+    },
+    _meta: APP_ONLY,
+  },
+  async (args) => {
+    const project = service.setWorkflowProfile(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Workflow switched to ${args.workflowProfile}`, {
+      project,
+      snapshot,
+      quotaSummary,
+    });
   },
 );
 
@@ -1417,6 +1496,31 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return uiResult('Agent updated', { agent, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_compact_agent_context',
+  {
+    title: 'UI Compact Agent Context Window',
+    description:
+      'App-only tool invoked when the user clicks Compact Context in the Agent Detail Drawer.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string(),
+      note: z.string().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (args) => {
+    const outcome = service.compactAgentContext(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Compacted ${outcome.agentName} context`, {
+      outcome,
+      snapshot,
+      quotaSummary,
+    });
   },
 );
 

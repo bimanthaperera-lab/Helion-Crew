@@ -9,6 +9,7 @@ import {
   type PermissionProfile,
   type TokenEfficiencyMode,
   type TokenOptimizationConfig,
+  type WorkflowProfilePreference,
 } from '@ai-dev-crew/shared';
 import { atomicWriteJson, readJsonSafe } from '../store/workspace-store.js';
 
@@ -81,7 +82,10 @@ export class PreferencesStore {
     const raw = this.readRaw();
     const tok = raw?.tokenOptimization;
     if (tok && tok.mode && tok.modelRouting) {
-      return tok;
+      return {
+        ...tok,
+        defaultWorkflowProfile: tok.defaultWorkflowProfile ?? 'auto',
+      };
     }
     return createTokenOptimizationPreset('balanced');
   }
@@ -106,6 +110,7 @@ export class PreferencesStore {
   updateTokenOptimization(input: {
     mode?: TokenEfficiencyMode;
     modelRouting?: ModelRoutingPolicy;
+    defaultWorkflowProfile?: WorkflowProfilePreference;
     compactSkillBodies?: boolean;
     autoPruneProjectSkills?: boolean;
     compactMcpResponses?: boolean;
@@ -118,6 +123,9 @@ export class PreferencesStore {
     const merged: TokenOptimizationConfig = {
       ...base,
       ...(input.modelRouting !== undefined ? { modelRouting: input.modelRouting } : {}),
+      ...(input.defaultWorkflowProfile !== undefined
+        ? { defaultWorkflowProfile: input.defaultWorkflowProfile }
+        : {}),
       ...(input.compactSkillBodies !== undefined
         ? { compactSkillBodies: input.compactSkillBodies }
         : {}),

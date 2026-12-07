@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import {
   LIFECYCLE_PHASES,
+  WORKFLOW_PROFILES,
   resolveAgentId,
   type AgentDefinition,
   type AgentMessage,
@@ -26,6 +27,8 @@ import {
   type TokenEfficiencyMode,
   type TokenOptimizationConfig,
   type TokenSavingsSummary,
+  type WorkflowProfile,
+  type WorkflowProfilePreference,
 } from '@ai-dev-crew/shared';
 import {
   WorkspaceStore,
@@ -47,9 +50,12 @@ import { QuotaGuard, type QuotaSummary } from '../engine/quota-guard.js';
 import { SkillManager } from '../skills/skill-manager.js';
 import { PreferencesStore } from '../engine/preferences-store.js';
 import {
+  classifyProjectWorkflowProfile,
   classifyTaskComplexity,
+  computeAgentTokenMetrics,
   computeTokenSavingsSummary,
   getFastTrackPhasePlan,
+  readConversationTranscriptTokens,
   recommendModelForTask,
 } from '../engine/token-optimizer.js';
 import {
@@ -65,7 +71,11 @@ export class OrchestratorService {
   readonly preferences: PreferencesStore;
   readonly agentRegistry: AgentRegistryStore;
 
-  constructor(readonly dataDir: string, readonly pluginRoot?: string | null) {
+  constructor(
+    readonly dataDir: string,
+    readonly pluginRoot?: string | null,
+    readonly brainDir?: string,
+  ) {
     this.globalIndex = new GlobalIndexStore(dataDir);
     this.quotaGuard = new QuotaGuard(dataDir);
     this.preferences = new PreferencesStore(dataDir);
@@ -95,13 +105,33 @@ export class OrchestratorService {
     name: string;
     idea: string;
     projectType: string;
+    workflowProfile?: WorkflowProfilePreference;
     rolloverMode?: ContextRolloverMode;
   }): ProjectConfig {
     const store = new WorkspaceStore(input.workspacePath);
     const now = new Date().toISOString();
+    const tokConfig = this.preferences.loadTokenOptimization();
+    const classification = classifyProjectWorkflowProfile({
+      name: input.name,
+      idea: input.idea,
+      projectType: input.projectType,
+      explicitProfile: input.workflowProfile,
+      defaultPreference: tokConfig.defaultWorkflowProfile,
+      tokenMode: tokConfig.mode,
+    });
+    const profileInfo = WORKFLOW_PROFILES[classification.workflowProfile];
+    const skippedSet = new Set<number>(profileInfo.skippedPhases);
+    const initialPhase = profileInfo.activePhases[0] ?? 1;
+
     const phaseStatus: ProjectConfig['phaseStatus'] = {};
     for (const p of LIFECYCLE_PHASES) {
-      phaseStatus[String(p.number)] = p.number === 1 ? 'in_progress' : 'pending';
+      if (skippedSet.has(p.number)) {
+        phaseStatus[String(p.number)] = 'skipped';
+      } else if (p.number === initialPhase) {
+        phaseStatus[String(p.number)] = 'in_progress';
+      } else {
+        phaseStatus[String(p.number)] = 'pending';
+      }
     }
 
     const project: ProjectConfig = {
@@ -109,8 +139,9 @@ export class OrchestratorService {
       name: input.name,
       idea: input.idea,
       projectType: input.projectType,
+      workflowProfile: classification.workflowProfile,
       workspacePath: store.workspacePath,
-      currentPhase: 1,
+      currentPhase: initialPhase,
       phaseStatus,
       status: 'active',
       rolloverMode: input.rolloverMode ?? 'pause_and_prompt',
@@ -120,13 +151,81 @@ export class OrchestratorService {
     };
 
     store.saveProject(project);
+    // Guarantee every newly initialized project starts with a clean, isolated context-health state
+    store.saveContextHealth({
+      conversationId: null,
+      transcriptBytes: 0,
+      stepCount: 0,
+      estimatedPercent: 0,
+      level: 'healthy',
+      rolloverMode: project.rolloverMode,
+      metricSource: 'estimated_transcript_steps',
+      updatedAt: now,
+    });
     store.appendAudit({
       category: 'lifecycle',
       agentId: 'crew-atlas',
-      summary: `Initialized project "${project.name}" (${project.projectType})`,
-      details: { projectId: project.projectId, workspacePath: project.workspacePath },
+      summary: `Initialized project "${project.name}" (${project.projectType}) — ${profileInfo.shortBadge} [P${profileInfo.activePhases.join(', P')}]`,
+      details: {
+        projectId: project.projectId,
+        workspacePath: project.workspacePath,
+        workflowProfile: classification.workflowProfile,
+        classificationSource: classification.source,
+        classificationReason: classification.reason,
+      },
     });
     this.globalIndex.upsertProject(project);
+    return project;
+  }
+
+  setWorkflowProfile(input: {
+    workspacePath?: string;
+    workflowProfile: WorkflowProfile;
+  }): ProjectConfig {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const prevProfile = project.workflowProfile ?? 'standard';
+    const profileInfo = WORKFLOW_PROFILES[input.workflowProfile];
+    const skippedSet = new Set<number>(profileInfo.skippedPhases);
+
+    for (const p of LIFECYCLE_PHASES) {
+      const key = String(p.number);
+      const current = project.phaseStatus[key];
+      if (current === 'completed') continue;
+      if (skippedSet.has(p.number)) {
+        project.phaseStatus[key] = 'skipped';
+      } else if (current === 'skipped') {
+        project.phaseStatus[key] = 'pending';
+      }
+    }
+
+    if (project.phaseStatus[String(project.currentPhase)] === 'skipped') {
+      const nextActive =
+        profileInfo.activePhases.find(
+          (pNum) => project.phaseStatus[String(pNum)] !== 'completed',
+        ) ?? profileInfo.activePhases[profileInfo.activePhases.length - 1] ?? 6;
+      project.currentPhase = nextActive;
+      if (project.phaseStatus[String(nextActive)] !== 'completed') {
+        project.phaseStatus[String(nextActive)] = 'in_progress';
+      }
+    }
+
+    project.workflowProfile = input.workflowProfile;
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendAudit({
+      category: 'lifecycle',
+      agentId: 'crew-atlas',
+      summary: `Switched workflow profile: ${prevProfile} -> ${input.workflowProfile} (${profileInfo.shortBadge})`,
+      details: {
+        previousProfile: prevProfile,
+        workflowProfile: input.workflowProfile,
+        activePhases: profileInfo.activePhases,
+        currentPhase: project.currentPhase,
+      },
+    });
     return project;
   }
 
@@ -217,6 +316,7 @@ export class OrchestratorService {
         projectType: project.projectType,
         activeAgentsCount,
         config: this.getTokenOptimizationConfig(),
+        workflowProfile: project.workflowProfile,
       });
       const requiredReviewerPhases = new Set(fastTrack.reviewerPhases);
       for (let pNum = project.currentPhase; pNum < input.phase; pNum++) {
@@ -478,7 +578,15 @@ export class OrchestratorService {
     if (agent) {
       agent.active = true;
       agent.lastActiveAt = task.updatedAt;
-      if (input.conversationId) agent.lastConversationId = input.conversationId;
+      if (input.conversationId) {
+        agent.lastConversationId = input.conversationId;
+        const transcript = readConversationTranscriptTokens(input.conversationId, this.brainDir);
+        if (transcript) {
+          agent.transcriptBytes = transcript.bytes;
+          agent.estimatedTokensUsed = transcript.estimatedTokens;
+          agent.tokenMetricSource = 'transcript';
+        }
+      }
       if (input.estimatedContextPercent !== undefined) {
         agent.estimatedContextPercent = input.estimatedContextPercent;
       }
@@ -682,6 +790,159 @@ export class OrchestratorService {
     return notePath;
   }
 
+  compactAgentContext(input: {
+    workspacePath?: string;
+    agentId: string;
+    note?: string;
+  }): {
+    agentId: string;
+    agentName: string;
+    isCoordinator: boolean;
+    previousTokens: number;
+    compactedTokens: number;
+    notePath: string;
+    checkpointId: string | null;
+  } {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const resolvedAgent = resolveAgentId(input.agentId);
+    const agentDef = this.agentRegistry.listAgents().find((a) => a.id === resolvedAgent);
+    const agent = project.agents[resolvedAgent];
+    if (!agent) throw new Error(`Unknown agent ID in project: ${input.agentId}`);
+
+    const tasks = store.getTasks().filter((t) => t.assignedAgent === resolvedAgent);
+    const messages = store
+      .getMessages(200)
+      .filter((m) => m.fromAgent === resolvedAgent || m.toAgent === resolvedAgent);
+    const auditEvents = store.getAuditLog(200).filter((e) => e.agentId === resolvedAgent);
+    const existingNotes = store.getAllAgentNotes();
+    const prevMetrics = computeAgentTokenMetrics({
+      agentId: resolvedAgent,
+      agentState: agent,
+      agentTasks: tasks,
+      agentMessages: messages,
+      agentAuditEvents: auditEvents,
+      noteMarkdown: existingNotes[resolvedAgent],
+      assignedSkillsCount: 0,
+      contextHealth: store.getContextHealth(),
+      tokenConfig: this.preferences.loadTokenOptimization(),
+      brainDir: this.brainDir,
+    });
+
+    const now = new Date().toISOString();
+    const completedTasks = tasks.filter((t) => t.status === 'completed');
+    const openTasks = tasks.filter(
+      (t) => t.status === 'in_progress' || t.status === 'in_review' || t.status === 'pending',
+    );
+
+    const compactLines: string[] = [
+      `# ${agentDef?.name ?? resolvedAgent} — Compacted Context Brief`,
+      `- **Compacted At**: ${now}`,
+      `- **Project**: ${project.name} (Phase ${project.currentPhase})`,
+      `- **Previous Est. Context**: ~${prevMetrics.estimatedTokensUsed.toLocaleString()} tokens`,
+      '',
+    ];
+    if (input.note && input.note.trim().length > 0) {
+      compactLines.push('## Operator Note', input.note.trim().slice(0, 400), '');
+    }
+    if (completedTasks.length > 0) {
+      compactLines.push(`## Completed (${completedTasks.length})`);
+      for (const t of completedTasks.slice(-5)) {
+        compactLines.push(
+          `- ${t.title}${t.resultSummary ? `: ${t.resultSummary.slice(0, 120)}` : ''}`,
+        );
+      }
+      compactLines.push('');
+    }
+    if (openTasks.length > 0) {
+      compactLines.push(`## Active / Pending (${openTasks.length})`);
+      for (const t of openTasks.slice(0, 5)) {
+        compactLines.push(`- [${t.status}] ${t.title}`);
+      }
+      compactLines.push('');
+    }
+    compactLines.push(
+      '## Next Window Instruction',
+      resolvedAgent === 'crew-atlas'
+        ? 'Resume from this compact handoff brief and latest checkpoint after running `/compact` or opening a fresh chat.'
+        : 'Start a fresh isolated subagent window seeded with this compact brief instead of continuing the previous conversation.',
+    );
+
+    const compactMarkdown = compactLines.join('\n');
+    const notePath = store.saveAgentNote(resolvedAgent, compactMarkdown);
+    const compactedTokens = Math.max(1, Math.round(Buffer.byteLength(compactMarkdown, 'utf8') / 4));
+    const windowTokens = prevMetrics.contextWindowTokens;
+
+    let checkpointId: string | null = null;
+    if (resolvedAgent === 'crew-atlas') {
+      const cp = this.createCheckpoint({
+        workspacePath: store.workspacePath,
+        reason: 'context_threshold',
+        completedSummary:
+          input.note?.trim() ||
+          `Compacted Atlas coordinator context at Phase ${project.currentPhase} (${completedTasks.length} Atlas task(s) done).`,
+        resumeInstructions:
+          'Run `/compact` in your Antigravity chat (or start a fresh conversation) and resume via `crew_get_resume_state`.',
+      });
+      checkpointId = cp.id;
+      store.saveContextHealth({
+        conversationId: null,
+        transcriptBytes: 0,
+        stepCount: 0,
+        estimatedPercent: Math.min(100, Math.round((compactedTokens / windowTokens) * 100)),
+        level: 'healthy',
+        rolloverMode: project.rolloverMode,
+        metricSource: 'estimated_transcript_steps',
+        updatedAt: now,
+      });
+    }
+
+    const freshProject = store.getProject() ?? project;
+    const freshAgent = freshProject.agents[resolvedAgent];
+    if (freshAgent) {
+      freshAgent.lastConversationId = null;
+      freshAgent.compactedAt = now;
+      freshAgent.transcriptBytes = 0;
+      freshAgent.tokenMetricSource = 'estimated';
+      freshAgent.estimatedTokensUsed = compactedTokens;
+      freshAgent.contextWindowTokens = windowTokens;
+      freshAgent.estimatedContextPercent = Math.min(
+        100,
+        Math.round((compactedTokens / windowTokens) * 100),
+      );
+      freshAgent.lastNoteSummary = `Compacted context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)`;
+      if (freshProject.status === 'paused_context') {
+        freshProject.status = 'active';
+      }
+      store.saveProject(freshProject);
+      this.globalIndex.upsertProject(freshProject);
+    }
+
+    store.appendAudit({
+      category: 'context',
+      agentId: resolvedAgent,
+      summary: `Compacted ${agentDef?.name ?? resolvedAgent} context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)${checkpointId ? ` [checkpoint ${checkpointId}]` : ''}`,
+      details: {
+        previousTokens: prevMetrics.estimatedTokensUsed,
+        compactedTokens,
+        notePath,
+        checkpointId,
+      },
+    });
+
+    return {
+      agentId: resolvedAgent,
+      agentName: agentDef?.name ?? resolvedAgent,
+      isCoordinator: resolvedAgent === 'crew-atlas',
+      previousTokens: prevMetrics.estimatedTokensUsed,
+      compactedTokens,
+      notePath,
+      checkpointId,
+    };
+  }
+
   logDecision(input: {
     workspacePath?: string;
     title: string;
@@ -797,6 +1058,7 @@ export class OrchestratorService {
       projectType: project?.projectType ?? 'fullstack-web',
       activeAgentsCount,
       config,
+      workflowProfile: project?.workflowProfile,
     });
     return { config, savings, fastTrack };
   }
@@ -805,6 +1067,7 @@ export class OrchestratorService {
     workspacePath?: string;
     mode?: TokenEfficiencyMode;
     modelRouting?: ModelRoutingPolicy;
+    defaultWorkflowProfile?: WorkflowProfilePreference;
     compactSkillBodies?: boolean;
     autoPruneProjectSkills?: boolean;
     compactMcpResponses?: boolean;
@@ -1047,6 +1310,7 @@ export class OrchestratorService {
           usedAgentsCount: 0,
           workingAgentsCount: 0,
           totalCatalogAgents: agentCatalog.length,
+          totalEstimatedTokensUsed: 0,
           updatedAt: entry.updatedAt,
           agentUsage: [],
         };
@@ -1055,6 +1319,9 @@ export class OrchestratorService {
       const tasks = store.getTasks();
       const messages = store.getMessages(500);
       const auditEvents = store.getAuditLog(500);
+      const agentNotes = store.getAllAgentNotes();
+      const contextHealth = store.getContextHealth();
+      const tokenConfig = this.preferences.loadTokenOptimization();
       const overallProgressPercent = calculateOverallProgress(tasks);
 
       const allAgentIds = new Set<string>(agentCatalog.map((a) => a.id));
@@ -1073,12 +1340,28 @@ export class OrchestratorService {
         const completedTasks = Math.max(st?.completedTasks ?? 0, completedFromTasks);
         const failedTasks = Math.max(st?.failedTasks ?? 0, failedFromTasks);
         const phasesUsed = [...new Set(agentTasks.map((t) => t.phase))].sort((a, b) => a - b);
-        const messagesCount = messages.filter(
+        const agentMessages = messages.filter(
           (m) => m.fromAgent === agentId || m.toAgent === agentId,
-        ).length;
-        const auditEventsCount = auditEvents.filter((e) => e.agentId === agentId).length;
+        );
+        const messagesCount = agentMessages.length;
+        const agentAuditEvents = auditEvents.filter((e) => e.agentId === agentId);
+        const auditEventsCount = agentAuditEvents.length;
         const sortedTasks = [...agentTasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         const latestTaskTitle = sortedTasks[0]?.title ?? null;
+        const assignedSkillsCount = assignedSkillsCountByAgent.get(agentId) ?? 0;
+
+        const tokenMetrics = computeAgentTokenMetrics({
+          agentId,
+          agentState: st,
+          agentTasks,
+          agentMessages,
+          agentAuditEvents,
+          noteMarkdown: agentNotes[agentId],
+          assignedSkillsCount,
+          contextHealth,
+          tokenConfig,
+          brainDir: this.brainDir,
+        });
 
         const active = Boolean(st?.active || agentTasks.length > 0);
         const usedInProject = Boolean(
@@ -1106,10 +1389,15 @@ export class OrchestratorService {
           phasesUsed,
           messagesCount,
           auditEventsCount,
-          assignedSkillsCount: assignedSkillsCountByAgent.get(agentId) ?? 0,
+          assignedSkillsCount,
           currentTaskTitle: st?.currentTaskTitle ?? null,
           latestTaskTitle,
-          estimatedContextPercent: st?.estimatedContextPercent ?? null,
+          estimatedContextPercent: tokenMetrics.estimatedContextPercent,
+          estimatedTokensUsed: tokenMetrics.estimatedTokensUsed,
+          contextWindowTokens: tokenMetrics.contextWindowTokens,
+          activeModelTierKey: tokenMetrics.activeModelTierKey,
+          tokenMetricSource: tokenMetrics.tokenMetricSource,
+          transcriptBytes: tokenMetrics.transcriptBytes,
           lastActiveAt: st?.lastActiveAt ?? sortedTasks[0]?.updatedAt ?? null,
         };
       });
@@ -1124,6 +1412,10 @@ export class OrchestratorService {
       const activeAgentsCount = rawItems.filter((i) => i.active).length;
       const usedAgentsCount = rawItems.filter((i) => i.usedInProject).length;
       const workingAgentsCount = rawItems.filter((i) => i.status === 'working').length;
+      const totalEstimatedTokensUsed = rawItems.reduce(
+        (sum, item) => sum + item.estimatedTokensUsed,
+        0,
+      );
       const filteredUsage = options?.activeOnly
         ? rawItems.filter((i) => i.usedInProject)
         : rawItems;
@@ -1144,6 +1436,7 @@ export class OrchestratorService {
         usedAgentsCount,
         workingAgentsCount,
         totalCatalogAgents: agentCatalog.length,
+        totalEstimatedTokensUsed,
         updatedAt: project.updatedAt,
         agentUsage: filteredUsage,
       };
@@ -1208,26 +1501,66 @@ export class OrchestratorService {
     }
 
     const store = new WorkspaceStore(resolved);
+    const project = store.getProject();
     const tasks = store.getTasks();
+    const messages = store.getMessages(200);
+    const auditLog = store.getAuditLog(200);
+    const contextHealth = store.getContextHealth();
+    const agentNotes = store.getAllAgentNotes();
     const tokenSavings = computeTokenSavingsSummary({
       config: tokenOptimization,
       tasks,
       skills: this.skillManager.listSkills(),
       pluginRoot: this.pluginRoot,
     });
+
+    // Hydrate each agent's isolated per-project live transcript / estimated token usage & context window
+    const currentProjUsage = projectUsage.find(
+      (p) => path.resolve(p.workspacePath) === path.resolve(resolved),
+    );
+    if (project && currentProjUsage) {
+      const usageByAgent = new Map(currentProjUsage.agentUsage.map((u) => [u.agentId, u]));
+      for (const [agentId, st] of Object.entries(project.agents)) {
+        const u = usageByAgent.get(agentId);
+        if (u) {
+          st.estimatedTokensUsed = u.estimatedTokensUsed;
+          st.contextWindowTokens = u.contextWindowTokens;
+          st.activeModelTierKey = u.activeModelTierKey;
+          st.estimatedContextPercent = u.estimatedContextPercent;
+          st.tokenMetricSource = u.tokenMetricSource;
+          st.transcriptBytes = u.transcriptBytes;
+        }
+      }
+      // If PreInvocation hasn't populated contextHealth yet, hydrate from Atlas's live transcript
+      const atlasUsage = usageByAgent.get('crew-atlas');
+      if (
+        atlasUsage &&
+        atlasUsage.tokenMetricSource === 'transcript' &&
+        atlasUsage.transcriptBytes > contextHealth.transcriptBytes
+      ) {
+        contextHealth.transcriptBytes = atlasUsage.transcriptBytes;
+        contextHealth.estimatedPercent = Math.max(
+          contextHealth.estimatedPercent,
+          atlasUsage.estimatedContextPercent ?? 0,
+        );
+        if (contextHealth.estimatedPercent >= 82) contextHealth.level = 'critical';
+        else if (contextHealth.estimatedPercent >= 70) contextHealth.level = 'warning';
+      }
+    }
+
     return {
-      project: store.getProject(),
+      project,
       projectsIndex,
       projectUsage,
       tasks,
       approvals: store.getApprovals(),
-      messages: store.getMessages(200),
-      auditLog: store.getAuditLog(200),
+      messages,
+      auditLog,
       checkpoints: store.getCheckpoints(),
-      contextHealth: store.getContextHealth(),
+      contextHealth,
       quotaState,
       decisionsMarkdown: store.getDecisionsMarkdown(),
-      agentNotes: store.getAllAgentNotes(),
+      agentNotes,
       skillsReport,
       permissionPreferences,
       tokenOptimization,

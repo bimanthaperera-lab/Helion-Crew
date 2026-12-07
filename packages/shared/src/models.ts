@@ -16,6 +16,91 @@ export type PhaseNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export const PhaseNumberSchema = z.number().int().min(1).max(9);
 
+export const WorkflowProfileSchema = z.enum(['micro', 'small', 'standard', 'enterprise']);
+export type WorkflowProfile = z.infer<typeof WorkflowProfileSchema>;
+
+export const WorkflowProfilePreferenceSchema = z.enum([
+  'auto',
+  'micro',
+  'small',
+  'standard',
+  'enterprise',
+]);
+export type WorkflowProfilePreference = z.infer<typeof WorkflowProfilePreferenceSchema>;
+
+export interface WorkflowProfileInfo {
+  key: WorkflowProfile;
+  label: string;
+  shortBadge: string;
+  stageCountLabel: string;
+  activePhases: PhaseNumber[];
+  skippedPhases: PhaseNumber[];
+  defaultReviewerPhases: PhaseNumber[];
+  maxRecommendedAgents: number;
+  docStrategy: string;
+  estimatedSavingsLabel: string;
+  description: string;
+}
+
+export const WORKFLOW_PROFILES: Record<WorkflowProfile, WorkflowProfileInfo> = {
+  micro: {
+    key: 'micro',
+    label: 'Express',
+    shortBadge: 'Express · 2 Phases',
+    stageCountLabel: '2 Stages',
+    activePhases: [6, 7],
+    skippedPhases: [1, 2, 3, 4, 5, 8, 9],
+    defaultReviewerPhases: [7],
+    maxRecommendedAgents: 3,
+    docStrategy: 'No upfront docs/01–09 ceremony; inline brief in task prompt only.',
+    estimatedSavingsLabel: '~75–85% fewer tokens',
+    description:
+      'Quick bug fixes, small scripts, or single-component edits. Jumps directly to Build (P6) and Verify/Review (P7).',
+  },
+  small: {
+    key: 'small',
+    label: 'Lean',
+    shortBadge: 'Lean · 3 Phases',
+    stageCountLabel: '3 Stages',
+    activePhases: [2, 6, 7],
+    skippedPhases: [1, 3, 4, 5, 8, 9],
+    defaultReviewerPhases: [7],
+    maxRecommendedAgents: 4,
+    docStrategy: 'Single concise docs/spec.md (<=80 lines with locked paths/exports) + README.md.',
+    estimatedSavingsLabel: '~55–70% fewer tokens',
+    description:
+      'Landing pages, CLI tools, mini APIs, and small SPAs. Compact 1-page spec (P2), Test-First Build (P6), and QA/Security Gate (P7).',
+  },
+  standard: {
+    key: 'standard',
+    label: 'Standard',
+    shortBadge: 'Standard · 6 Stages',
+    stageCountLabel: '6 Stages',
+    activePhases: [1, 2, 3, 4, 6, 7, 8, 9],
+    skippedPhases: [5],
+    defaultReviewerPhases: [6, 7],
+    maxRecommendedAgents: 7,
+    docStrategy: 'Focused specs (P1+2 merged, P3 arch+DAG contract lock, optional P4 UI, P8+9 merged).',
+    estimatedSavingsLabel: '~30–40% fewer tokens',
+    description:
+      'Full-stack web apps, SaaS MVPs, mobile apps, and auth+DB backends with balanced speed and architectural rigor.',
+  },
+  enterprise: {
+    key: 'enterprise',
+    label: 'Enterprise',
+    shortBadge: 'Full · 9 Phases',
+    stageCountLabel: '9 Stages',
+    activePhases: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+    skippedPhases: [],
+    defaultReviewerPhases: [3, 4, 5, 6, 7, 8],
+    maxRecommendedAgents: 10,
+    docStrategy: 'Full docs/01–09 engineering suite, ADRs, threat model, and deployment runbooks.',
+    estimatedSavingsLabel: 'Full Governance',
+    description:
+      'Multi-service platforms, regulated domains, and high-risk production builds with full 9-phase separation and P3–P8 adversarial gates.',
+  },
+};
+
 export const AgentRuntimeStatusSchema = z.enum([
   'inactive',
   'idle',
@@ -25,6 +110,9 @@ export const AgentRuntimeStatusSchema = z.enum([
   'error',
 ]);
 export type AgentRuntimeStatus = z.infer<typeof AgentRuntimeStatusSchema>;
+
+export const TokenMetricSourceSchema = z.enum(['transcript', 'estimated']);
+export type TokenMetricSource = z.infer<typeof TokenMetricSourceSchema>;
 
 export const AgentStateSchema = z.object({
   id: z.string(),
@@ -37,6 +125,12 @@ export const AgentStateSchema = z.object({
   failedTasks: z.number().int().min(0),
   lastConversationId: z.string().nullable(),
   estimatedContextPercent: z.number().min(0).max(100).nullable(),
+  estimatedTokensUsed: z.number().int().min(0).optional(),
+  contextWindowTokens: z.number().int().min(1000).optional(),
+  activeModelTierKey: z.enum(['hydrogen_lite', 'hydrogen', 'neon_carbon', 'user_selected']).optional(),
+  tokenMetricSource: TokenMetricSourceSchema.optional(),
+  transcriptBytes: z.number().int().min(0).optional(),
+  compactedAt: z.string().nullable().optional(),
   lastActiveAt: z.string().nullable(),
   lastNoteSummary: z.string().nullable(),
 });
@@ -100,6 +194,7 @@ export interface AntigravityModelTierInfo {
   displayLabel: string;
   shortBadge: string;
   family: 'gemini-4' | 'inherit';
+  defaultContextWindowTokens: number;
   description: string;
 }
 
@@ -110,6 +205,7 @@ export const ANTIGRAVITY_MODEL_TIERS: Record<AntigravityModelKey, AntigravityMod
     displayLabel: 'Gemini 4 Hydrogen (Lite)',
     shortBadge: 'Hydrogen Lite',
     family: 'gemini-4',
+    defaultContextWindowTokens: 1_000_000,
     description:
       'Hyper-fast low-cost Gemini 4 Hydrogen worker for trivial checks, config templates, and doc formatting.',
   },
@@ -119,6 +215,7 @@ export const ANTIGRAVITY_MODEL_TIERS: Record<AntigravityModelKey, AntigravityMod
     displayLabel: 'Gemini 4 Hydrogen',
     shortBadge: 'Hydrogen',
     family: 'gemini-4',
+    defaultContextWindowTokens: 1_000_000,
     description:
       'Fast everyday Gemini 4 Hydrogen worker for standard UI/CRUD scaffolding, CSS tokens, unit tests, and DevOps.',
   },
@@ -128,6 +225,7 @@ export const ANTIGRAVITY_MODEL_TIERS: Record<AntigravityModelKey, AntigravityMod
     displayLabel: 'Gemini 4 Neon / Carbon',
     shortBadge: 'Neon / Carbon',
     family: 'gemini-4',
+    defaultContextWindowTokens: 1_000_000,
     description:
       'High-reasoning Gemini 4 Neon / Carbon tier for complex architecture and multi-module engineering.',
   },
@@ -137,6 +235,7 @@ export const ANTIGRAVITY_MODEL_TIERS: Record<AntigravityModelKey, AntigravityMod
     displayLabel: 'User Selected (Neon / Carbon / Claude 5.5)',
     shortBadge: 'User Selected',
     family: 'inherit',
+    defaultContextWindowTokens: 200_000,
     description:
       'Uses the exact model and thinking level selected in Antigravity (Gemini 4 Neon, Carbon, Hydrogen, or Claude Sonnet/Opus 5.5).',
   },
@@ -301,6 +400,7 @@ export const ProjectConfigSchema = z.object({
   name: z.string(),
   idea: z.string(),
   projectType: z.string(),
+  workflowProfile: WorkflowProfileSchema.optional(),
   workspacePath: z.string(),
   currentPhase: PhaseNumberSchema,
   phaseStatus: z.record(z.string(), z.enum(['pending', 'in_progress', 'completed', 'skipped'])),
@@ -317,6 +417,7 @@ export const GlobalProjectEntrySchema = z.object({
   projectId: z.string(),
   name: z.string(),
   workspacePath: z.string(),
+  workflowProfile: WorkflowProfileSchema.optional(),
   currentPhase: PhaseNumberSchema,
   status: ProjectConfigSchema.shape.status,
   updatedAt: z.string(),
@@ -404,6 +505,11 @@ export interface ProjectAgentUsageItem {
   currentTaskTitle: string | null;
   latestTaskTitle: string | null;
   estimatedContextPercent: number | null;
+  estimatedTokensUsed: number;
+  contextWindowTokens: number;
+  activeModelTierKey: AntigravityModelKey;
+  tokenMetricSource: TokenMetricSource;
+  transcriptBytes: number;
   lastActiveAt: string | null;
 }
 
@@ -423,6 +529,7 @@ export interface ProjectUsageSummary {
   usedAgentsCount: number;
   workingAgentsCount: number;
   totalCatalogAgents: number;
+  totalEstimatedTokensUsed: number;
   updatedAt: string;
   agentUsage: ProjectAgentUsageItem[];
 }
@@ -436,6 +543,7 @@ export type ModelRoutingPolicy = z.infer<typeof ModelRoutingPolicySchema>;
 export const TokenOptimizationConfigSchema = z.object({
   mode: TokenEfficiencyModeSchema,
   modelRouting: ModelRoutingPolicySchema,
+  defaultWorkflowProfile: WorkflowProfilePreferenceSchema.default('auto'),
   compactSkillBodies: z.boolean(),
   autoPruneProjectSkills: z.boolean(),
   compactMcpResponses: z.boolean(),
@@ -453,6 +561,7 @@ export function createTokenOptimizationPreset(
     return {
       mode: 'economy',
       modelRouting: 'task_adaptive',
+      defaultWorkflowProfile: 'auto',
       compactSkillBodies: true,
       autoPruneProjectSkills: true,
       compactMcpResponses: true,
@@ -465,6 +574,7 @@ export function createTokenOptimizationPreset(
     return {
       mode: 'max_quality',
       modelRouting: 'user_selected',
+      defaultWorkflowProfile: 'enterprise',
       compactSkillBodies: false,
       autoPruneProjectSkills: false,
       compactMcpResponses: false,
@@ -477,6 +587,7 @@ export function createTokenOptimizationPreset(
   return {
     mode: 'balanced',
     modelRouting: 'task_adaptive',
+    defaultWorkflowProfile: 'auto',
     compactSkillBodies: true,
     autoPruneProjectSkills: true,
     compactMcpResponses: true,

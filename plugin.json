@@ -1,8 +1,8 @@
 {
   "name": "helion-crew",
   "displayName": "Helion Crew",
-  "version": "2.3.0",
-  "description": "Helion Crew — 10-core-agent AI software development crew with Security & Adversarial Code Reviewer phase gates, strict test-first TDD with Phase 3 contract locking, 9-phase lifecycle orchestration, project-wise agent usage analytics, GitHub skill manager, interactive dashboard, strict approval gates, and 5-hour quota guard.",
+  "version": "2.4.0",
+  "description": "Helion Crew — 10-core-agent AI software development crew with Adaptive Workflow Tiers (2/3/6/9 stages), Security & Adversarial Code Reviewer gates, strict test-first TDD with contract locking, token optimizer & Nov 2026 model routing, interactive dashboard + Settings page, GitHub skill manager, approval gates, and 5-hour quota guard.",
   "author": {
     "name": "Bimantha Perera",
     "url": "https://github.com/bimanthaperera-lab"

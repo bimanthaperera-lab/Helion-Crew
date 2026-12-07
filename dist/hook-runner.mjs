@@ -4176,6 +4176,14 @@ var NEVER = INVALID;
 
 // ../shared/dist/models.js
 var PhaseNumberSchema = external_exports.number().int().min(1).max(9);
+var WorkflowProfileSchema = external_exports.enum(["micro", "small", "standard", "enterprise"]);
+var WorkflowProfilePreferenceSchema = external_exports.enum([
+  "auto",
+  "micro",
+  "small",
+  "standard",
+  "enterprise"
+]);
 var AgentRuntimeStatusSchema = external_exports.enum([
   "inactive",
   "idle",
@@ -4184,6 +4192,7 @@ var AgentRuntimeStatusSchema = external_exports.enum([
   "blocked",
   "error"
 ]);
+var TokenMetricSourceSchema = external_exports.enum(["transcript", "estimated"]);
 var AgentStateSchema = external_exports.object({
   id: external_exports.string(),
   active: external_exports.boolean(),
@@ -4195,6 +4204,12 @@ var AgentStateSchema = external_exports.object({
   failedTasks: external_exports.number().int().min(0),
   lastConversationId: external_exports.string().nullable(),
   estimatedContextPercent: external_exports.number().min(0).max(100).nullable(),
+  estimatedTokensUsed: external_exports.number().int().min(0).optional(),
+  contextWindowTokens: external_exports.number().int().min(1e3).optional(),
+  activeModelTierKey: external_exports.enum(["hydrogen_lite", "hydrogen", "neon_carbon", "user_selected"]).optional(),
+  tokenMetricSource: TokenMetricSourceSchema.optional(),
+  transcriptBytes: external_exports.number().int().min(0).optional(),
+  compactedAt: external_exports.string().nullable().optional(),
   lastActiveAt: external_exports.string().nullable(),
   lastNoteSummary: external_exports.string().nullable()
 });
@@ -4365,6 +4380,7 @@ var ProjectConfigSchema = external_exports.object({
   name: external_exports.string(),
   idea: external_exports.string(),
   projectType: external_exports.string(),
+  workflowProfile: WorkflowProfileSchema.optional(),
   workspacePath: external_exports.string(),
   currentPhase: PhaseNumberSchema,
   phaseStatus: external_exports.record(external_exports.string(), external_exports.enum(["pending", "in_progress", "completed", "skipped"])),
@@ -4379,6 +4395,7 @@ var GlobalProjectEntrySchema = external_exports.object({
   projectId: external_exports.string(),
   name: external_exports.string(),
   workspacePath: external_exports.string(),
+  workflowProfile: WorkflowProfileSchema.optional(),
   currentPhase: PhaseNumberSchema,
   status: ProjectConfigSchema.shape.status,
   updatedAt: external_exports.string()
@@ -4440,6 +4457,7 @@ var ModelRoutingPolicySchema = external_exports.enum(["task_adaptive", "user_sel
 var TokenOptimizationConfigSchema = external_exports.object({
   mode: TokenEfficiencyModeSchema,
   modelRouting: ModelRoutingPolicySchema,
+  defaultWorkflowProfile: WorkflowProfilePreferenceSchema.default("auto"),
   compactSkillBodies: external_exports.boolean(),
   autoPruneProjectSkills: external_exports.boolean(),
   compactMcpResponses: external_exports.boolean(),
@@ -4453,6 +4471,7 @@ function createTokenOptimizationPreset(mode = "balanced") {
     return {
       mode: "economy",
       modelRouting: "task_adaptive",
+      defaultWorkflowProfile: "auto",
       compactSkillBodies: true,
       autoPruneProjectSkills: true,
       compactMcpResponses: true,
@@ -4465,6 +4484,7 @@ function createTokenOptimizationPreset(mode = "balanced") {
     return {
       mode: "max_quality",
       modelRouting: "user_selected",
+      defaultWorkflowProfile: "enterprise",
       compactSkillBodies: false,
       autoPruneProjectSkills: false,
       compactMcpResponses: false,
@@ -4476,6 +4496,7 @@ function createTokenOptimizationPreset(mode = "balanced") {
   return {
     mode: "balanced",
     modelRouting: "task_adaptive",
+    defaultWorkflowProfile: "auto",
     compactSkillBodies: true,
     autoPruneProjectSkills: true,
     compactMcpResponses: true,
@@ -5351,7 +5372,10 @@ var PreferencesStore = class {
     const raw = this.readRaw();
     const tok = raw?.tokenOptimization;
     if (tok && tok.mode && tok.modelRouting) {
-      return tok;
+      return {
+        ...tok,
+        defaultWorkflowProfile: tok.defaultWorkflowProfile ?? "auto"
+      };
     }
     return createTokenOptimizationPreset("balanced");
   }
@@ -5376,6 +5400,7 @@ var PreferencesStore = class {
     const merged = {
       ...base,
       ...input.modelRouting !== void 0 ? { modelRouting: input.modelRouting } : {},
+      ...input.defaultWorkflowProfile !== void 0 ? { defaultWorkflowProfile: input.defaultWorkflowProfile } : {},
       ...input.compactSkillBodies !== void 0 ? { compactSkillBodies: input.compactSkillBodies } : {},
       ...input.autoPruneProjectSkills !== void 0 ? { autoPruneProjectSkills: input.autoPruneProjectSkills } : {},
       ...input.compactMcpResponses !== void 0 ? { compactMcpResponses: input.compactMcpResponses } : {},
@@ -5731,6 +5756,24 @@ Safe resume time: ${quota.safeResumeAfterIso}`
         health.lastNotifiedStepCount = health.stepCount;
       }
       store.saveContextHealth(health);
+      if (project && convId && health.transcriptBytes > 0) {
+        const matchedSpecialist = Object.values(project.agents).find(
+          (a) => a.id !== "crew-atlas" && a.lastConversationId === convId
+        );
+        const targetAgent = matchedSpecialist ?? project.agents["crew-atlas"];
+        if (targetAgent) {
+          targetAgent.lastConversationId = convId;
+          targetAgent.transcriptBytes = health.transcriptBytes;
+          targetAgent.estimatedTokensUsed = Math.max(1, Math.round(health.transcriptBytes / 4));
+          targetAgent.tokenMetricSource = "transcript";
+          const winTok = targetAgent.contextWindowTokens ?? 2e5;
+          targetAgent.estimatedContextPercent = Math.min(
+            100,
+            Math.round(targetAgent.estimatedTokensUsed / winTok * 100)
+          );
+          store.saveProject(project);
+        }
+      }
       if (warnings.length > 0) {
         return {
           injectSteps: [

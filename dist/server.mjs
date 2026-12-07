@@ -7253,7 +7253,7 @@ var require_dist = __commonJS({
 
 // src/index.ts
 import fs8 from "node:fs";
-import os from "node:os";
+import os2 from "node:os";
 import path11 from "node:path";
 
 // ../../node_modules/zod/v3/external.js
@@ -21724,6 +21724,68 @@ var LIFECYCLE_PHASES = [
   { number: 9, key: "documentation", title: "Documentation" }
 ];
 var PhaseNumberSchema = external_exports.number().int().min(1).max(9);
+var WorkflowProfileSchema = external_exports.enum(["micro", "small", "standard", "enterprise"]);
+var WorkflowProfilePreferenceSchema = external_exports.enum([
+  "auto",
+  "micro",
+  "small",
+  "standard",
+  "enterprise"
+]);
+var WORKFLOW_PROFILES = {
+  micro: {
+    key: "micro",
+    label: "Express",
+    shortBadge: "Express \xB7 2 Phases",
+    stageCountLabel: "2 Stages",
+    activePhases: [6, 7],
+    skippedPhases: [1, 2, 3, 4, 5, 8, 9],
+    defaultReviewerPhases: [7],
+    maxRecommendedAgents: 3,
+    docStrategy: "No upfront docs/01\u201309 ceremony; inline brief in task prompt only.",
+    estimatedSavingsLabel: "~75\u201385% fewer tokens",
+    description: "Quick bug fixes, small scripts, or single-component edits. Jumps directly to Build (P6) and Verify/Review (P7)."
+  },
+  small: {
+    key: "small",
+    label: "Lean",
+    shortBadge: "Lean \xB7 3 Phases",
+    stageCountLabel: "3 Stages",
+    activePhases: [2, 6, 7],
+    skippedPhases: [1, 3, 4, 5, 8, 9],
+    defaultReviewerPhases: [7],
+    maxRecommendedAgents: 4,
+    docStrategy: "Single concise docs/spec.md (<=80 lines with locked paths/exports) + README.md.",
+    estimatedSavingsLabel: "~55\u201370% fewer tokens",
+    description: "Landing pages, CLI tools, mini APIs, and small SPAs. Compact 1-page spec (P2), Test-First Build (P6), and QA/Security Gate (P7)."
+  },
+  standard: {
+    key: "standard",
+    label: "Standard",
+    shortBadge: "Standard \xB7 6 Stages",
+    stageCountLabel: "6 Stages",
+    activePhases: [1, 2, 3, 4, 6, 7, 8, 9],
+    skippedPhases: [5],
+    defaultReviewerPhases: [6, 7],
+    maxRecommendedAgents: 7,
+    docStrategy: "Focused specs (P1+2 merged, P3 arch+DAG contract lock, optional P4 UI, P8+9 merged).",
+    estimatedSavingsLabel: "~30\u201340% fewer tokens",
+    description: "Full-stack web apps, SaaS MVPs, mobile apps, and auth+DB backends with balanced speed and architectural rigor."
+  },
+  enterprise: {
+    key: "enterprise",
+    label: "Enterprise",
+    shortBadge: "Full \xB7 9 Phases",
+    stageCountLabel: "9 Stages",
+    activePhases: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+    skippedPhases: [],
+    defaultReviewerPhases: [3, 4, 5, 6, 7, 8],
+    maxRecommendedAgents: 10,
+    docStrategy: "Full docs/01\u201309 engineering suite, ADRs, threat model, and deployment runbooks.",
+    estimatedSavingsLabel: "Full Governance",
+    description: "Multi-service platforms, regulated domains, and high-risk production builds with full 9-phase separation and P3\u2013P8 adversarial gates."
+  }
+};
 var AgentRuntimeStatusSchema = external_exports.enum([
   "inactive",
   "idle",
@@ -21732,6 +21794,7 @@ var AgentRuntimeStatusSchema = external_exports.enum([
   "blocked",
   "error"
 ]);
+var TokenMetricSourceSchema = external_exports.enum(["transcript", "estimated"]);
 var AgentStateSchema = external_exports.object({
   id: external_exports.string(),
   active: external_exports.boolean(),
@@ -21743,6 +21806,12 @@ var AgentStateSchema = external_exports.object({
   failedTasks: external_exports.number().int().min(0),
   lastConversationId: external_exports.string().nullable(),
   estimatedContextPercent: external_exports.number().min(0).max(100).nullable(),
+  estimatedTokensUsed: external_exports.number().int().min(0).optional(),
+  contextWindowTokens: external_exports.number().int().min(1e3).optional(),
+  activeModelTierKey: external_exports.enum(["hydrogen_lite", "hydrogen", "neon_carbon", "user_selected"]).optional(),
+  tokenMetricSource: TokenMetricSourceSchema.optional(),
+  transcriptBytes: external_exports.number().int().min(0).optional(),
+  compactedAt: external_exports.string().nullable().optional(),
   lastActiveAt: external_exports.string().nullable(),
   lastNoteSummary: external_exports.string().nullable()
 });
@@ -21783,6 +21852,7 @@ var ANTIGRAVITY_MODEL_TIERS = {
     displayLabel: "Gemini 4 Hydrogen (Lite)",
     shortBadge: "Hydrogen Lite",
     family: "gemini-4",
+    defaultContextWindowTokens: 1e6,
     description: "Hyper-fast low-cost Gemini 4 Hydrogen worker for trivial checks, config templates, and doc formatting."
   },
   hydrogen: {
@@ -21791,6 +21861,7 @@ var ANTIGRAVITY_MODEL_TIERS = {
     displayLabel: "Gemini 4 Hydrogen",
     shortBadge: "Hydrogen",
     family: "gemini-4",
+    defaultContextWindowTokens: 1e6,
     description: "Fast everyday Gemini 4 Hydrogen worker for standard UI/CRUD scaffolding, CSS tokens, unit tests, and DevOps."
   },
   neon_carbon: {
@@ -21799,6 +21870,7 @@ var ANTIGRAVITY_MODEL_TIERS = {
     displayLabel: "Gemini 4 Neon / Carbon",
     shortBadge: "Neon / Carbon",
     family: "gemini-4",
+    defaultContextWindowTokens: 1e6,
     description: "High-reasoning Gemini 4 Neon / Carbon tier for complex architecture and multi-module engineering."
   },
   user_selected: {
@@ -21807,6 +21879,7 @@ var ANTIGRAVITY_MODEL_TIERS = {
     displayLabel: "User Selected (Neon / Carbon / Claude 5.5)",
     shortBadge: "User Selected",
     family: "inherit",
+    defaultContextWindowTokens: 2e5,
     description: "Uses the exact model and thinking level selected in Antigravity (Gemini 4 Neon, Carbon, Hydrogen, or Claude Sonnet/Opus 5.5)."
   }
 };
@@ -21947,6 +22020,7 @@ var ProjectConfigSchema = external_exports.object({
   name: external_exports.string(),
   idea: external_exports.string(),
   projectType: external_exports.string(),
+  workflowProfile: WorkflowProfileSchema.optional(),
   workspacePath: external_exports.string(),
   currentPhase: PhaseNumberSchema,
   phaseStatus: external_exports.record(external_exports.string(), external_exports.enum(["pending", "in_progress", "completed", "skipped"])),
@@ -21961,6 +22035,7 @@ var GlobalProjectEntrySchema = external_exports.object({
   projectId: external_exports.string(),
   name: external_exports.string(),
   workspacePath: external_exports.string(),
+  workflowProfile: WorkflowProfileSchema.optional(),
   currentPhase: PhaseNumberSchema,
   status: ProjectConfigSchema.shape.status,
   updatedAt: external_exports.string()
@@ -22022,6 +22097,7 @@ var ModelRoutingPolicySchema = external_exports.enum(["task_adaptive", "user_sel
 var TokenOptimizationConfigSchema = external_exports.object({
   mode: TokenEfficiencyModeSchema,
   modelRouting: ModelRoutingPolicySchema,
+  defaultWorkflowProfile: WorkflowProfilePreferenceSchema.default("auto"),
   compactSkillBodies: external_exports.boolean(),
   autoPruneProjectSkills: external_exports.boolean(),
   compactMcpResponses: external_exports.boolean(),
@@ -22035,6 +22111,7 @@ function createTokenOptimizationPreset(mode = "balanced") {
     return {
       mode: "economy",
       modelRouting: "task_adaptive",
+      defaultWorkflowProfile: "auto",
       compactSkillBodies: true,
       autoPruneProjectSkills: true,
       compactMcpResponses: true,
@@ -22047,6 +22124,7 @@ function createTokenOptimizationPreset(mode = "balanced") {
     return {
       mode: "max_quality",
       modelRouting: "user_selected",
+      defaultWorkflowProfile: "enterprise",
       compactSkillBodies: false,
       autoPruneProjectSkills: false,
       compactMcpResponses: false,
@@ -22058,6 +22136,7 @@ function createTokenOptimizationPreset(mode = "balanced") {
   return {
     mode: "balanced",
     modelRouting: "task_adaptive",
+    defaultWorkflowProfile: "auto",
     compactSkillBodies: true,
     autoPruneProjectSkills: true,
     compactMcpResponses: true,
@@ -22530,6 +22609,7 @@ var GlobalIndexStore = class {
       projectId: project.projectId,
       name: project.name,
       workspacePath: project.workspacePath,
+      workflowProfile: project.workflowProfile,
       currentPhase: project.currentPhase,
       status: project.status,
       updatedAt: project.updatedAt
@@ -24580,7 +24660,10 @@ var PreferencesStore = class {
     const raw = this.readRaw();
     const tok = raw?.tokenOptimization;
     if (tok && tok.mode && tok.modelRouting) {
-      return tok;
+      return {
+        ...tok,
+        defaultWorkflowProfile: tok.defaultWorkflowProfile ?? "auto"
+      };
     }
     return createTokenOptimizationPreset("balanced");
   }
@@ -24605,6 +24688,7 @@ var PreferencesStore = class {
     const merged = {
       ...base,
       ...input.modelRouting !== void 0 ? { modelRouting: input.modelRouting } : {},
+      ...input.defaultWorkflowProfile !== void 0 ? { defaultWorkflowProfile: input.defaultWorkflowProfile } : {},
       ...input.compactSkillBodies !== void 0 ? { compactSkillBodies: input.compactSkillBodies } : {},
       ...input.autoPruneProjectSkills !== void 0 ? { autoPruneProjectSkills: input.autoPruneProjectSkills } : {},
       ...input.compactMcpResponses !== void 0 ? { compactMcpResponses: input.compactMcpResponses } : {},
@@ -24633,12 +24717,71 @@ var PreferencesStore = class {
 
 // src/engine/token-optimizer.ts
 import fs6 from "node:fs";
+import os from "node:os";
 import path8 from "node:path";
 var V21_BASELINE_TURN_BYTES = 11950;
 var V21_BASELINE_TURN_TOKENS = Math.round(V21_BASELINE_TURN_BYTES / 4);
 var CRITICAL_TASK_PATTERN = /\b(auth|authentication|oauth|jwt|rbac|permission|access[- ]control|encryption|crypto|secret|vulnerability|owasp|stride|threat[- ]model|sql[- ]injection|xss|csrf|payment|stripe|billing|production[- ]deploy|zero[- ]downtime|migration|rollback)\b/i;
 var COMPLEX_TASK_PATTERN = /\b(architecture|system[- ]design|schema|er[- ]diagram|state[- ]machine|websocket|realtime|concurrency|race[- ]condition|deadlock|root[- ]cause|debug|diagnos|refactor|webhook|performance|n\+1|memory[- ]leak|dag|orchestrat|multi[- ]tenant|offline[- ]sync)\b/i;
 var TRIVIAL_TASK_PATTERN = /\b(readme|changelog|env\.example|gitignore|license|typo|badge|smoke[- ]check|format|lint|status[- ]summary|seed[- ]data|mock[- ]data|fixture|copywriting|placeholder|boilerplate[- ]types)\b/i;
+var ENTERPRISE_PROJECT_PATTERN = /\b(enterprise|microservices|distributed|multi[- ]tenant|kubernetes|k8s|hipaa|soc2|pci[- ]dss|compliance|high[- ]availability|multi[- ]region|monorepo|erp|banking|healthcare)\b/i;
+var MICRO_PROJECT_PATTERN = /\b(bug[- ]?fix|hotfix|quick[- ]?fix|patch|typo|snippet|one[- ]?off|small[- ]?script|single[- ]?component|config[- ]?tweak|minor[- ]?edit|refactor[- ]?function|fix[- ]?bug|utility[- ]?script)\b/i;
+var SMALL_PROJECT_PATTERN = /\b(landing[- ]?page|portfolio|static[- ]?site|brochure|calculator|todo|to-do|counter|timer|pomodoro|weather[- ]?widget|widget|mini[- ]?app|mini[- ]?api|prototype|poc|proof[- ]of[- ]concept|chrome[- ]?extension|browser[- ]?extension|markdown[- ]?preview|simple[- ]?cli|cli[- ]?tool|cli[- ]?utility|small[- ]?app|personal[- ]?blog|resume[- ]?site)\b/i;
+var STANDARD_HEAVY_SIGNAL_PATTERN = /\b(full[- ]?stack|saas|auth|authentication|oauth|jwt|rbac|database|postgres|postgresql|mysql|mongodb|prisma|drizzle|supabase|stripe|payment|billing|subscription|checkout|ecommerce|e-commerce|marketplace|dashboard|admin[- ]?panel|realtime|websocket|mobile[- ]?app|react[- ]?native|flutter|expo|graphql|rest[- ]?api|backend[- ]?api|api[- ]?service)\b/i;
+function classifyProjectWorkflowProfile(params) {
+  if (params.explicitProfile && params.explicitProfile !== "auto") {
+    const info = WORKFLOW_PROFILES[params.explicitProfile];
+    return {
+      workflowProfile: params.explicitProfile,
+      source: "explicit",
+      reason: `Explicitly selected ${info.label} (${info.shortBadge}).`
+    };
+  }
+  if (params.defaultPreference && params.defaultPreference !== "auto") {
+    const info = WORKFLOW_PROFILES[params.defaultPreference];
+    return {
+      workflowProfile: params.defaultPreference,
+      source: "global_default",
+      reason: `Applied Settings default workflow profile: ${info.label} (${info.shortBadge}).`
+    };
+  }
+  if (params.tokenMode === "max_quality") {
+    return {
+      workflowProfile: "enterprise",
+      source: "global_default",
+      reason: "Max Quality mode defaults to Full 9-Phase Enterprise workflow."
+    };
+  }
+  const combined = `${params.name} ${params.idea} ${params.projectType}`;
+  const normalizedType = params.projectType.trim().toLowerCase();
+  if (ENTERPRISE_PROJECT_PATTERN.test(combined)) {
+    return {
+      workflowProfile: "enterprise",
+      source: "auto_detected",
+      reason: "Detected enterprise/distributed/regulated scope signals -> Full 9-Phase workflow."
+    };
+  }
+  const hasHeavySignals = STANDARD_HEAVY_SIGNAL_PATTERN.test(combined);
+  if (!hasHeavySignals && MICRO_PROJECT_PATTERN.test(combined) || /^(script|hotfix|bugfix|utility|patch)$/.test(normalizedType)) {
+    return {
+      workflowProfile: "micro",
+      source: "auto_detected",
+      reason: "Detected quick fix/script/single-component scope -> Express 2-stage workflow (P6 -> P7)."
+    };
+  }
+  if (!hasHeavySignals && SMALL_PROJECT_PATTERN.test(combined) || /^(static-site|landing-page|widget|chrome-extension|prototype|portfolio)$/.test(normalizedType) || !hasHeavySignals && /^(cli-tool|cli|library)$/.test(normalizedType) && params.idea.trim().length <= 160) {
+    return {
+      workflowProfile: "small",
+      source: "auto_detected",
+      reason: "Detected compact single-module/landing/CLI scope -> Lean 3-stage workflow (P2 -> P6 -> P7)."
+    };
+  }
+  return {
+    workflowProfile: "standard",
+    source: "auto_detected",
+    reason: "Detected multi-module/full-stack/API scope -> Standard 6-stage workflow (P5 folded into P3, P1+2 & P8+9 merged)."
+  };
+}
 function classifyTaskComplexity(params) {
   if (params.explicitComplexity) {
     return params.explicitComplexity;
@@ -24748,16 +24891,60 @@ function recommendModelForTask(params) {
 function getFastTrackPhasePlan(params) {
   const fullReviewerPhases = [3, 4, 5, 6, 7, 8];
   const codeOnlyReviewerPhases = [6, 7];
-  if (!params.config.mergeLightweightPhases || params.config.mode === "max_quality") {
+  if (params.workflowProfile === "micro") {
+    const info2 = WORKFLOW_PROFILES.micro;
     return {
+      workflowProfile: "micro",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: [...info2.defaultReviewerPhases],
+      summary: "Express workflow (micro \u2014 2 stages: P6 Build -> P7 Verify/Review); skips P1\u2013P5 & P8\u2013P9 (~75\u201385% token savings)."
+    };
+  }
+  if (params.workflowProfile === "small") {
+    const info2 = WORKFLOW_PROFILES.small;
+    return {
+      workflowProfile: "small",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: [...info2.defaultReviewerPhases],
+      summary: "Lean workflow (small \u2014 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); skips P1, P3\u2013P5 & P8\u2013P9 (~55\u201370% token savings)."
+    };
+  }
+  if (params.workflowProfile === "enterprise" || !params.config.mergeLightweightPhases || params.config.mode === "max_quality") {
+    const info2 = WORKFLOW_PROFILES.enterprise;
+    return {
+      workflowProfile: "enterprise",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
       mergePhase1And2: false,
       mergePhase8And9: false,
       reviewerPhases: fullReviewerPhases,
       summary: "Full 9-phase separation active (no phase merging); crew-security adversarial review runs across Phases 3\u20138."
     };
   }
-  if (params.config.mode === "economy") {
+  if (params.workflowProfile === "standard") {
+    const info2 = WORKFLOW_PROFILES.standard;
     return {
+      workflowProfile: "standard",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: codeOnlyReviewerPhases,
+      summary: "Standard workflow (6 stages: P1+2 merged -> P3 Arch+DAG -> optional P4 UI -> P6 Build -> P7 QA/Security -> P8+9 merged); crew-security gates P6\u2013P7."
+    };
+  }
+  if (params.config.mode === "economy") {
+    const info2 = WORKFLOW_PROFILES.standard;
+    return {
+      workflowProfile: "standard",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
       mergePhase1And2: true,
       mergePhase8And9: true,
       reviewerPhases: codeOnlyReviewerPhases,
@@ -24766,7 +24953,11 @@ function getFastTrackPhasePlan(params) {
   }
   const isMassiveEnterprise = params.config.mode === "balanced" && params.activeAgentsCount >= 9 && /enterprise|distributed|microservices/i.test(params.projectType);
   if (isMassiveEnterprise) {
+    const info2 = WORKFLOW_PROFILES.enterprise;
     return {
+      workflowProfile: "enterprise",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
       mergePhase1And2: false,
       mergePhase8And9: true,
       reviewerPhases: fullReviewerPhases,
@@ -24774,7 +24965,11 @@ function getFastTrackPhasePlan(params) {
     };
   }
   const isSmallProject = params.activeAgentsCount <= 6;
+  const info = WORKFLOW_PROFILES.standard;
   return {
+    workflowProfile: "standard",
+    activePhases: [...info.activePhases],
+    skippedPhases: [...info.skippedPhases],
     mergePhase1And2: true,
     mergePhase8And9: true,
     reviewerPhases: isSmallProject ? codeOnlyReviewerPhases : fullReviewerPhases,
@@ -24920,6 +25115,164 @@ description: ${s.description}`, "utf8");
     hydrogenTasksCount,
     frontierTasksCount,
     metricSource: "estimated_bytes_4b_per_token"
+  };
+}
+var SAFE_CONVERSATION_ID_RE = /^[a-zA-Z0-9_-]{6,128}$/;
+function getDefaultAntigravityBrainDir() {
+  if (process.env.AGY_BRAIN_DIR && process.env.AGY_BRAIN_DIR.trim().length > 0) {
+    return path8.resolve(process.env.AGY_BRAIN_DIR.trim());
+  }
+  return path8.join(os.homedir(), ".gemini", "antigravity", "brain");
+}
+function readConversationTranscriptTokens(conversationId, brainDirOverride) {
+  if (!conversationId || !SAFE_CONVERSATION_ID_RE.test(conversationId)) {
+    return null;
+  }
+  const brainDir = brainDirOverride ? path8.resolve(brainDirOverride) : getDefaultAntigravityBrainDir();
+  const logsDir = path8.join(brainDir, conversationId, ".system_generated", "logs");
+  const candidates = [
+    path8.join(logsDir, "transcript_full.jsonl"),
+    path8.join(logsDir, "transcript.jsonl")
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (fs6.existsSync(filePath)) {
+        const stat = fs6.statSync(filePath);
+        if (stat.isFile() && stat.size > 0) {
+          return {
+            bytes: stat.size,
+            estimatedTokens: Math.max(1, Math.round(stat.size / 4)),
+            filePath
+          };
+        }
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+var COMPLEXITY_WORK_WEIGHT = {
+  trivial: 0.6,
+  standard: 1,
+  complex: 1.7,
+  critical: 2.1
+};
+function computeAgentTokenMetrics(params) {
+  const sortedTasks = [...params.agentTasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const activeTask = sortedTasks.find((t) => t.status === "in_progress" || t.status === "in_review") ?? sortedTasks[0];
+  const isFrontierCore = params.agentId === "crew-atlas" || params.agentId === "crew-security" || params.agentId === "crew-architect";
+  const activeModelTierKey = activeTask?.modelTierKey ?? params.agentState?.activeModelTierKey ?? (params.tokenConfig.modelRouting === "user_selected" || params.tokenConfig.mode === "max_quality" || isFrontierCore ? "user_selected" : "hydrogen");
+  const contextWindowTokens = params.agentState?.contextWindowTokens ?? ANTIGRAVITY_MODEL_TIERS[activeModelTierKey].defaultContextWindowTokens;
+  const convIdCandidate = params.agentState?.lastConversationId ?? (params.agentId === "crew-atlas" ? params.contextHealth?.conversationId : null);
+  const liveTranscript = readConversationTranscriptTokens(convIdCandidate, params.brainDir);
+  if (liveTranscript) {
+    const estimatedTokensUsed2 = liveTranscript.estimatedTokens;
+    const estimatedContextPercent2 = contextWindowTokens > 0 ? Math.min(100, Math.round(estimatedTokensUsed2 / contextWindowTokens * 100)) : 0;
+    return {
+      estimatedTokensUsed: estimatedTokensUsed2,
+      contextWindowTokens,
+      activeModelTierKey,
+      estimatedContextPercent: estimatedContextPercent2,
+      tokenMetricSource: "transcript",
+      transcriptBytes: liveTranscript.bytes
+    };
+  }
+  if (params.agentState?.tokenMetricSource === "transcript" && (params.agentState.transcriptBytes ?? 0) > 0) {
+    const bytes = params.agentState.transcriptBytes ?? 0;
+    const estimatedTokensUsed2 = Math.max(
+      params.agentState.estimatedTokensUsed ?? 0,
+      Math.round(bytes / 4)
+    );
+    const estimatedContextPercent2 = contextWindowTokens > 0 ? Math.min(100, Math.round(estimatedTokensUsed2 / contextWindowTokens * 100)) : 0;
+    return {
+      estimatedTokensUsed: estimatedTokensUsed2,
+      contextWindowTokens,
+      activeModelTierKey,
+      estimatedContextPercent: estimatedContextPercent2,
+      tokenMetricSource: "transcript",
+      transcriptBytes: bytes
+    };
+  }
+  if (params.agentId === "crew-atlas" && (params.contextHealth?.transcriptBytes ?? 0) > 0) {
+    const bytes = params.contextHealth?.transcriptBytes ?? 0;
+    const estimatedTokensUsed2 = Math.round(bytes / 4);
+    const estimatedContextPercent2 = contextWindowTokens > 0 ? Math.min(100, Math.round(estimatedTokensUsed2 / contextWindowTokens * 100)) : 0;
+    return {
+      estimatedTokensUsed: estimatedTokensUsed2,
+      contextWindowTokens,
+      activeModelTierKey,
+      estimatedContextPercent: estimatedContextPercent2,
+      tokenMetricSource: "transcript",
+      transcriptBytes: bytes
+    };
+  }
+  const compactedAtIso = params.agentState?.compactedAt ?? null;
+  const effectiveTasks = compactedAtIso ? params.agentTasks.filter((t) => t.updatedAt > compactedAtIso) : params.agentTasks;
+  const effectiveMessages = compactedAtIso ? params.agentMessages.filter((m) => m.createdAt > compactedAtIso) : params.agentMessages;
+  const effectiveAudits = compactedAtIso ? params.agentAuditEvents.filter((e) => e.timestamp > compactedAtIso) : params.agentAuditEvents;
+  const reportedTokens = params.agentState?.estimatedTokensUsed ?? 0;
+  const noteBytes = Buffer.byteLength(params.noteMarkdown ?? "", "utf8");
+  let textBytes = noteBytes;
+  for (const t of effectiveTasks) {
+    textBytes += Buffer.byteLength(
+      `${t.title}
+${t.description}
+${t.deliverables.join(" ")}
+${t.acceptanceCriteria.join(" ")}
+${t.resultSummary ?? ""}`,
+      "utf8"
+    );
+  }
+  for (const m of effectiveMessages) {
+    textBytes += Buffer.byteLength(`${m.subject}
+${m.body}`, "utf8");
+  }
+  const textTokens = Math.round(textBytes / 4);
+  const noteOnlyTokens = Math.round(noteBytes / 4);
+  let estimatedTokensUsed = reportedTokens;
+  if (params.agentId === "crew-atlas") {
+    const ch = params.contextHealth;
+    const chFresh = !compactedAtIso || (ch?.updatedAt ?? "") > compactedAtIso;
+    const stepTokens = chFresh && ch && ch.stepCount > 0 ? ch.stepCount * 850 : 0;
+    const hasPostCompactActivity = effectiveTasks.length > 0 || effectiveMessages.length > 0 || effectiveAudits.length > 0;
+    const activityTokens = hasPostCompactActivity ? Math.round(
+      2200 + params.assignedSkillsCount * 280 + textTokens + effectiveAudits.length * 160
+    ) : noteOnlyTokens;
+    estimatedTokensUsed = Math.max(reportedTokens, stepTokens, activityTokens);
+  } else {
+    const hasStartedWork = effectiveTasks.some((t) => t.status !== "pending") || effectiveMessages.length > 0 || params.agentState?.status === "working";
+    if (hasStartedWork) {
+      let workTokens = 0;
+      for (const t of effectiveTasks) {
+        const w = COMPLEXITY_WORK_WEIGHT[t.complexity ?? "standard"];
+        if (t.status === "completed") workTokens += Math.round(5200 * w);
+        else if (t.status === "in_progress" || t.status === "in_review") {
+          workTokens += Math.round(3200 * w);
+        } else if (t.status === "failed" || t.status === "blocked") {
+          workTokens += Math.round(2800 * w);
+        }
+      }
+      const basePromptTokens = 1600 + params.assignedSkillsCount * 320;
+      const computed = Math.round(basePromptTokens + textTokens + workTokens);
+      estimatedTokensUsed = Math.max(reportedTokens, computed);
+    } else if (compactedAtIso) {
+      estimatedTokensUsed = Math.max(reportedTokens, noteOnlyTokens);
+    } else if (noteBytes > 0) {
+      estimatedTokensUsed = Math.max(reportedTokens, 1600 + noteOnlyTokens);
+    }
+  }
+  const computedPct = contextWindowTokens > 0 ? Math.min(100, Math.round(estimatedTokensUsed / contextWindowTokens * 100)) : 0;
+  const estimatedContextPercent = Math.max(
+    computedPct,
+    params.agentState?.estimatedContextPercent ?? 0
+  );
+  return {
+    estimatedTokensUsed,
+    contextWindowTokens,
+    activeModelTierKey,
+    estimatedContextPercent,
+    tokenMetricSource: "estimated",
+    transcriptBytes: 0
   };
 }
 function buildUiToolResult(text, structured) {
@@ -25176,9 +25529,10 @@ ${def.customInstructions.trim()}
 
 // src/tools/orchestrator-service.ts
 var OrchestratorService = class {
-  constructor(dataDir2, pluginRoot2) {
+  constructor(dataDir2, pluginRoot2, brainDir) {
     this.dataDir = dataDir2;
     this.pluginRoot = pluginRoot2;
+    this.brainDir = brainDir;
     this.globalIndex = new GlobalIndexStore(dataDir2);
     this.quotaGuard = new QuotaGuard(dataDir2);
     this.preferences = new PreferencesStore(dataDir2);
@@ -25210,17 +25564,36 @@ var OrchestratorService = class {
   initProject(input) {
     const store = new WorkspaceStore(input.workspacePath);
     const now = (/* @__PURE__ */ new Date()).toISOString();
+    const tokConfig = this.preferences.loadTokenOptimization();
+    const classification = classifyProjectWorkflowProfile({
+      name: input.name,
+      idea: input.idea,
+      projectType: input.projectType,
+      explicitProfile: input.workflowProfile,
+      defaultPreference: tokConfig.defaultWorkflowProfile,
+      tokenMode: tokConfig.mode
+    });
+    const profileInfo = WORKFLOW_PROFILES[classification.workflowProfile];
+    const skippedSet = new Set(profileInfo.skippedPhases);
+    const initialPhase = profileInfo.activePhases[0] ?? 1;
     const phaseStatus = {};
     for (const p of LIFECYCLE_PHASES) {
-      phaseStatus[String(p.number)] = p.number === 1 ? "in_progress" : "pending";
+      if (skippedSet.has(p.number)) {
+        phaseStatus[String(p.number)] = "skipped";
+      } else if (p.number === initialPhase) {
+        phaseStatus[String(p.number)] = "in_progress";
+      } else {
+        phaseStatus[String(p.number)] = "pending";
+      }
     }
     const project = {
       projectId: `proj-${Date.now()}-${crypto7.randomBytes(3).toString("hex")}`,
       name: input.name,
       idea: input.idea,
       projectType: input.projectType,
+      workflowProfile: classification.workflowProfile,
       workspacePath: store.workspacePath,
-      currentPhase: 1,
+      currentPhase: initialPhase,
       phaseStatus,
       status: "active",
       rolloverMode: input.rolloverMode ?? "pause_and_prompt",
@@ -25229,13 +25602,71 @@ var OrchestratorService = class {
       updatedAt: now
     };
     store.saveProject(project);
+    store.saveContextHealth({
+      conversationId: null,
+      transcriptBytes: 0,
+      stepCount: 0,
+      estimatedPercent: 0,
+      level: "healthy",
+      rolloverMode: project.rolloverMode,
+      metricSource: "estimated_transcript_steps",
+      updatedAt: now
+    });
     store.appendAudit({
       category: "lifecycle",
       agentId: "crew-atlas",
-      summary: `Initialized project "${project.name}" (${project.projectType})`,
-      details: { projectId: project.projectId, workspacePath: project.workspacePath }
+      summary: `Initialized project "${project.name}" (${project.projectType}) \u2014 ${profileInfo.shortBadge} [P${profileInfo.activePhases.join(", P")}]`,
+      details: {
+        projectId: project.projectId,
+        workspacePath: project.workspacePath,
+        workflowProfile: classification.workflowProfile,
+        classificationSource: classification.source,
+        classificationReason: classification.reason
+      }
     });
     this.globalIndex.upsertProject(project);
+    return project;
+  }
+  setWorkflowProfile(input) {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error("Project not initialized in workspace.");
+    const prevProfile = project.workflowProfile ?? "standard";
+    const profileInfo = WORKFLOW_PROFILES[input.workflowProfile];
+    const skippedSet = new Set(profileInfo.skippedPhases);
+    for (const p of LIFECYCLE_PHASES) {
+      const key = String(p.number);
+      const current = project.phaseStatus[key];
+      if (current === "completed") continue;
+      if (skippedSet.has(p.number)) {
+        project.phaseStatus[key] = "skipped";
+      } else if (current === "skipped") {
+        project.phaseStatus[key] = "pending";
+      }
+    }
+    if (project.phaseStatus[String(project.currentPhase)] === "skipped") {
+      const nextActive = profileInfo.activePhases.find(
+        (pNum) => project.phaseStatus[String(pNum)] !== "completed"
+      ) ?? profileInfo.activePhases[profileInfo.activePhases.length - 1] ?? 6;
+      project.currentPhase = nextActive;
+      if (project.phaseStatus[String(nextActive)] !== "completed") {
+        project.phaseStatus[String(nextActive)] = "in_progress";
+      }
+    }
+    project.workflowProfile = input.workflowProfile;
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendAudit({
+      category: "lifecycle",
+      agentId: "crew-atlas",
+      summary: `Switched workflow profile: ${prevProfile} -> ${input.workflowProfile} (${profileInfo.shortBadge})`,
+      details: {
+        previousProfile: prevProfile,
+        workflowProfile: input.workflowProfile,
+        activePhases: profileInfo.activePhases,
+        currentPhase: project.currentPhase
+      }
+    });
     return project;
   }
   selectTeam(input) {
@@ -25306,7 +25737,8 @@ var OrchestratorService = class {
       const fastTrack = getFastTrackPhasePlan({
         projectType: project.projectType,
         activeAgentsCount,
-        config: this.getTokenOptimizationConfig()
+        config: this.getTokenOptimizationConfig(),
+        workflowProfile: project.workflowProfile
       });
       const requiredReviewerPhases = new Set(fastTrack.reviewerPhases);
       for (let pNum = project.currentPhase; pNum < input.phase; pNum++) {
@@ -25516,7 +25948,15 @@ var OrchestratorService = class {
     if (agent) {
       agent.active = true;
       agent.lastActiveAt = task.updatedAt;
-      if (input.conversationId) agent.lastConversationId = input.conversationId;
+      if (input.conversationId) {
+        agent.lastConversationId = input.conversationId;
+        const transcript = readConversationTranscriptTokens(input.conversationId, this.brainDir);
+        if (transcript) {
+          agent.transcriptBytes = transcript.bytes;
+          agent.estimatedTokensUsed = transcript.estimatedTokens;
+          agent.tokenMetricSource = "transcript";
+        }
+      }
       if (input.estimatedContextPercent !== void 0) {
         agent.estimatedContextPercent = input.estimatedContextPercent;
       }
@@ -25665,6 +26105,130 @@ var OrchestratorService = class {
     }
     return notePath;
   }
+  compactAgentContext(input) {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error("Project not initialized in workspace.");
+    const resolvedAgent = resolveAgentId(input.agentId);
+    const agentDef = this.agentRegistry.listAgents().find((a) => a.id === resolvedAgent);
+    const agent = project.agents[resolvedAgent];
+    if (!agent) throw new Error(`Unknown agent ID in project: ${input.agentId}`);
+    const tasks = store.getTasks().filter((t) => t.assignedAgent === resolvedAgent);
+    const messages = store.getMessages(200).filter((m) => m.fromAgent === resolvedAgent || m.toAgent === resolvedAgent);
+    const auditEvents = store.getAuditLog(200).filter((e) => e.agentId === resolvedAgent);
+    const existingNotes = store.getAllAgentNotes();
+    const prevMetrics = computeAgentTokenMetrics({
+      agentId: resolvedAgent,
+      agentState: agent,
+      agentTasks: tasks,
+      agentMessages: messages,
+      agentAuditEvents: auditEvents,
+      noteMarkdown: existingNotes[resolvedAgent],
+      assignedSkillsCount: 0,
+      contextHealth: store.getContextHealth(),
+      tokenConfig: this.preferences.loadTokenOptimization(),
+      brainDir: this.brainDir
+    });
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const completedTasks = tasks.filter((t) => t.status === "completed");
+    const openTasks = tasks.filter(
+      (t) => t.status === "in_progress" || t.status === "in_review" || t.status === "pending"
+    );
+    const compactLines = [
+      `# ${agentDef?.name ?? resolvedAgent} \u2014 Compacted Context Brief`,
+      `- **Compacted At**: ${now}`,
+      `- **Project**: ${project.name} (Phase ${project.currentPhase})`,
+      `- **Previous Est. Context**: ~${prevMetrics.estimatedTokensUsed.toLocaleString()} tokens`,
+      ""
+    ];
+    if (input.note && input.note.trim().length > 0) {
+      compactLines.push("## Operator Note", input.note.trim().slice(0, 400), "");
+    }
+    if (completedTasks.length > 0) {
+      compactLines.push(`## Completed (${completedTasks.length})`);
+      for (const t of completedTasks.slice(-5)) {
+        compactLines.push(
+          `- ${t.title}${t.resultSummary ? `: ${t.resultSummary.slice(0, 120)}` : ""}`
+        );
+      }
+      compactLines.push("");
+    }
+    if (openTasks.length > 0) {
+      compactLines.push(`## Active / Pending (${openTasks.length})`);
+      for (const t of openTasks.slice(0, 5)) {
+        compactLines.push(`- [${t.status}] ${t.title}`);
+      }
+      compactLines.push("");
+    }
+    compactLines.push(
+      "## Next Window Instruction",
+      resolvedAgent === "crew-atlas" ? "Resume from this compact handoff brief and latest checkpoint after running `/compact` or opening a fresh chat." : "Start a fresh isolated subagent window seeded with this compact brief instead of continuing the previous conversation."
+    );
+    const compactMarkdown = compactLines.join("\n");
+    const notePath = store.saveAgentNote(resolvedAgent, compactMarkdown);
+    const compactedTokens = Math.max(1, Math.round(Buffer.byteLength(compactMarkdown, "utf8") / 4));
+    const windowTokens = prevMetrics.contextWindowTokens;
+    let checkpointId = null;
+    if (resolvedAgent === "crew-atlas") {
+      const cp = this.createCheckpoint({
+        workspacePath: store.workspacePath,
+        reason: "context_threshold",
+        completedSummary: input.note?.trim() || `Compacted Atlas coordinator context at Phase ${project.currentPhase} (${completedTasks.length} Atlas task(s) done).`,
+        resumeInstructions: "Run `/compact` in your Antigravity chat (or start a fresh conversation) and resume via `crew_get_resume_state`."
+      });
+      checkpointId = cp.id;
+      store.saveContextHealth({
+        conversationId: null,
+        transcriptBytes: 0,
+        stepCount: 0,
+        estimatedPercent: Math.min(100, Math.round(compactedTokens / windowTokens * 100)),
+        level: "healthy",
+        rolloverMode: project.rolloverMode,
+        metricSource: "estimated_transcript_steps",
+        updatedAt: now
+      });
+    }
+    const freshProject = store.getProject() ?? project;
+    const freshAgent = freshProject.agents[resolvedAgent];
+    if (freshAgent) {
+      freshAgent.lastConversationId = null;
+      freshAgent.compactedAt = now;
+      freshAgent.transcriptBytes = 0;
+      freshAgent.tokenMetricSource = "estimated";
+      freshAgent.estimatedTokensUsed = compactedTokens;
+      freshAgent.contextWindowTokens = windowTokens;
+      freshAgent.estimatedContextPercent = Math.min(
+        100,
+        Math.round(compactedTokens / windowTokens * 100)
+      );
+      freshAgent.lastNoteSummary = `Compacted context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)`;
+      if (freshProject.status === "paused_context") {
+        freshProject.status = "active";
+      }
+      store.saveProject(freshProject);
+      this.globalIndex.upsertProject(freshProject);
+    }
+    store.appendAudit({
+      category: "context",
+      agentId: resolvedAgent,
+      summary: `Compacted ${agentDef?.name ?? resolvedAgent} context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)${checkpointId ? ` [checkpoint ${checkpointId}]` : ""}`,
+      details: {
+        previousTokens: prevMetrics.estimatedTokensUsed,
+        compactedTokens,
+        notePath,
+        checkpointId
+      }
+    });
+    return {
+      agentId: resolvedAgent,
+      agentName: agentDef?.name ?? resolvedAgent,
+      isCoordinator: resolvedAgent === "crew-atlas",
+      previousTokens: prevMetrics.estimatedTokensUsed,
+      compactedTokens,
+      notePath,
+      checkpointId
+    };
+  }
   logDecision(input) {
     const store = this.getStore(input.workspacePath);
     const entry = store.appendDecision(input.title, input.decidedBy, input.rationale, input.impact);
@@ -25737,7 +26301,8 @@ var OrchestratorService = class {
     const fastTrack = getFastTrackPhasePlan({
       projectType: project?.projectType ?? "fullstack-web",
       activeAgentsCount,
-      config: config2
+      config: config2,
+      workflowProfile: project?.workflowProfile
     });
     return { config: config2, savings, fastTrack };
   }
@@ -25943,6 +26508,7 @@ var OrchestratorService = class {
           usedAgentsCount: 0,
           workingAgentsCount: 0,
           totalCatalogAgents: agentCatalog.length,
+          totalEstimatedTokensUsed: 0,
           updatedAt: entry.updatedAt,
           agentUsage: []
         };
@@ -25950,6 +26516,9 @@ var OrchestratorService = class {
       const tasks = store.getTasks();
       const messages = store.getMessages(500);
       const auditEvents = store.getAuditLog(500);
+      const agentNotes = store.getAllAgentNotes();
+      const contextHealth = store.getContextHealth();
+      const tokenConfig = this.preferences.loadTokenOptimization();
       const overallProgressPercent = calculateOverallProgress(tasks);
       const allAgentIds = new Set(agentCatalog.map((a) => a.id));
       for (const id of Object.keys(project.agents)) allAgentIds.add(id);
@@ -25966,12 +26535,27 @@ var OrchestratorService = class {
         const completedTasks = Math.max(st?.completedTasks ?? 0, completedFromTasks);
         const failedTasks = Math.max(st?.failedTasks ?? 0, failedFromTasks);
         const phasesUsed = [...new Set(agentTasks.map((t) => t.phase))].sort((a, b) => a - b);
-        const messagesCount = messages.filter(
+        const agentMessages = messages.filter(
           (m) => m.fromAgent === agentId || m.toAgent === agentId
-        ).length;
-        const auditEventsCount = auditEvents.filter((e) => e.agentId === agentId).length;
+        );
+        const messagesCount = agentMessages.length;
+        const agentAuditEvents = auditEvents.filter((e) => e.agentId === agentId);
+        const auditEventsCount = agentAuditEvents.length;
         const sortedTasks = [...agentTasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         const latestTaskTitle = sortedTasks[0]?.title ?? null;
+        const assignedSkillsCount = assignedSkillsCountByAgent.get(agentId) ?? 0;
+        const tokenMetrics = computeAgentTokenMetrics({
+          agentId,
+          agentState: st,
+          agentTasks,
+          agentMessages,
+          agentAuditEvents,
+          noteMarkdown: agentNotes[agentId],
+          assignedSkillsCount,
+          contextHealth,
+          tokenConfig,
+          brainDir: this.brainDir
+        });
         const active = Boolean(st?.active || agentTasks.length > 0);
         const usedInProject = Boolean(
           active || agentTasks.length > 0 || completedTasks > 0 || messagesCount > 0 || auditEventsCount > 0
@@ -25992,10 +26576,15 @@ var OrchestratorService = class {
           phasesUsed,
           messagesCount,
           auditEventsCount,
-          assignedSkillsCount: assignedSkillsCountByAgent.get(agentId) ?? 0,
+          assignedSkillsCount,
           currentTaskTitle: st?.currentTaskTitle ?? null,
           latestTaskTitle,
-          estimatedContextPercent: st?.estimatedContextPercent ?? null,
+          estimatedContextPercent: tokenMetrics.estimatedContextPercent,
+          estimatedTokensUsed: tokenMetrics.estimatedTokensUsed,
+          contextWindowTokens: tokenMetrics.contextWindowTokens,
+          activeModelTierKey: tokenMetrics.activeModelTierKey,
+          tokenMetricSource: tokenMetrics.tokenMetricSource,
+          transcriptBytes: tokenMetrics.transcriptBytes,
           lastActiveAt: st?.lastActiveAt ?? sortedTasks[0]?.updatedAt ?? null
         };
       });
@@ -26008,6 +26597,10 @@ var OrchestratorService = class {
       const activeAgentsCount = rawItems.filter((i) => i.active).length;
       const usedAgentsCount = rawItems.filter((i) => i.usedInProject).length;
       const workingAgentsCount = rawItems.filter((i) => i.status === "working").length;
+      const totalEstimatedTokensUsed = rawItems.reduce(
+        (sum, item) => sum + item.estimatedTokensUsed,
+        0
+      );
       const filteredUsage = options?.activeOnly ? rawItems.filter((i) => i.usedInProject) : rawItems;
       return {
         projectId: project.projectId,
@@ -26025,6 +26618,7 @@ var OrchestratorService = class {
         usedAgentsCount,
         workingAgentsCount,
         totalCatalogAgents: agentCatalog.length,
+        totalEstimatedTokensUsed,
         updatedAt: project.updatedAt,
         agentUsage: filteredUsage
       };
@@ -26084,26 +26678,58 @@ var OrchestratorService = class {
       };
     }
     const store = new WorkspaceStore(resolved);
+    const project = store.getProject();
     const tasks = store.getTasks();
+    const messages = store.getMessages(200);
+    const auditLog = store.getAuditLog(200);
+    const contextHealth = store.getContextHealth();
+    const agentNotes = store.getAllAgentNotes();
     const tokenSavings = computeTokenSavingsSummary({
       config: tokenOptimization,
       tasks,
       skills: this.skillManager.listSkills(),
       pluginRoot: this.pluginRoot
     });
+    const currentProjUsage = projectUsage.find(
+      (p) => path10.resolve(p.workspacePath) === path10.resolve(resolved)
+    );
+    if (project && currentProjUsage) {
+      const usageByAgent = new Map(currentProjUsage.agentUsage.map((u) => [u.agentId, u]));
+      for (const [agentId, st] of Object.entries(project.agents)) {
+        const u = usageByAgent.get(agentId);
+        if (u) {
+          st.estimatedTokensUsed = u.estimatedTokensUsed;
+          st.contextWindowTokens = u.contextWindowTokens;
+          st.activeModelTierKey = u.activeModelTierKey;
+          st.estimatedContextPercent = u.estimatedContextPercent;
+          st.tokenMetricSource = u.tokenMetricSource;
+          st.transcriptBytes = u.transcriptBytes;
+        }
+      }
+      const atlasUsage = usageByAgent.get("crew-atlas");
+      if (atlasUsage && atlasUsage.tokenMetricSource === "transcript" && atlasUsage.transcriptBytes > contextHealth.transcriptBytes) {
+        contextHealth.transcriptBytes = atlasUsage.transcriptBytes;
+        contextHealth.estimatedPercent = Math.max(
+          contextHealth.estimatedPercent,
+          atlasUsage.estimatedContextPercent ?? 0
+        );
+        if (contextHealth.estimatedPercent >= 82) contextHealth.level = "critical";
+        else if (contextHealth.estimatedPercent >= 70) contextHealth.level = "warning";
+      }
+    }
     return {
-      project: store.getProject(),
+      project,
       projectsIndex,
       projectUsage,
       tasks,
       approvals: store.getApprovals(),
-      messages: store.getMessages(200),
-      auditLog: store.getAuditLog(200),
+      messages,
+      auditLog,
       checkpoints: store.getCheckpoints(),
-      contextHealth: store.getContextHealth(),
+      contextHealth,
       quotaState,
       decisionsMarkdown: store.getDecisionsMarkdown(),
-      agentNotes: store.getAllAgentNotes(),
+      agentNotes,
       skillsReport,
       permissionPreferences,
       tokenOptimization,
@@ -26121,14 +26747,14 @@ function parseArg(flag) {
   const hit = process.argv.find((a) => a.startsWith(prefix));
   return hit ? hit.slice(prefix.length) : void 0;
 }
-var dataDir = parseArg("--data-dir") || process.env.PLUGIN_DATA || path11.join(os.homedir(), ".gemini", "config", "plugins", "ai-dev-crew", "data");
+var dataDir = parseArg("--data-dir") || process.env.PLUGIN_DATA || path11.join(os2.homedir(), ".gemini", "config", "plugins", "ai-dev-crew", "data");
 var pluginRoot = parseArg("--plugin-root") || process.env.PLUGIN_ROOT || null;
 var dashboardHtmlPath = parseArg("--dashboard-html") || process.env.AI_DEV_CREW_DASHBOARD_HTML || path11.join(path11.dirname(process.argv[1] || "."), "dashboard.html");
 var service = new OrchestratorService(dataDir, pluginRoot);
 var server = new McpServer(
   {
     name: "helion-crew",
-    version: "2.3.0"
+    version: "2.4.0"
   },
   {
     capabilities: {
@@ -26210,20 +26836,44 @@ server.registerTool(
   "crew_init_project",
   {
     title: "Initialize Crew Project",
-    description: "Initialize a new AI Dev Crew project in a workspace and register all 24 agents.",
+    description: "Initialize a new Helion Crew project in a workspace, auto-sizing its workflow tier (micro=2 stages, small=3 stages, standard=6 stages, enterprise=9 stages) to avoid unnecessary token overhead on small projects.",
     inputSchema: {
       workspacePath: external_exports.string().describe("Absolute workspace directory path"),
       name: external_exports.string().describe("Short project name"),
       idea: external_exports.string().describe("Initial user software idea"),
-      projectType: external_exports.string().describe("e.g. fullstack-web, mobile-app, api-service, cli-tool, library"),
+      projectType: external_exports.string().describe("e.g. fullstack-web, mobile-app, api-service, landing-page, cli-tool, script, bugfix, library"),
+      workflowProfile: WorkflowProfilePreferenceSchema.optional().describe(
+        "Optional workflow size override: auto (default), micro (2 stages), small (3 stages), standard (6 stages), or enterprise (9 stages)."
+      ),
       rolloverMode: ContextRolloverModeSchema.optional()
     }
   },
   async (args) => {
     const project = service.initProject(args);
+    const profileKey = project.workflowProfile ?? "standard";
+    const profileInfo = WORKFLOW_PROFILES[profileKey];
     return jsonResult(
-      `Initialized AI Dev Crew project "${project.name}" (${project.projectId}) in ${project.workspacePath}.`,
-      { project }
+      `Initialized Helion Crew project "${project.name}" (${project.projectId}) in ${project.workspacePath}. Workflow: ${profileInfo.shortBadge} [Active: P${profileInfo.activePhases.join(", P")} | Starting at P${project.currentPhase} | ${profileInfo.estimatedSavingsLabel}].`,
+      { project, workflowProfile: profileInfo }
+    );
+  }
+);
+server.registerTool(
+  "crew_set_workflow_profile",
+  {
+    title: "Set Project Workflow Tier",
+    description: "Upgrade or switch the active project workflow profile mid-project (micro=2 stages, small=3 stages, standard=6 stages, enterprise=9 stages) while preserving completed phases and tasks.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      workflowProfile: WorkflowProfileSchema.describe("Target workflow tier: micro, small, standard, or enterprise")
+    }
+  },
+  async (args) => {
+    const project = service.setWorkflowProfile(args);
+    const info = WORKFLOW_PROFILES[args.workflowProfile];
+    return jsonResult(
+      `Switched "${project.name}" to ${info.shortBadge} [Active: P${info.activePhases.join(", P")} | Current: P${project.currentPhase}].`,
+      { workflowProfile: args.workflowProfile, currentPhase: project.currentPhase, phaseStatus: project.phaseStatus }
     );
   }
 );
@@ -26548,6 +27198,26 @@ server.registerTool(
   async (args) => {
     const entry = service.logDecision(args);
     return jsonResult(`Logged project decision "${args.title}".`, { entry });
+  }
+);
+server.registerTool(
+  "crew_compact_agent_context",
+  {
+    title: "Compact Agent Context Window",
+    description: "Compact an agent context window by writing a concise handoff brief to .ai-dev-crew/notes/<agentId>.md, clearing its previous session ID so its next subagent launch starts with a fresh clean window (and saving a verified checkpoint for Atlas).",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      agentId: external_exports.string().describe("Agent ID such as crew-atlas, crew-api, crew-frontend"),
+      note: external_exports.string().optional().describe("Optional operator note to preserve in the compact brief")
+    }
+  },
+  async (args) => {
+    const outcome = service.compactAgentContext(args);
+    const tail = outcome.isCoordinator ? `Saved checkpoint ${outcome.checkpointId ?? ""} \u2014 run /compact in chat (or open a fresh chat) to finish compacting Atlas's live conversation.` : "Cleared previous subagent session ID so the next delegation starts in a fresh context window.";
+    return jsonResult(
+      `Compacted ${outcome.agentName} context (~${outcome.previousTokens.toLocaleString()} -> ~${outcome.compactedTokens.toLocaleString()} tok). ${tail}`,
+      outcome
+    );
   }
 );
 server.registerTool(
@@ -26955,11 +27625,12 @@ server.registerTool(
   "crew_set_token_settings",
   {
     title: "Configure Token Efficiency & Model Routing",
-    description: "Update Token Efficiency Mode (economy, balanced, max_quality) or toggle Per-Task Dynamic Model Routing (task_adaptive = Gemini 4 Hydrogen for routine + Neon/Carbon/Claude 5.5 for complex; user_selected = 100% locked to user selected model).",
+    description: "Update Token Efficiency Mode (economy, balanced, max_quality), Default Workflow Sizing (auto, micro, small, standard, enterprise), or toggle Per-Task Dynamic Model Routing.",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
       mode: TokenEfficiencyModeSchema.optional(),
       modelRouting: ModelRoutingPolicySchema.optional(),
+      defaultWorkflowProfile: WorkflowProfilePreferenceSchema.optional(),
       compactSkillBodies: external_exports.boolean().optional(),
       autoPruneProjectSkills: external_exports.boolean().optional(),
       compactMcpResponses: external_exports.boolean().optional(),
@@ -26970,7 +27641,7 @@ server.registerTool(
   async (args) => {
     const res = service.setTokenOptimizationSettings(args);
     return modelResult(
-      `Updated Token Settings -> mode=${res.config.mode}, modelRouting=${res.config.modelRouting}, activeSkills=${res.savings.activeSkillsCount}/${res.savings.totalSkillsCount}.`,
+      `Updated Token Settings -> mode=${res.config.mode}, modelRouting=${res.config.modelRouting}, defaultWorkflow=${res.config.defaultWorkflowProfile}, activeSkills=${res.savings.activeSkillsCount}/${res.savings.totalSkillsCount}.`,
       res
     );
   }
@@ -27250,11 +27921,12 @@ server.registerTool(
   "crew_ui_set_token_settings",
   {
     title: "UI Set Token Optimization Settings",
-    description: "App-only tool to switch Token Efficiency Mode or Per-Task Model Routing preference from the Dashboard.",
+    description: "App-only tool to switch Token Efficiency Mode, Per-Task Model Routing, or Default Workflow Sizing from the Dashboard.",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
       mode: TokenEfficiencyModeSchema.optional(),
       modelRouting: ModelRoutingPolicySchema.optional(),
+      defaultWorkflowProfile: WorkflowProfilePreferenceSchema.optional(),
       compactSkillBodies: external_exports.boolean().optional(),
       autoPruneProjectSkills: external_exports.boolean().optional(),
       compactMcpResponses: external_exports.boolean().optional(),
@@ -27268,6 +27940,28 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return uiResult("Token settings updated", { tokenSettings, snapshot, quotaSummary });
+  }
+);
+server.registerTool(
+  "crew_ui_set_workflow_profile",
+  {
+    title: "UI Set Project Workflow Tier",
+    description: "App-only tool to switch the active project workflow profile (micro, small, standard, enterprise) from the Dashboard.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      workflowProfile: WorkflowProfileSchema
+    },
+    _meta: APP_ONLY
+  },
+  async (args) => {
+    const project = service.setWorkflowProfile(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Workflow switched to ${args.workflowProfile}`, {
+      project,
+      snapshot,
+      quotaSummary
+    });
   }
 );
 server.registerTool(
@@ -27352,6 +28046,29 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return uiResult("Agent updated", { agent, snapshot, quotaSummary });
+  }
+);
+server.registerTool(
+  "crew_ui_compact_agent_context",
+  {
+    title: "UI Compact Agent Context Window",
+    description: "App-only tool invoked when the user clicks Compact Context in the Agent Detail Drawer.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      agentId: external_exports.string(),
+      note: external_exports.string().optional()
+    },
+    _meta: APP_ONLY
+  },
+  async (args) => {
+    const outcome = service.compactAgentContext(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Compacted ${outcome.agentName} context`, {
+      outcome,
+      snapshot,
+      quotaSummary
+    });
   }
 );
 server.registerTool(

@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_MODEL_TIERS,
   LIFECYCLE_PHASES,
   TEAM_LABELS,
+  WORKFLOW_PROFILES,
   type AgentTeam,
   type ContextRolloverMode,
   type DashboardTheme,
@@ -17,6 +18,8 @@ import {
   type PermissionPreferences,
   type PermissionProfile,
   type TokenEfficiencyMode,
+  type WorkflowProfile,
+  type WorkflowProfilePreference,
 } from '@ai-dev-crew/shared';
 import type { DashboardPayload, QuotaSummaryPayload } from './types.js';
 import { AgentDetailDrawer } from './components/AgentDetailDrawer.js';
@@ -82,6 +85,19 @@ function toFileUri(workspacePath: string, relativePath: string): string {
   return normalized.startsWith('/') ? `file://${normalized}` : `file:///${normalized}`;
 }
 
+function formatTokenCount(tokens: number): string {
+  if (tokens <= 0) return '0';
+  if (tokens >= 1_000_000) {
+    const val = tokens / 1_000_000;
+    return Number.isInteger(val) ? `${val}M` : `${val.toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    const val = tokens / 1_000;
+    return val >= 100 || Number.isInteger(val) ? `${Math.round(val)}k` : `${val.toFixed(1)}k`;
+  }
+  return String(tokens);
+}
+
 export const AppRoot: React.FC = () => {
   const appRef = useRef<App | null>(null);
   const inFlightRef = useRef(false);
@@ -95,6 +111,7 @@ export const AppRoot: React.FC = () => {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [showCreateAgent, setShowCreateAgent] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAllPhases, setShowAllPhases] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notifications, setNotifications] = useState<PushNotificationItem[]>([]);
   const notifTimersRef = useRef<Map<string, number>>(new Map());
@@ -596,6 +613,7 @@ export const AppRoot: React.FC = () => {
   const handleUpdateTokenSettings = async (patch: {
     mode?: TokenEfficiencyMode;
     modelRouting?: ModelRoutingPolicy;
+    defaultWorkflowProfile?: WorkflowProfilePreference;
     compactSkillBodies?: boolean;
     autoPruneProjectSkills?: boolean;
     compactMcpResponses?: boolean;
@@ -618,6 +636,30 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Token settings failed',
+        message: String(err),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateWorkflowProfile = async (workflowProfile: WorkflowProfile) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_set_workflow_profile',
+        arguments: { workspacePath: selectedWorkspace || undefined, workflowProfile },
+      });
+      const body = res.structuredContent as
+        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Workflow update failed',
         message: String(err),
       });
     } finally {
@@ -755,6 +797,67 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Delete agent failed',
+        message: String(err),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCompactAgentContext = async (agentId: string) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_compact_agent_context',
+        arguments: { workspacePath: selectedWorkspace || undefined, agentId },
+      });
+      const body = res.structuredContent as
+        | {
+            outcome?: {
+              agentName: string;
+              isCoordinator: boolean;
+              previousTokens: number;
+              compactedTokens: number;
+              checkpointId: string | null;
+            };
+            snapshot?: DashboardPayload;
+            quotaSummary?: QuotaSummaryPayload;
+          }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+
+      const out = body?.outcome;
+      if (out?.isCoordinator) {
+        if (canMessage) {
+          await app.sendMessage({
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `[Crew Dashboard] Saved compaction checkpoint ${out.checkpointId ?? ''} & compact handoff brief for Atlas. Ready to run /compact or resume in a fresh chat.`,
+              },
+            ],
+          });
+        }
+        pushNotification({
+          tone: 'info',
+          title: `Atlas handoff compacted (${out.checkpointId ?? 'saved'})`,
+          message: `Brief shrunk to ~${formatTokenCount(out.compactedTokens)} tok. Run /compact in chat (or open a new chat) to compact Atlas's live conversation.`,
+          durationMs: 6500,
+        });
+      } else {
+        pushNotification({
+          tone: 'success',
+          title: `${out?.agentName ?? agentId} context compacted`,
+          message: `~${formatTokenCount(out?.previousTokens ?? 0)} -> ~${formatTokenCount(out?.compactedTokens ?? 0)} tok. Saved compact brief & cleared session so next run starts fresh.`,
+        });
+      }
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Context compact failed',
         message: String(err),
       });
     } finally {
@@ -928,7 +1031,7 @@ export const AppRoot: React.FC = () => {
             <h1>Helion Crew</h1>
             <div className="brand-sub">
               {project
-                ? `${project.name} (${project.projectType}) — Phase ${project.currentPhase} of 9`
+                ? `${project.name} (${project.projectType}) — ${WORKFLOW_PROFILES[project.workflowProfile ?? 'standard'].shortBadge} · P${project.currentPhase}`
                 : '10 core specialists + on-demand skills · Ready for a project'}
             </div>
           </div>
@@ -1148,54 +1251,99 @@ export const AppRoot: React.FC = () => {
         </div>
       </div>
 
-      {/* 9-Phase Pipeline Bar */}
-      {project && (
-        <div className="card pipeline-card">
-          <div className="card-title-icon" style={{ marginBottom: 9 }}>
-            <IconLayers size={14} />
-            <span className="kpi-label">9-phase development lifecycle</span>
-          </div>
-          <div className="phase-strip">
-            {LIFECYCLE_PHASES.map((p) => {
-              const st = project.phaseStatus[String(p.number)] ?? 'pending';
-              const rev = project.phaseReviews?.[String(p.number)];
-              return (
-                <div
-                  key={p.number}
-                  className={`phase-pill ${st}${rev?.verdict === 'REJECT' ? ' review-rejected' : ''}`}
-                  title={
-                    rev
-                      ? `Code Review ${rev.verdict} (attempt #${rev.attempts}): ${rev.summary}`
-                      : undefined
+      {/* Adaptive Lifecycle Pipeline Bar */}
+      {project && (() => {
+        const activeProfileKey: WorkflowProfile = project.workflowProfile ?? 'standard';
+        const profileInfo = WORKFLOW_PROFILES[activeProfileKey];
+        const skippedPhasesCount = LIFECYCLE_PHASES.filter(
+          (p) => project.phaseStatus[String(p.number)] === 'skipped',
+        ).length;
+        const visiblePhases = showAllPhases
+          ? LIFECYCLE_PHASES
+          : LIFECYCLE_PHASES.filter((p) => project.phaseStatus[String(p.number)] !== 'skipped');
+
+        return (
+          <div className="card pipeline-card">
+            <div className="pipeline-header">
+              <div className="card-title-icon">
+                <IconLayers size={14} />
+                <span className="kpi-label">Development lifecycle</span>
+                <span className="badge violet" title={profileInfo.description}>
+                  {profileInfo.shortBadge}
+                </span>
+                {activeProfileKey !== 'enterprise' && (
+                  <span className="badge completed">{profileInfo.estimatedSavingsLabel}</span>
+                )}
+              </div>
+              <div className="pipeline-header-actions">
+                <select
+                  className="workflow-select"
+                  aria-label="Project workflow tier"
+                  title="Switch active project workflow size (preserves completed phases)"
+                  disabled={busy}
+                  value={activeProfileKey}
+                  onChange={(e) =>
+                    void handleUpdateWorkflowProfile(e.target.value as WorkflowProfile)
                   }
                 >
-                  <div className="phase-pill-head">
-                    <span className="phase-num">P{p.number}</span>
-                    {rev ? (
-                      <span className={`phase-review-tag ${rev.verdict === 'PASS' ? 'pass' : 'reject'}`}>
-                        {rev.verdict === 'PASS'
-                          ? 'PASS'
-                          : rev.attempts > 1
-                            ? `REJECT #${rev.attempts}`
-                            : 'REJECT'}
-                      </span>
-                    ) : st === 'completed' ? (
-                      <span className="phase-state-icon done">
-                        <IconCheck size={12} strokeWidth={2.4} />
-                      </span>
-                    ) : st === 'in_progress' ? (
-                      <span className="live-dot" />
-                    ) : (
-                      <span className="phase-state-text">{st}</span>
-                    )}
+                  <option value="micro">Express (2 Phases · P6→P7)</option>
+                  <option value="small">Lean (3 Phases · P2→P6→P7)</option>
+                  <option value="standard">Standard (6 Stages)</option>
+                  <option value="enterprise">Enterprise (Full 9 Phases)</option>
+                </select>
+                {skippedPhasesCount > 0 && (
+                  <button
+                    type="button"
+                    className={`filter-pill ${showAllPhases ? 'active' : ''}`}
+                    onClick={() => setShowAllPhases((v) => !v)}
+                  >
+                    {showAllPhases ? 'Active only' : `+${skippedPhasesCount} skipped`}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="phase-strip">
+              {visiblePhases.map((p) => {
+                const st = project.phaseStatus[String(p.number)] ?? 'pending';
+                const rev = project.phaseReviews?.[String(p.number)];
+                return (
+                  <div
+                    key={p.number}
+                    className={`phase-pill ${st}${rev?.verdict === 'REJECT' ? ' review-rejected' : ''}`}
+                    title={
+                      rev
+                        ? `Code Review ${rev.verdict} (attempt #${rev.attempts}): ${rev.summary}`
+                        : undefined
+                    }
+                  >
+                    <div className="phase-pill-head">
+                      <span className="phase-num">P{p.number}</span>
+                      {rev ? (
+                        <span className={`phase-review-tag ${rev.verdict === 'PASS' ? 'pass' : 'reject'}`}>
+                          {rev.verdict === 'PASS'
+                            ? 'PASS'
+                            : rev.attempts > 1
+                              ? `REJECT #${rev.attempts}`
+                              : 'REJECT'}
+                        </span>
+                      ) : st === 'completed' ? (
+                        <span className="phase-state-icon done">
+                          <IconCheck size={12} strokeWidth={2.4} />
+                        </span>
+                      ) : st === 'in_progress' ? (
+                        <span className="live-dot" />
+                      ) : (
+                        <span className="phase-state-text">{st}</span>
+                      )}
+                    </div>
+                    <div className="phase-pill-title">{p.title}</div>
                   </div>
-                  <div className="phase-pill-title">{p.title}</div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Navigation Tabs */}
       <div className="tabs">
@@ -1214,7 +1362,7 @@ export const AppRoot: React.FC = () => {
           <IconFolderKanban size={14} />
           <span>Project Usage</span>
           <span className="tab-count">
-            {data?.projectUsage?.length ?? data?.projectsIndex.length ?? 0}
+            {activeAgentsCount}
           </span>
         </button>
         <button
@@ -1325,9 +1473,29 @@ export const AppRoot: React.FC = () => {
                     const currentTask = st.currentTaskId
                       ? tasks.find((t) => t.id === st.currentTaskId)
                       : undefined;
+                    const resolvedTierKey =
+                      currentTask?.modelTierKey ??
+                      st.activeModelTierKey ??
+                      (def.isCoordinator || def.id === 'crew-security' || def.id === 'crew-architect'
+                        ? 'user_selected'
+                        : 'hydrogen');
                     const taskModelBadge = currentTask?.modelTierKey
                       ? ANTIGRAVITY_MODEL_TIERS[currentTask.modelTierKey].shortBadge
                       : null;
+                    const usedTokens = st.estimatedTokensUsed ?? 0;
+                    const contextWindowTokens =
+                      st.contextWindowTokens ??
+                      ANTIGRAVITY_MODEL_TIERS[resolvedTierKey].defaultContextWindowTokens;
+                    const ctxPct =
+                      st.estimatedContextPercent ??
+                      (contextWindowTokens > 0
+                        ? Math.min(100, Math.round((usedTokens / contextWindowTokens) * 100))
+                        : 0);
+                    const isTranscriptBacked = st.tokenMetricSource === 'transcript';
+                    const transcriptKb =
+                      st.transcriptBytes && st.transcriptBytes > 0
+                        ? `${(st.transcriptBytes / 1024).toFixed(1)} KB`
+                        : null;
 
                     return (
                       <div
@@ -1356,25 +1524,41 @@ export const AppRoot: React.FC = () => {
                         <div className="agent-task">
                           {st.currentTaskTitle || (st.active ? 'Ready for delegation' : 'Standby (not needed)')}
                         </div>
-                        <div className="meter-track">
+                        <div
+                          className="meter-track"
+                          title={
+                            isTranscriptBacked
+                              ? `Live transcript (${transcriptKb ?? 'JSONL'}): ${usedTokens.toLocaleString()} / ${contextWindowTokens.toLocaleString()} tokens (${ctxPct}%)`
+                              : `Estimated: ~${usedTokens.toLocaleString()} / ${contextWindowTokens.toLocaleString()} tokens (${ctxPct}%) — isolated agent window`
+                          }
+                        >
                           <div
-                            className={`meter-fill ${st.status === 'working' && st.progressPercent > 0 && st.progressPercent < 100 ? 'active-shimmer' : ''}`}
+                            className={`meter-fill ${st.status === 'working' ? 'active-shimmer' : ''}`}
                             style={{
-                              width: `${st.progressPercent}%`,
+                              width: `${usedTokens > 0 ? Math.max(3, ctxPct) : 0}%`,
                               background:
-                                st.status === 'error'
+                                ctxPct >= 82
                                   ? 'var(--danger)'
-                                  : st.status === 'working'
-                                    ? 'var(--success)'
-                                    : 'var(--accent)',
+                                  : ctxPct >= 70
+                                    ? 'var(--warning)'
+                                    : st.status === 'working'
+                                      ? 'var(--success)'
+                                      : 'var(--accent)',
                             }}
                           />
                         </div>
                         <div className="agent-stats">
-                          <span>
-                            Done {st.completedTasks} · Fail {st.failedTasks}
+                          <span className="tabular-num">
+                            {usedTokens > 0
+                              ? `${isTranscriptBacked ? '' : '~'}${formatTokenCount(usedTokens)}`
+                              : '0'}{' '}
+                            / {formatTokenCount(contextWindowTokens)} tok
+                            {isTranscriptBacked ? ' · live' : ''}
                           </span>
-                          <span className="tabular-num">{st.progressPercent}%</span>
+                          <span className="tabular-num">
+                            {ctxPct}% · Done {st.completedTasks}
+                            {st.failedTasks > 0 ? ` · Fail ${st.failedTasks}` : ''}
+                          </span>
                         </div>
                       </div>
                     );
@@ -1481,6 +1665,7 @@ export const AppRoot: React.FC = () => {
             noteMarkdown={data?.agentNotes[selectedAgentId] ?? ''}
             busy={busy}
             onRename={(patch) => void handleRenameAgent(patch)}
+            onCompactContext={(id) => void handleCompactAgentContext(id)}
             onDelete={(id) => void handleDeleteAgent(id)}
             onClose={() => setSelectedAgentId(null)}
           />

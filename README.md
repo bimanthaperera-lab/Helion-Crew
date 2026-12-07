@@ -6,7 +6,7 @@
 
 **A Token-Lean, 10-Agent AI Software Development Crew Plugin for Google Antigravity**
 
-[![Version](https://img.shields.io/badge/version-2.3.0-087BFF?style=for-the-badge)](https://github.com/bimanthaperera-lab/Helion-Crew/blob/main/plugin.json)
+[![Version](https://img.shields.io/badge/version-2.4.0-087BFF?style=for-the-badge)](https://github.com/bimanthaperera-lab/Helion-Crew/blob/main/plugin.json)
 [![CI](https://img.shields.io/github/actions/workflow/status/bimanthaperera-lab/Helion-Crew/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/bimanthaperera-lab/Helion-Crew/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/Google_Antigravity-Plugin-00D9FF?style=for-the-badge&logo=google&logoColor=white)](https://antigravity.google/docs/plugins)
 [![License: MIT](https://img.shields.io/github/license/bimanthaperera-lab/Helion-Crew?style=for-the-badge&color=10B981)](LICENSE)
@@ -18,9 +18,9 @@
 ![React](https://img.shields.io/badge/React-MCP_App-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![Vite](https://img.shields.io/badge/Vite-SingleFile-646CFF?style=flat-square&logo=vite&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![MCP Tools](https://img.shields.io/badge/MCP_Tools-57_Verified-087BFF?style=flat-square)
+![MCP Tools](https://img.shields.io/badge/MCP_Tools-61_Verified-087BFF?style=flat-square)
 ![Core Agents](https://img.shields.io/badge/Core_Agents-10_Isolated-8B5CF6?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-30%2F30_Passing-10B981?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-35%2F35_Passing-10B981?style=flat-square)
 
 <p>
   <a href="#-screenshots">Screenshots</a> •
@@ -51,6 +51,7 @@
 | Capability | What It Solves |
 | :--- | :--- |
 | **10 Isolated Specialist Agents** | Keeps each specialist's context window clean and focused — with **Phase 3 Contract Locking**, strict **Test-First True-Red TDD (`crew-tester`)**, and **Security & Adversarial Code Reviewer (`crew-security`)** enforcing high-signal `PASS`/`REJECT` phase gating via `crew_record_review`. |
+| **Adaptive Workflow Tiers** | Automatically sizes each project (`micro` 2-stage, `small` 3-stage, `standard` 6-stage, or `enterprise` 9-stage) so small scripts and landing pages skip heavy 9-phase ceremony (~55–85% fewer tokens) with mid-project tier upgrades via Dashboard or `crew_set_workflow_profile`. |
 | **Token Optimizer & Nov 2026 Model Routing** | Cuts per-turn overhead up to ~55% via non-destructive skill slimming (`<=3 KB`), stack auto-pruning, compact MCP replies, and adaptive **Gemini 4 Hydrogen** / **Neon / Carbon / Claude 5.5** routing. |
 | **Essentials-First MCP App Dashboard** | Single-file React UI embedded natively in Antigravity's Side Pane & Left Sidebar with **4 switchable themes**, **Project-Wise Agent Usage**, **Skills Manager**, and a dedicated **Settings (`⚙️`)** page. |
 | **GitHub Skill Manager & Security Scanner** | Safely imports & adapts open-source skills (including Claude Code `SKILL.md` repos) with automated RCE, secret-leak, and obfuscation scanning. |
@@ -96,7 +97,7 @@
 flowchart TD
     User["User (Project Idea & Approvals)"] <--> Atlas["Atlas — Project Manager (atlas-orchestrator Skill)"]
     Atlas -->|"invoke_subagent / send_message / run_workflow"| Agents["10 Core Specialist Agents (Isolated Context Windows)"]
-    Atlas <-->|"MCP Stdio"| Server["TypeScript Orchestrator MCP Server (57 Tools)"]
+    Atlas <-->|"MCP Stdio"| Server["TypeScript Orchestrator MCP Server (61 Tools)"]
     Agents <-->|"Tasks, Inbox, Notes, Skills"| Server
 
     subgraph CoreEngine["Core Engine (packages/mcp-server)"]
@@ -149,12 +150,21 @@ Loaded progressively only when relevant (zero permanent context bloat):
 
 ## 🚀 Key Features
 
-### 1. 9-Phase Software Development Lifecycle
-`P1 Idea Analysis` → `P2 Requirements` *(Gate)* → `P3 System Architecture` *(Stack/Arch/DB Gates)* → `P4 UI/UX Design` *(Auto-skipped for headless/CLI)* → `P5 Development Planning` *(DAG)* → `P6 Implementation` *(Parallel subagents)* → `P7 Testing & Review` → `P8 Deployment` *(Mandatory Prod Gate)* → `P9 Documentation`.
+### 1. Adaptive Workflow Tiers (Auto-Sized over the 9-Phase Lifecycle)
+Instead of forcing every tiny fix or landing page through all 9 phases, Atlas auto-sizes each project at `crew_init_project` (or honors your Settings default / live Dashboard switcher via `crew_set_workflow_profile`):
+
+| Profile | Best For | Active Stages | Skipped Phases | Est. Token Savings |
+| :--- | :--- | :--- | :--- | :---: |
+| **`micro`** *(Express)* | Bug fixes, small scripts, single-component edits | **2 Stages**: `P6` Build & Test → `P7` Verify & Diff Review | `P1–P5`, `P8–P9` | **~75–85%** |
+| **`small`** *(Lean)* | Landing pages, CLI tools, mini APIs, small SPAs | **3 Stages**: `P2` 1-Page `docs/spec.md` → `P6` Build → `P7` QA/Security & README | `P1`, `P3–P5`, `P8–P9` | **~55–70%** |
+| **`standard`** *(Balanced)* | Full-stack web apps, SaaS MVPs, mobile/API services | **6 Stages**: `P1+2` → `P3` Arch+DAG → *(P4 UI)* → `P6` → `P7` → `P8+9` | `P5` folded into `P3` | **~30–40%** |
+| **`enterprise`** *(Full)* | Multi-service platforms, regulated/high-risk systems | **All 9 Phases**: `P1 → P9` with P3–P8 adversarial gates | None *(except P4 if headless)* | Full Governance |
+
+Upgrading a project mid-flight (e.g., `small` → `standard`) preserves every completed phase and task automatically.
 
 ### 2. Interactive MCP App Dashboard & Dedicated Settings Page (`⚙️`)
 Bundled into a single self-contained HTML MCP App (`ui://ai-dev-crew/dashboard.html`) available from both Antigravity's **Side Pane (`+` → Helion Crew)** and **Left Sidebar (`Helion Crew`)**:
-- **6 Operational Tabs** with pagination across high-volume views: **Crew Roster & Agent Detail Drawer**, **Project Usage** (`By Project` & `Agent × Project Matrix`, also queryable via `crew_project_agent_usage`), **Approvals Queue**, **Skills Manager**, **Activity & Audit Log**, and **Memory & Checkpoints**.
+- **6 Operational Tabs** with pagination across high-volume views: **Crew Roster & Agent Detail Drawer** (per-agent live transcript token & default context window meters + **`Reset & Compact`** / **`Checkpoint for /compact`** with `>=50%` smart highlight), **Project Usage** (strictly scoped to the active selected project's specialists & token footprint), **Approvals Queue**, **Skills Manager**, **Activity & Audit Log**, and **Memory & Checkpoints**.
 - **Floating Essential-Only Push Notifications**: Unobtrusive live alerts for critical actions without cluttering the workspace.
 - **4 Switchable Color Themes** *(persisted across sessions)*:
   - **Helion Midnight** *(Default — `#080D1B` / `#101A30` / `#087BFF` / `#00D9FF` / `#8B5CF6`)*
@@ -246,14 +256,14 @@ npm run import:skills
 │                            # Self-contained root Marketplace & zero-build GitHub bundle
 ├── packages/
 │   ├── shared/              # Shared TypeScript types, Zod schemas, 10-agent catalog, Nov 2026 model tiers & safety rules
-│   ├── mcp-server/          # Stdio MCP server (57 tools), DAG, approvals, Token Optimizer, Skill Manager/Slimmer & hooks
+│   ├── mcp-server/          # Stdio MCP server (61 tools), DAG, approvals, Token Optimizer, Skill Manager/Slimmer & hooks
 │   └── dashboard-ui/        # React + TypeScript single-file MCP App Dashboard, Settings Page & 4-theme CSS (Vite)
 ├── plugin-assets/           # Source plugin manifest, agents, skills, rules, hooks & SVG logo
 ├── scripts/
 │   ├── package-plugin.mjs   # Packages self-contained root Marketplace plugin bundle
 │   ├── install-plugin.mjs   # Deploys compiled bundle to ~/.gemini/config/plugins/ai-dev-crew
 │   ├── validate-plugin.mjs  # Strict validation of manifest, hooks, rules, 10 agents, 6 skills & dist
-│   ├── smoke-test-mcp.mjs   # End-to-end JSON-RPC Stdio MCP server verification (57 tools)
+│   ├── smoke-test-mcp.mjs   # End-to-end JSON-RPC Stdio MCP server verification (61 tools)
 │   ├── import-curated-skills.mjs  # Optional curated GitHub skills importer
 │   └── slim-installed-skills.mjs  # Non-destructively slims installed skills to <=3 KB
 └── archive/                 # Verbatim v1 24-agent backup & built-in skills backup
@@ -264,9 +274,9 @@ npm run import:skills
 ```bash
 npm run build                    # Build shared, MCP server, single-file Dashboard UI & root bundle
 npm run typecheck                # Strict TypeScript check across all 3 workspaces
-npm run test                     # Run all 30 unit & integration tests (5 shared + 25 mcp-server)
+npm run test                     # Run all 35 unit & integration tests (5 shared + 30 mcp-server)
 npm run validate:plugin          # Validate manifest, hooks, rules, 10 agents, 6 skills & root bundle
-node scripts/smoke-test-mcp.mjs  # Verify Stdio MCP server (57 tools) & dashboard HTML resource
+node scripts/smoke-test-mcp.mjs  # Verify Stdio MCP server (61 tools) & dashboard HTML resource
 npm run install:plugin           # Deploy built bundle to ~/.gemini/config/plugins/ai-dev-crew
 ```
 

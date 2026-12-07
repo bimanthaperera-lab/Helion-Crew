@@ -7,8 +7,10 @@ import { createTokenOptimizationPreset } from '@ai-dev-crew/shared';
 import {
   buildModelToolResult,
   buildUiToolResult,
+  classifyProjectWorkflowProfile,
   classifyTaskComplexity,
   getFastTrackPhasePlan,
+  readConversationTranscriptTokens,
   recommendModelForTask,
 } from '../engine/token-optimizer.js';
 import { SkillManager } from '../skills/skill-manager.js';
@@ -363,4 +365,133 @@ test('getFastTrackPhasePlan scopes crew-security review to Phases 6-7 on economy
     config: maxQuality,
   });
   assert.deepEqual(maxPlan.reviewerPhases, [3, 4, 5, 6, 7, 8]);
+});
+
+test('classifyProjectWorkflowProfile auto-sizes micro, small, standard, and enterprise projects and honors overrides', () => {
+  const microRes = classifyProjectWorkflowProfile({
+    name: 'CsvFix',
+    idea: 'Quick bug fix in CSV parser script for trailing newline',
+    projectType: 'script',
+  });
+  assert.equal(microRes.workflowProfile, 'micro');
+  assert.equal(microRes.source, 'auto_detected');
+
+  const smallRes = classifyProjectWorkflowProfile({
+    name: 'DevPortfolio',
+    idea: 'Clean static landing page portfolio with contact section',
+    projectType: 'landing-page',
+  });
+  assert.equal(smallRes.workflowProfile, 'small');
+  assert.equal(smallRes.source, 'auto_detected');
+
+  const stdRes = classifyProjectWorkflowProfile({
+    name: 'InvoiceSaaS',
+    idea: 'Full-stack SaaS invoice tracker with JWT auth and PostgreSQL',
+    projectType: 'fullstack-web',
+  });
+  assert.equal(stdRes.workflowProfile, 'standard');
+
+  const entRes = classifyProjectWorkflowProfile({
+    name: 'MedCore',
+    idea: 'HIPAA compliant multi-tenant distributed healthcare microservices platform',
+    projectType: 'enterprise-platform',
+  });
+  assert.equal(entRes.workflowProfile, 'enterprise');
+
+  // Explicit override takes priority over auto-detection & global default
+  const explicitRes = classifyProjectWorkflowProfile({
+    name: 'TinyFix',
+    idea: 'Fix typo in button',
+    projectType: 'bugfix',
+    defaultPreference: 'small',
+    explicitProfile: 'enterprise',
+  });
+  assert.equal(explicitRes.workflowProfile, 'enterprise');
+  assert.equal(explicitRes.source, 'explicit');
+
+  // Global Settings default takes priority when explicitProfile is 'auto' or omitted
+  const globalDefaultRes = classifyProjectWorkflowProfile({
+    name: 'InvoiceSaaS',
+    idea: 'Full-stack SaaS app',
+    projectType: 'fullstack-web',
+    defaultPreference: 'small',
+  });
+  assert.equal(globalDefaultRes.workflowProfile, 'small');
+  assert.equal(globalDefaultRes.source, 'global_default');
+
+  // getFastTrackPhasePlan honors explicit workflowProfile tiers
+  const balanced = createTokenOptimizationPreset('balanced');
+  const microPlan = getFastTrackPhasePlan({
+    projectType: 'script',
+    activeAgentsCount: 3,
+    config: balanced,
+    workflowProfile: 'micro',
+  });
+  assert.deepEqual(microPlan.activePhases, [6, 7]);
+  assert.deepEqual(microPlan.reviewerPhases, [7]);
+
+  const smallPlan = getFastTrackPhasePlan({
+    projectType: 'landing-page',
+    activeAgentsCount: 4,
+    config: balanced,
+    workflowProfile: 'small',
+  });
+  assert.deepEqual(smallPlan.activePhases, [2, 6, 7]);
+  assert.deepEqual(smallPlan.reviewerPhases, [7]);
+});
+
+test('readConversationTranscriptTokens reads live Antigravity transcript_full.jsonl, blocks path traversal, and hydrates AgentState', () => {
+  const tmpBrain = makeTmpDir('helion-brain-');
+  const tmpData = makeTmpDir('helion-tx-data-');
+  const tmpWs = makeTmpDir('helion-tx-ws-');
+
+  try {
+    // Reject path traversal IDs
+    assert.equal(readConversationTranscriptTokens('../outside', tmpBrain), null);
+    assert.equal(readConversationTranscriptTokens('short', tmpBrain), null);
+
+    // Create a real subagent transcript_full.jsonl (~40 KB -> ~10,000 tokens)
+    const convId = 'subagent-conv-123456';
+    const logsDir = path.join(tmpBrain, convId, '.system_generated', 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const payload = 'x'.repeat(40_000);
+    fs.writeFileSync(path.join(logsDir, 'transcript_full.jsonl'), payload, 'utf8');
+
+    const reading = readConversationTranscriptTokens(convId, tmpBrain);
+    assert.ok(reading);
+    assert.equal(reading.bytes, 40_000);
+    assert.equal(reading.estimatedTokens, 10_000);
+
+    // OrchestratorService hydrates crew-api directly from this live transcript
+    const svc = new OrchestratorService(tmpData, null, tmpBrain);
+    svc.initProject({
+      workspacePath: tmpWs,
+      name: 'TranscriptDemo',
+      idea: 'Full-stack SaaS API',
+      projectType: 'fullstack-web',
+    });
+    const { task } = svc.createTask({
+      workspacePath: tmpWs,
+      phase: 6,
+      title: 'Implement REST endpoints',
+      description: 'Add CRUD endpoints',
+      assignedAgent: 'crew-api',
+    });
+    svc.updateTask({
+      workspacePath: tmpWs,
+      taskId: task.id,
+      status: 'completed',
+      conversationId: convId,
+    });
+
+    const snap = svc.getDashboardSnapshot(tmpWs);
+    const apiState = snap.project?.agents['crew-api'];
+    assert.equal(apiState?.tokenMetricSource, 'transcript');
+    assert.equal(apiState?.transcriptBytes, 40_000);
+    assert.equal(apiState?.estimatedTokensUsed, 10_000);
+  } finally {
+    fs.rmSync(tmpBrain, { recursive: true, force: true });
+    fs.rmSync(tmpData, { recursive: true, force: true });
+    fs.rmSync(tmpWs, { recursive: true, force: true });
+  }
 });

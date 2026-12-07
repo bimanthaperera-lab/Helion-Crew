@@ -1,9 +1,17 @@
-# 9-Phase Software Development Lifecycle Playbook (10 Core Agents)
+# Adaptive Lifecycle Playbook (Auto-Sized Tiers over 9 Phases)
 
-Execute phases sequentially while running independent specialist tasks in parallel within each phase.
-**Standing Quality Gates across Phases**:
-- **Strict Test-First TDD, True Red Check & Phase 3 Contract Lock**: In Phase 3, `crew-architect` locks exact file paths, exported signatures, and API/DTO contracts in `docs/03-architecture.md`. In Phase 6, `crew-tester` ALWAYS writes Unit & Integration tests and runs them once to prove a **True Red** failure (missing implementation, not syntax error or fake-green) **BEFORE** Coder agents implement (zero import/signature drift).
-- **Phase-by-Phase Adversarial Review (`crew-security` + `crew_record_review` Enforced)**: Follow `fastTrack.reviewerPhases`: in **`economy`** mode or small projects (`<=6` active agents), run `crew-security` at **Phases 6–7 code/QA gates**; in full **`balanced`** / **`max_quality`** builds, run at **Phases 3–8** + every Phase 6 batch. Start Phases 6–7 with `git diff -- "*test*" "*spec*"` test-tamper verification. Record every verdict via **`crew_record_review`** (`crew_set_phase` blocks advancing without **`PASS`**). Reject ONLY on real defects (no formatting/naming nitpicks); on **`REJECT`**, Atlas transfers exact line numbers & fix instructions back to the owning agent and re-reviews until **`PASS`**.
+Do **not** force small or express projects through all 9 phases. Follow `project.workflowProfile` set at `crew_init_project` (or upgraded mid-project via `crew_set_workflow_profile`):
+
+| Workflow Profile | Active Stages | Skipped Phases | Team Size | Docs & Review Gate |
+| :--- | :--- | :--- | :---: | :--- |
+| **`micro`** *(Express)* | **P6** (Build & Test) → **P7** (Verify & Diff Review) | P1–P5, P8–P9 | 2–3 | Inline brief only (no `docs/01–09`); `crew-security` PASS at **P7** |
+| **`small`** *(Lean)* | **P2** (1-Page `docs/spec.md` + Contract) → **P6** (Test-First Build) → **P7** (QA, Review & `README.md`) | P1, P3–P5, P8–P9 | 3–4 | Single concise `docs/spec.md` (`<=80` lines) + `README.md`; `crew-security` PASS at **P7** |
+| **`standard`** *(Balanced)* | **P1+2** (Merged) → **P3** (Arch+DAG) → *(P4 if UI)* → **P6** (Build) → **P7** (QA/Review) → **P8+9** (Merged) | P5 (folded into P3) | 5–7 | Focused specs (`02`, `03`, optional `04`, `README`); `crew-security` PASS at **P6–P7** |
+| **`enterprise`** *(Full)* | **All 9 Phases (`P1 → P9`)** | None *(except P4 if headless)* | 7–10 | Complete `docs/01–09` + ADRs + Threat Model; `crew-security` PASS at **P3–P8** |
+
+**Standing Quality Gates across Active Phases**:
+- **Strict Test-First TDD, True Red Check & Contract Lock**: Lock exact file paths, exported signatures, and API/DTO contracts before coding (`docs/03-architecture.md` in `standard`/`enterprise`, `docs/spec.md` in `small`, inline brief in `micro`). In Phase 6, `crew-tester` ALWAYS writes Unit & Integration tests and runs them once to prove a **True Red** failure **BEFORE** Coder agents implement.
+- **Adversarial Review (`crew-security` + `crew_record_review` Enforced)**: Run `crew-security` on `fastTrack.reviewerPhases` (`micro`/`small`: **P7**; `standard`/`economy`: **P6–P7**; `enterprise`/`max_quality`: **P3–P8** + every Phase 6 batch). Start code reviews with `git diff -- "*test*" "*spec*"` test-tamper verification. Record every verdict via **`crew_record_review`** (`crew_set_phase` blocks advancing without **`PASS`**). Reject ONLY on real defects (no formatting/naming nitpicks); on **`REJECT`**, Atlas transfers exact line numbers & fix instructions back to the owning agent and re-reviews until **`PASS`**.
 
 ## Phase 1 — Idea Analysis
 - **Agents**: `crew-atlas`, `crew-sherlock`.
