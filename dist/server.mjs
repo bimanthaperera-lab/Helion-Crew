@@ -3258,8 +3258,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path12) {
-      let input = path12;
+    function removeDotSegments(path13) {
+      let input = path13;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3333,11 +3333,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path12) {
-      if (path12 === "" || path12[0] === "/") {
-        return removeDotSegments(path12);
+    function removeDotSegmentsRelative(path13) {
+      if (path13 === "" || path13[0] === "/") {
+        return removeDotSegments(path13);
       }
-      const segments = path12.split("/");
+      const segments = path13.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3700,8 +3700,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path12 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path12 && path12 !== "/" ? path12 : void 0;
+        const path13 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path13 && path13 !== "/" ? path13 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7238,12 +7238,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs9, exportName) {
+    function addFormats(ajv, list, fs11, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs9[f]);
+        ajv.addFormat(f, fs11[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7252,9 +7252,9 @@ var require_dist = __commonJS({
 });
 
 // src/index.ts
-import fs8 from "node:fs";
-import os2 from "node:os";
-import path11 from "node:path";
+import fs10 from "node:fs";
+import os4 from "node:os";
+import path12 from "node:path";
 
 // ../../node_modules/zod/v3/external.js
 var external_exports = {};
@@ -7734,8 +7734,8 @@ function getErrorMap() {
 
 // ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path12, errorMaps, issueData } = params;
-  const fullPath = [...path12, ...issueData.path || []];
+  const { data, path: path13, errorMaps, issueData } = params;
+  const fullPath = [...path13, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7851,11 +7851,11 @@ var errorUtil;
 
 // ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path12, key) {
+  constructor(parent, value, path13, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path12;
+    this._path = path13;
     this._key = key;
   }
   get path() {
@@ -11493,10 +11493,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path12) {
-  if (!path12)
+function getElementAtPath(obj, path13) {
+  if (!path13)
     return obj;
-  return path12.reduce((acc, key) => acc?.[key], obj);
+  return path13.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -11816,11 +11816,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path12, issues) {
+function prefixIssues(path13, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path12);
+    iss.path.unshift(path13);
     return iss;
   });
 }
@@ -15233,11 +15233,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path12) {
-  if (path12.length === 0) {
+function getDotPath(path13) {
+  if (path13.length === 0) {
     return "object root";
   }
-  return path12.reduce((acc, seg, index) => {
+  return path13.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -22345,6 +22345,8 @@ var CLAUDE_TO_ANTIGRAVITY_TOOL_MAP = {
 
 // src/tools/orchestrator-service.ts
 import crypto7 from "node:crypto";
+import fs8 from "node:fs";
+import os2 from "node:os";
 import path10 from "node:path";
 
 // src/store/workspace-store.ts
@@ -25627,6 +25629,129 @@ var OrchestratorService = class {
     this.globalIndex.upsertProject(project);
     return project;
   }
+  getDefaultProjectsRoot() {
+    return path10.join(os2.homedir(), ".gemini", "antigravity", "scratch");
+  }
+  slugifyProjectName(name) {
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+    return slug || `helion-project-${crypto7.randomBytes(2).toString("hex")}`;
+  }
+  buildProjectKickoffPrompt(project) {
+    const profileInfo = WORKFLOW_PROFILES[project.workflowProfile ?? "standard"];
+    return [
+      `Start a new Helion Crew project "${project.name}" (${project.projectType}, ${profileInfo.shortBadge} tier).`,
+      `Workspace: ${project.workspacePath}`,
+      `Goal: ${project.idea}`,
+      "",
+      `Load the \`atlas-orchestrator\` skill, open the already-initialized Helion Crew workspace at "${project.workspacePath}" (call \`crew_get_resume_state\` and \`crew_open_dashboard\`), select the leanest needed specialists via \`crew_select_team\`, and begin Phase ${project.currentPhase} following our Adaptive Workflow Tiers, Strict Test-First TDD, and Adversarial Review gates.`
+    ].join("\n");
+  }
+  linkProjectConversation(workspacePath, conversationId) {
+    const trimmed = conversationId.trim();
+    if (!trimmed) return false;
+    const store = this.getStore(workspacePath);
+    const project = store.getProject();
+    if (!project) return false;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const health = store.getContextHealth();
+    store.saveContextHealth({
+      ...health,
+      conversationId: trimmed,
+      updatedAt: now
+    });
+    if (project.agents["crew-atlas"]) {
+      project.agents["crew-atlas"].lastConversationId = trimmed;
+      project.agents["crew-atlas"].lastActiveAt = now;
+      store.saveProject(project);
+    }
+    store.appendAudit({
+      category: "lifecycle",
+      agentId: "crew-atlas",
+      summary: `Linked fresh conversation (${trimmed.slice(0, 12)}) to project "${project.name}"`,
+      details: { conversationId: trimmed }
+    });
+    return true;
+  }
+  async startNewProject(input) {
+    const cleanName = input.name.trim();
+    const cleanIdea = input.idea.trim();
+    if (!cleanName) throw new Error("Project name is required.");
+    if (!cleanIdea) throw new Error("Project idea / prompt is required.");
+    let resolvedWorkspace;
+    if (input.workspacePath && input.workspacePath.trim().length > 0) {
+      resolvedWorkspace = path10.resolve(input.workspacePath.trim());
+    } else {
+      const root = this.getDefaultProjectsRoot();
+      const baseSlug = this.slugifyProjectName(cleanName);
+      let candidate = path10.join(root, baseSlug);
+      if (new WorkspaceStore(candidate).exists()) {
+        candidate = path10.join(root, `${baseSlug}-${crypto7.randomBytes(2).toString("hex")}`);
+      }
+      resolvedWorkspace = path10.resolve(candidate);
+    }
+    fs8.mkdirSync(resolvedWorkspace, { recursive: true });
+    const project = this.initProject({
+      workspacePath: resolvedWorkspace,
+      name: cleanName,
+      idea: cleanIdea,
+      projectType: input.projectType?.trim() || "fullstack-web",
+      workflowProfile: input.workflowProfile ?? "auto",
+      rolloverMode: input.rolloverMode
+    });
+    const kickoffPrompt = this.buildProjectKickoffPrompt(project);
+    if (input.launchViaLanguageServer) {
+      const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
+      const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+      if (lsAddr && csrfToken) {
+        try {
+          const endpoint = `http://${lsAddr}/product.v1.ConversationService/CreateConversation`;
+          const body = {
+            title: cleanName,
+            tags: ["helion-crew"],
+            prompt: [{ text: kickoffPrompt }]
+          };
+          const projectIdEnv = process.env.ANTIGRAVITY_PROJECT_ID?.trim();
+          if (projectIdEnv) {
+            body.projectId = projectIdEnv;
+          }
+          const resp = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Connect-Protocol-Version": "1",
+              "x-antigravity-csrf-token": csrfToken
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(6e3)
+          });
+          if (resp.ok) {
+            const parsed = await resp.json();
+            const convId = parsed?.conversation?.id ?? null;
+            if (convId) {
+              this.linkProjectConversation(project.workspacePath, convId);
+            }
+            return {
+              project,
+              workspacePath: project.workspacePath,
+              kickoffPrompt,
+              launchedVia: "language_server",
+              conversationId: convId,
+              launchNote: `Started "${project.name}" in a new Antigravity conversation${convId ? ` (${convId.slice(0, 8)})` : ""}.`
+            };
+          }
+        } catch {
+        }
+      }
+    }
+    return {
+      project,
+      workspacePath: project.workspacePath,
+      kickoffPrompt,
+      launchedVia: "manual",
+      conversationId: null,
+      launchNote: `Workspace initialized at ${project.workspacePath}. Ready to launch in a new conversation.`
+    };
+  }
   setWorkflowProfile(input) {
     const store = this.getStore(input.workspacePath);
     const project = store.getProject();
@@ -26674,7 +26799,8 @@ var OrchestratorService = class {
         tokenOptimization,
         tokenSavings: tokenSavings2,
         dashboardTheme,
-        agentCatalog
+        agentCatalog,
+        defaultProjectsRoot: this.getDefaultProjectsRoot()
       };
     }
     const store = new WorkspaceStore(resolved);
@@ -26735,10 +26861,168 @@ var OrchestratorService = class {
       tokenOptimization,
       tokenSavings,
       dashboardTheme,
-      agentCatalog
+      agentCatalog,
+      defaultProjectsRoot: this.getDefaultProjectsRoot()
     };
   }
 };
+
+// src/engine/folder-picker.ts
+import { execFile } from "node:child_process";
+import fs9 from "node:fs";
+import os3 from "node:os";
+import path11 from "node:path";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile);
+function resolveInitialPickerDirectory(initialPath) {
+  const candidates = [];
+  if (initialPath && initialPath.trim().length > 0) {
+    const resolved = path11.resolve(initialPath.trim());
+    candidates.push(resolved, path11.dirname(resolved));
+  }
+  candidates.push(
+    path11.join(os3.homedir(), ".gemini", "antigravity", "scratch"),
+    os3.homedir()
+  );
+  for (const dir of candidates) {
+    try {
+      if (dir && fs9.existsSync(dir) && fs9.statSync(dir).isDirectory()) {
+        return dir;
+      }
+    } catch {
+    }
+  }
+  return os3.homedir();
+}
+function buildFolderPickerSpec(platform, initialDir, title = "Select Workspace Folder for Helion Crew Project") {
+  if (platform === "win32") {
+    const psScript = [
+      "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
+      "Add-Type -AssemblyName System.Windows.Forms | Out-Null;",
+      "Add-Type -AssemblyName System.Drawing | Out-Null;",
+      "[System.Windows.Forms.Application]::EnableVisualStyles();",
+      "$owner = New-Object System.Windows.Forms.Form;",
+      "$owner.TopMost = $true;",
+      "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen;",
+      "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None;",
+      "$owner.Size = New-Object System.Drawing.Size(1, 1);",
+      "$owner.Opacity = 0;",
+      "$owner.ShowInTaskbar = $false;",
+      "$owner.Show();",
+      "$owner.Activate();",
+      "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog;",
+      "$dlg.Description = $env:HELION_PICKER_TITLE;",
+      "$dlg.ShowNewFolderButton = $true;",
+      "if ($env:HELION_PICKER_INIT_DIR -and (Test-Path -LiteralPath $env:HELION_PICKER_INIT_DIR)) {",
+      "  $dlg.SelectedPath = $env:HELION_PICKER_INIT_DIR;",
+      "}",
+      "try {",
+      "  $res = $dlg.ShowDialog($owner);",
+      "  if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) {",
+      "    [Console]::Out.Write($dlg.SelectedPath);",
+      "  }",
+      "} finally {",
+      "  $dlg.Dispose();",
+      "  $owner.Close();",
+      "  $owner.Dispose();",
+      "}"
+    ].join(" ");
+    return {
+      command: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-STA", "-Command", psScript],
+      env: {
+        HELION_PICKER_INIT_DIR: initialDir,
+        HELION_PICKER_TITLE: title
+      }
+    };
+  }
+  if (platform === "darwin") {
+    const appleScript = [
+      "on run argv",
+      "  set initDir to item 1 of argv",
+      "  set dlgTitle to item 2 of argv",
+      "  try",
+      "    set chosen to choose folder with prompt dlgTitle default location (POSIX file initDir)",
+      "    return POSIX path of chosen",
+      "  on error number -128",
+      '    return ""',
+      "  end try",
+      "end run"
+    ].join("\n");
+    return {
+      command: "osascript",
+      args: ["-e", appleScript, initialDir, title]
+    };
+  }
+  return {
+    command: "zenity",
+    args: [
+      "--file-selection",
+      "--directory",
+      `--title=${title}`,
+      `--filename=${initialDir.endsWith("/") ? initialDir : `${initialDir}/`}`
+    ]
+  };
+}
+async function pickWorkspaceFolderNative(options) {
+  const initialDir = resolveInitialPickerDirectory(options?.initialPath);
+  const title = options?.title || "Select Workspace Folder for Helion Crew Project";
+  const timeoutMs = options?.timeoutMs ?? 12e4;
+  const spec = buildFolderPickerSpec(process.platform, initialDir, title);
+  try {
+    const { stdout } = await execFileAsync(spec.command, spec.args, {
+      timeout: timeoutMs,
+      windowsHide: true,
+      env: { ...process.env, ...spec.env ?? {} },
+      maxBuffer: 256 * 1024
+    });
+    const trimmed = String(stdout ?? "").trim();
+    if (!trimmed) {
+      return { selectedPath: null, cancelled: true };
+    }
+    return {
+      selectedPath: path11.resolve(trimmed),
+      cancelled: false
+    };
+  } catch (err) {
+    const e = err;
+    if (process.platform === "linux" && e?.code === 1) {
+      return { selectedPath: null, cancelled: true };
+    }
+    if (process.platform === "linux" && e?.code === "ENOENT" && spec.command === "zenity") {
+      try {
+        const { stdout } = await execFileAsync(
+          "kdialog",
+          ["--getexistingdirectory", initialDir, "--title", title],
+          { timeout: timeoutMs, maxBuffer: 256 * 1024 }
+        );
+        const trimmed = String(stdout ?? "").trim();
+        if (!trimmed) return { selectedPath: null, cancelled: true };
+        return { selectedPath: path11.resolve(trimmed), cancelled: false };
+      } catch (kErr) {
+        const ke = kErr;
+        if (ke?.code === 1) return { selectedPath: null, cancelled: true };
+        return {
+          selectedPath: null,
+          cancelled: false,
+          error: "No native folder picker (zenity/kdialog) found. Type or paste the folder path manually."
+        };
+      }
+    }
+    if (e?.killed) {
+      return {
+        selectedPath: null,
+        cancelled: true,
+        error: "Folder selection timed out."
+      };
+    }
+    return {
+      selectedPath: null,
+      cancelled: false,
+      error: e?.message || "Unable to open native folder picker. Type or paste the folder path manually."
+    };
+  }
+}
 
 // src/index.ts
 var APP_URI = "ui://ai-dev-crew/dashboard.html";
@@ -26747,14 +27031,14 @@ function parseArg(flag) {
   const hit = process.argv.find((a) => a.startsWith(prefix));
   return hit ? hit.slice(prefix.length) : void 0;
 }
-var dataDir = parseArg("--data-dir") || process.env.PLUGIN_DATA || path11.join(os2.homedir(), ".gemini", "config", "plugins", "ai-dev-crew", "data");
+var dataDir = parseArg("--data-dir") || process.env.PLUGIN_DATA || path12.join(os4.homedir(), ".gemini", "config", "plugins", "ai-dev-crew", "data");
 var pluginRoot = parseArg("--plugin-root") || process.env.PLUGIN_ROOT || null;
-var dashboardHtmlPath = parseArg("--dashboard-html") || process.env.AI_DEV_CREW_DASHBOARD_HTML || path11.join(path11.dirname(process.argv[1] || "."), "dashboard.html");
+var dashboardHtmlPath = parseArg("--dashboard-html") || process.env.AI_DEV_CREW_DASHBOARD_HTML || path12.join(path12.dirname(process.argv[1] || "."), "dashboard.html");
 var service = new OrchestratorService(dataDir, pluginRoot);
 var server = new McpServer(
   {
     name: "helion-crew",
-    version: "2.4.0"
+    version: "2.5.0"
   },
   {
     capabilities: {
@@ -26778,8 +27062,8 @@ server.registerResource(
   },
   async () => {
     let html = "<!doctype html><html><body><h2>Helion Crew Dashboard build not found.</h2></body></html>";
-    if (fs8.existsSync(dashboardHtmlPath)) {
-      html = fs8.readFileSync(dashboardHtmlPath, "utf8");
+    if (fs10.existsSync(dashboardHtmlPath)) {
+      html = fs10.readFileSync(dashboardHtmlPath, "utf8");
     }
     return {
       contents: [
@@ -28087,6 +28371,74 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return uiResult("Agent deleted", { deleted, snapshot, quotaSummary });
+  }
+);
+server.registerTool(
+  "crew_ui_pick_workspace_folder",
+  {
+    title: "UI Pick Local Workspace Folder",
+    description: "App-only tool that opens the native OS folder picker dialog and returns the selected absolute directory path.",
+    inputSchema: {
+      initialPath: external_exports.string().optional(),
+      title: external_exports.string().optional()
+    },
+    _meta: APP_ONLY
+  },
+  async ({ initialPath, title }) => {
+    const picked = await pickWorkspaceFolderNative({ initialPath, title });
+    return uiResult(
+      picked.selectedPath ? `Selected folder: ${picked.selectedPath}` : picked.cancelled ? "Folder selection cancelled" : picked.error || "Folder selection failed",
+      picked
+    );
+  }
+);
+server.registerTool(
+  "crew_ui_start_new_project",
+  {
+    title: "UI Start New Project in Fresh Conversation",
+    description: "App-only tool invoked from the Dashboard New Project modal to initialize an isolated project workspace and launch a fresh Antigravity conversation.",
+    inputSchema: {
+      name: external_exports.string().min(1),
+      idea: external_exports.string().min(1),
+      projectType: external_exports.string().optional(),
+      workflowProfile: WorkflowProfilePreferenceSchema.optional(),
+      workspacePath: external_exports.string().optional(),
+      rolloverMode: ContextRolloverModeSchema.optional(),
+      launchViaLanguageServer: external_exports.boolean().optional()
+    },
+    _meta: APP_ONLY
+  },
+  async (args) => {
+    const launch = await service.startNewProject(args);
+    const snapshot = service.getDashboardSnapshot(launch.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Started project "${launch.project.name}"`, {
+      launch,
+      snapshot,
+      quotaSummary
+    });
+  }
+);
+server.registerTool(
+  "crew_ui_link_project_conversation",
+  {
+    title: "UI Link New Conversation to Project",
+    description: "App-only tool to record a newly spawned Antigravity conversationId on a project workspace for live transcript tracking.",
+    inputSchema: {
+      workspacePath: external_exports.string(),
+      conversationId: external_exports.string()
+    },
+    _meta: APP_ONLY
+  },
+  async ({ workspacePath, conversationId }) => {
+    const linked = service.linkProjectConversation(workspacePath, conversationId);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(linked ? "Conversation linked" : "Conversation link skipped", {
+      linked,
+      snapshot,
+      quotaSummary
+    });
   }
 );
 server.registerTool(

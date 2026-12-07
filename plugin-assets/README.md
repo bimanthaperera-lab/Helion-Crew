@@ -2,9 +2,9 @@
   <img src="assets/logo.svg" alt="Helion Crew Logo" width="120" />
 </p>
 
-# Helion Crew — Google Antigravity Plugin (v2.4 — 10 Core Agents)
+# Helion Crew — Google Antigravity Plugin (v2.5 — 10 Core Agents)
 
-A streamlined, token-efficient **10-Core-Agent AI Software Development Crew** + **Adaptive Workflow Tiers** (`micro` 2-stage, `small` 3-stage, `standard` 6-stage, `enterprise` 9-stage) + **5 On-Demand Specialist Skills** + **GitHub Skill Manager** for Google Antigravity, coordinated by **Atlas (Project Manager)** with **Strict Test-First TDD (Contract Lock)** and **Adversarial Code Review**.
+A streamlined, token-efficient **10-Core-Agent AI Software Development Crew** + **1-Click New Project Launcher (Fresh Conversation)** + **Adaptive Workflow Tiers** (`micro` 2-stage, `small` 3-stage, `standard` 6-stage, `enterprise` 9-stage) + **5 On-Demand Specialist Skills** + **GitHub Skill Manager** for Google Antigravity, coordinated by **Atlas (Project Manager)** with **Strict Test-First TDD (Contract Lock)** and **Adversarial Code Review**.
 
 ## Adaptive Workflow Tiers (Token-Lean Sizing)
 - **`micro` (Express · 2 Phases)**: `P6 → P7` — bug fixes, scripts & small edits (~75–85% fewer tokens)
@@ -28,5 +28,5 @@ A streamlined, token-efficient **10-Core-Agent AI Software Development Crew** + 
 - `mobile-development`, `third-party-integrations`, `interactive-prototyping`, `performance-auditing`, `technical-documentation` — plus full **GitHub Skill Import & Management** (`Skills Manager` tab in Helion Crew Dashboard).
 
 ## Quick Start
-Start any project conversation and tell Atlas your idea:
+Click **`+ New Project`** in the **Helion Crew Dashboard** header to create an isolated project workspace (0% context) and launch Atlas in a brand-new conversation automatically — or start any conversation and tell Atlas your idea:
 > "Start a new project with Atlas and the Helion Crew: build a SaaS invoice tracker for freelancers."

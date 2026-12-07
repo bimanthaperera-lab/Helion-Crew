@@ -15,6 +15,7 @@ import {
   type ContextRolloverMode,
   type DashboardTheme,
   type ModelRoutingPolicy,
+  type NewProjectLaunchResult,
   type PermissionPreferences,
   type PermissionProfile,
   type TokenEfficiencyMode,
@@ -35,6 +36,11 @@ import {
   type PushNotificationItem,
 } from './components/PushNotifications.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
+import {
+  NewProjectModal,
+  type ManualLaunchHandoff,
+  type StartNewProjectPayload,
+} from './components/NewProjectModal.js';
 import {
   AgentRoleIcon,
   IconActivity,
@@ -110,6 +116,8 @@ export const AppRoot: React.FC = () => {
   const [agentFilter, setAgentFilter] = useState<'all' | 'active' | 'inactive' | 'working' | 'error'>('all');
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [showCreateAgent, setShowCreateAgent] = useState(false);
+  const [showNewProject, setShowNewProject] = useState(false);
+  const [newProjectHandoff, setNewProjectHandoff] = useState<ManualLaunchHandoff | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showAllPhases, setShowAllPhases] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -865,6 +873,160 @@ export const AppRoot: React.FC = () => {
     }
   };
 
+  const handleBrowseWorkspaceFolder = async (initialPath?: string): Promise<string | null> => {
+    const app = appRef.current;
+    if (!app) return null;
+    try {
+      const res = await app.callServerTool(
+        {
+          name: 'crew_ui_pick_workspace_folder',
+          arguments: {
+            initialPath: initialPath || selectedWorkspace || data?.defaultProjectsRoot || undefined,
+          },
+        },
+        { timeout: 120_000 },
+      );
+      const body = res.structuredContent as
+        | { selectedPath?: string | null; cancelled?: boolean; error?: string }
+        | undefined;
+      if (body?.error) {
+        pushNotification({
+          tone: 'warning',
+          title: 'Folder picker unavailable',
+          message: body.error,
+        });
+        return null;
+      }
+      return body?.selectedPath ?? null;
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Could not open folder picker',
+        message: String(err),
+      });
+      return null;
+    }
+  };
+
+  const handleStartNewProject = async (payload: StartNewProjectPayload) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_start_new_project',
+        arguments: {
+          ...payload,
+          launchViaLanguageServer: !canMessage,
+        },
+      });
+      const body = res.structuredContent as
+        | {
+            launch?: NewProjectLaunchResult;
+            snapshot?: DashboardPayload;
+            quotaSummary?: QuotaSummaryPayload;
+          }
+        | undefined;
+
+      const launch = body?.launch;
+      if (launch?.workspacePath) {
+        setSelectedWorkspace(launch.workspacePath);
+      }
+      if (body?.snapshot) {
+        setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      }
+      setShowSettings(false);
+      setActiveTab('overview');
+
+      if (!launch) {
+        setShowNewProject(false);
+        return;
+      }
+
+      const tierBadge =
+        WORKFLOW_PROFILES[launch.project.workflowProfile ?? 'standard'].shortBadge;
+
+      if (canMessage) {
+        try {
+          const msgRes = (await app.sendMessage({
+            role: 'user',
+            content: [{ type: 'text', text: launch.kickoffPrompt }],
+            _meta: { 'com.google.antigravity/message': { target: 'new' } },
+          } as unknown as Parameters<App['sendMessage']>[0])) as {
+            isError?: boolean;
+            _meta?: Record<string, { conversationId?: string } | undefined>;
+          };
+
+          if (!msgRes?.isError) {
+            const convId =
+              msgRes?._meta?.['com.google.antigravity/message']?.conversationId ?? null;
+            if (convId) {
+              try {
+                const linkRes = await app.callServerTool({
+                  name: 'crew_ui_link_project_conversation',
+                  arguments: {
+                    workspacePath: launch.workspacePath,
+                    conversationId: convId,
+                  },
+                });
+                const linkBody = linkRes.structuredContent as
+                  | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+                  | undefined;
+                if (linkBody?.snapshot) {
+                  setData({ ...linkBody.snapshot, quotaSummary: linkBody.quotaSummary });
+                }
+              } catch {
+                // Non-fatal: PreInvocation hook will also bind conversationId automatically
+              }
+            }
+            setShowNewProject(false);
+            setNewProjectHandoff(null);
+            pushNotification({
+              tone: 'success',
+              title: `Started "${launch.project.name}" in new chat`,
+              message: `${tierBadge} tier · 0% fresh context${convId ? ` · Conv ${convId.slice(0, 8)}` : ''}. Check your Antigravity sidebar for the new conversation.`,
+              durationMs: 6500,
+            });
+            return;
+          }
+        } catch {
+          // Fall through to manual copy-prompt handoff
+        }
+      }
+
+      if (launch.launchedVia === 'language_server') {
+        setShowNewProject(false);
+        setNewProjectHandoff(null);
+        pushNotification({
+          tone: 'success',
+          title: `Started "${launch.project.name}" in new chat`,
+          message: `${tierBadge} tier · 0% fresh context${launch.conversationId ? ` · Conv ${launch.conversationId.slice(0, 8)}` : ''}.`,
+          durationMs: 6500,
+        });
+        return;
+      }
+
+      setNewProjectHandoff({
+        projectName: launch.project.name,
+        workspacePath: launch.workspacePath,
+        kickoffPrompt: launch.kickoffPrompt,
+      });
+      pushNotification({
+        tone: 'info',
+        title: `Project "${launch.project.name}" initialized`,
+        message: 'Copy the kickoff prompt and open a New Conversation (+) to launch Atlas.',
+      });
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Failed to start new project',
+        message: String(err),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleOpenFile = async (relativePath: string) => {
     const app = appRef.current;
     const ws = data?.project?.workspacePath;
@@ -1038,6 +1200,19 @@ export const AppRoot: React.FC = () => {
         </div>
 
         <div className="header-controls">
+          <button
+            type="button"
+            className="btn-primary btn-with-icon"
+            disabled={busy}
+            title="Create an isolated project workspace and launch Atlas in a fresh conversation"
+            onClick={() => {
+              setNewProjectHandoff(null);
+              setShowNewProject(true);
+            }}
+          >
+            <IconPlus size={14} />
+            <span>New Project</span>
+          </button>
           {data && data.projectsIndex.length > 0 && (
             <select
               aria-label="Active Project Workspace"
@@ -1671,6 +1846,22 @@ export const AppRoot: React.FC = () => {
           />
         );
       })()}
+
+      {showNewProject && (
+        <NewProjectModal
+          busy={busy}
+          canMessage={canMessage}
+          defaultProjectsRoot={data?.defaultProjectsRoot}
+          defaultWorkflowProfile={data?.tokenOptimization?.defaultWorkflowProfile ?? 'auto'}
+          handoff={newProjectHandoff}
+          onBrowseFolder={handleBrowseWorkspaceFolder}
+          onStart={(payload) => void handleStartNewProject(payload)}
+          onClose={() => {
+            setShowNewProject(false);
+            setNewProjectHandoff(null);
+          }}
+        />
+      )}
 
       <PushNotifications items={notifications} onDismiss={dismissNotification} />
     </div>

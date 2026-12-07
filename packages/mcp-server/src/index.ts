@@ -23,6 +23,7 @@ import {
 } from '@ai-dev-crew/shared';
 import { OrchestratorService } from './tools/orchestrator-service.js';
 import { buildModelToolResult, buildUiToolResult } from './engine/token-optimizer.js';
+import { pickWorkspaceFolderNative } from './engine/folder-picker.js';
 
 const APP_URI = 'ui://ai-dev-crew/dashboard.html';
 
@@ -52,7 +53,7 @@ const service = new OrchestratorService(dataDir, pluginRoot);
 const server = new McpServer(
   {
     name: 'helion-crew',
-    version: '2.4.0',
+    version: '2.5.0',
   },
   {
     capabilities: {
@@ -1540,6 +1541,84 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return uiResult('Agent deleted', { deleted, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_pick_workspace_folder',
+  {
+    title: 'UI Pick Local Workspace Folder',
+    description:
+      'App-only tool that opens the native OS folder picker dialog and returns the selected absolute directory path.',
+    inputSchema: {
+      initialPath: z.string().optional(),
+      title: z.string().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ initialPath, title }) => {
+    const picked = await pickWorkspaceFolderNative({ initialPath, title });
+    return uiResult(
+      picked.selectedPath
+        ? `Selected folder: ${picked.selectedPath}`
+        : picked.cancelled
+          ? 'Folder selection cancelled'
+          : picked.error || 'Folder selection failed',
+      picked,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_ui_start_new_project',
+  {
+    title: 'UI Start New Project in Fresh Conversation',
+    description:
+      'App-only tool invoked from the Dashboard New Project modal to initialize an isolated project workspace and launch a fresh Antigravity conversation.',
+    inputSchema: {
+      name: z.string().min(1),
+      idea: z.string().min(1),
+      projectType: z.string().optional(),
+      workflowProfile: WorkflowProfilePreferenceSchema.optional(),
+      workspacePath: z.string().optional(),
+      rolloverMode: ContextRolloverModeSchema.optional(),
+      launchViaLanguageServer: z.boolean().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (args) => {
+    const launch = await service.startNewProject(args);
+    const snapshot = service.getDashboardSnapshot(launch.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Started project "${launch.project.name}"`, {
+      launch,
+      snapshot,
+      quotaSummary,
+    });
+  },
+);
+
+server.registerTool(
+  'crew_ui_link_project_conversation',
+  {
+    title: 'UI Link New Conversation to Project',
+    description:
+      'App-only tool to record a newly spawned Antigravity conversationId on a project workspace for live transcript tracking.',
+    inputSchema: {
+      workspacePath: z.string(),
+      conversationId: z.string(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ workspacePath, conversationId }) => {
+    const linked = service.linkProjectConversation(workspacePath, conversationId);
+    const snapshot = service.getDashboardSnapshot(workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(linked ? 'Conversation linked' : 'Conversation link skipped', {
+      linked,
+      snapshot,
+      quotaSummary,
+    });
   },
 );
 

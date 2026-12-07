@@ -623,6 +623,15 @@ export const DashboardThemeSchema = z.enum([
 ]);
 export type DashboardTheme = z.infer<typeof DashboardThemeSchema>;
 
+export interface NewProjectLaunchResult {
+  project: ProjectConfig;
+  workspacePath: string;
+  kickoffPrompt: string;
+  launchedVia: 'language_server' | 'host_message' | 'manual';
+  conversationId: string | null;
+  launchNote: string;
+}
+
 export interface DashboardSnapshot {
   project: ProjectConfig | null;
   projectsIndex: GlobalProjectEntry[];
@@ -642,4 +651,5 @@ export interface DashboardSnapshot {
   tokenSavings?: TokenSavingsSummary;
   dashboardTheme?: DashboardTheme;
   agentCatalog?: AgentDefinition[];
+  defaultProjectsRoot?: string;
 }
