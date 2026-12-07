@@ -464,4 +464,59 @@ describe('OrchestratorService integration', () => {
     assert.equal(p7.currentPhase, 7);
     assert.equal(p7.phaseReviews?.['6']?.verdict, 'PASS');
   });
+
+  it('auto-sizes micro/small projects to skip unnecessary phases and supports mid-project workflow upgrades', () => {
+    const wsMicro = path.join(tmpRoot, 'ws-micro');
+    const wsSmall = path.join(tmpRoot, 'ws-small');
+    fs.mkdirSync(wsMicro, { recursive: true });
+    fs.mkdirSync(wsSmall, { recursive: true });
+
+    // 1. Micro project skips P1-P5 & P8-P9 and starts directly at Phase 6
+    const microProj = service.initProject({
+      workspacePath: wsMicro,
+      name: 'HotfixParser',
+      idea: 'Quick bugfix for empty CSV row handling',
+      projectType: 'bugfix',
+    });
+    assert.equal(microProj.workflowProfile, 'micro');
+    assert.equal(microProj.currentPhase, 6);
+    assert.equal(microProj.phaseStatus['1'], 'skipped');
+    assert.equal(microProj.phaseStatus['5'], 'skipped');
+    assert.equal(microProj.phaseStatus['6'], 'in_progress');
+    assert.equal(microProj.phaseStatus['7'], 'pending');
+    assert.equal(microProj.phaseStatus['9'], 'skipped');
+
+    // 2. Small project starts at Phase 2 (1-page spec) and skips P1, P3-P5, P8-P9
+    const smallProj = service.initProject({
+      workspacePath: wsSmall,
+      name: 'MiniLanding',
+      idea: 'Responsive marketing landing page for indie app',
+      projectType: 'landing-page',
+    });
+    assert.equal(smallProj.workflowProfile, 'small');
+    assert.equal(smallProj.currentPhase, 2);
+    assert.equal(smallProj.phaseStatus['1'], 'skipped');
+    assert.equal(smallProj.phaseStatus['2'], 'in_progress');
+    assert.equal(smallProj.phaseStatus['3'], 'skipped');
+    assert.equal(smallProj.phaseStatus['6'], 'pending');
+    assert.equal(smallProj.phaseStatus['7'], 'pending');
+
+    // Complete Phase 2 by advancing to Phase 6
+    const atP6 = service.setPhase({ workspacePath: wsSmall, phase: 6 });
+    assert.equal(atP6.phaseStatus['2'], 'completed');
+    assert.equal(atP6.currentPhase, 6);
+
+    // 3. Upgrade mid-project from small -> standard: preserves completed P2, un-skips P3/P4/P8/P9
+    const upgraded = service.setWorkflowProfile({
+      workspacePath: wsSmall,
+      workflowProfile: 'standard',
+    });
+    assert.equal(upgraded.workflowProfile, 'standard');
+    assert.equal(upgraded.phaseStatus['2'], 'completed');
+    assert.equal(upgraded.phaseStatus['3'], 'pending');
+    assert.equal(upgraded.phaseStatus['4'], 'pending');
+    assert.equal(upgraded.phaseStatus['5'], 'skipped');
+    assert.equal(upgraded.phaseStatus['8'], 'pending');
+    assert.equal(upgraded.phaseStatus['9'], 'pending');
+  });
 });

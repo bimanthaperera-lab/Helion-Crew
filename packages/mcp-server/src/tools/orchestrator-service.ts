@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import {
   LIFECYCLE_PHASES,
+  WORKFLOW_PROFILES,
   resolveAgentId,
   type AgentDefinition,
   type AgentMessage,
@@ -26,6 +27,8 @@ import {
   type TokenEfficiencyMode,
   type TokenOptimizationConfig,
   type TokenSavingsSummary,
+  type WorkflowProfile,
+  type WorkflowProfilePreference,
 } from '@ai-dev-crew/shared';
 import {
   WorkspaceStore,
@@ -47,6 +50,7 @@ import { QuotaGuard, type QuotaSummary } from '../engine/quota-guard.js';
 import { SkillManager } from '../skills/skill-manager.js';
 import { PreferencesStore } from '../engine/preferences-store.js';
 import {
+  classifyProjectWorkflowProfile,
   classifyTaskComplexity,
   computeTokenSavingsSummary,
   getFastTrackPhasePlan,
@@ -95,13 +99,33 @@ export class OrchestratorService {
     name: string;
     idea: string;
     projectType: string;
+    workflowProfile?: WorkflowProfilePreference;
     rolloverMode?: ContextRolloverMode;
   }): ProjectConfig {
     const store = new WorkspaceStore(input.workspacePath);
     const now = new Date().toISOString();
+    const tokConfig = this.preferences.loadTokenOptimization();
+    const classification = classifyProjectWorkflowProfile({
+      name: input.name,
+      idea: input.idea,
+      projectType: input.projectType,
+      explicitProfile: input.workflowProfile,
+      defaultPreference: tokConfig.defaultWorkflowProfile,
+      tokenMode: tokConfig.mode,
+    });
+    const profileInfo = WORKFLOW_PROFILES[classification.workflowProfile];
+    const skippedSet = new Set<number>(profileInfo.skippedPhases);
+    const initialPhase = profileInfo.activePhases[0] ?? 1;
+
     const phaseStatus: ProjectConfig['phaseStatus'] = {};
     for (const p of LIFECYCLE_PHASES) {
-      phaseStatus[String(p.number)] = p.number === 1 ? 'in_progress' : 'pending';
+      if (skippedSet.has(p.number)) {
+        phaseStatus[String(p.number)] = 'skipped';
+      } else if (p.number === initialPhase) {
+        phaseStatus[String(p.number)] = 'in_progress';
+      } else {
+        phaseStatus[String(p.number)] = 'pending';
+      }
     }
 
     const project: ProjectConfig = {
@@ -109,8 +133,9 @@ export class OrchestratorService {
       name: input.name,
       idea: input.idea,
       projectType: input.projectType,
+      workflowProfile: classification.workflowProfile,
       workspacePath: store.workspacePath,
-      currentPhase: 1,
+      currentPhase: initialPhase,
       phaseStatus,
       status: 'active',
       rolloverMode: input.rolloverMode ?? 'pause_and_prompt',
@@ -123,10 +148,67 @@ export class OrchestratorService {
     store.appendAudit({
       category: 'lifecycle',
       agentId: 'crew-atlas',
-      summary: `Initialized project "${project.name}" (${project.projectType})`,
-      details: { projectId: project.projectId, workspacePath: project.workspacePath },
+      summary: `Initialized project "${project.name}" (${project.projectType}) — ${profileInfo.shortBadge} [P${profileInfo.activePhases.join(', P')}]`,
+      details: {
+        projectId: project.projectId,
+        workspacePath: project.workspacePath,
+        workflowProfile: classification.workflowProfile,
+        classificationSource: classification.source,
+        classificationReason: classification.reason,
+      },
     });
     this.globalIndex.upsertProject(project);
+    return project;
+  }
+
+  setWorkflowProfile(input: {
+    workspacePath?: string;
+    workflowProfile: WorkflowProfile;
+  }): ProjectConfig {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const prevProfile = project.workflowProfile ?? 'standard';
+    const profileInfo = WORKFLOW_PROFILES[input.workflowProfile];
+    const skippedSet = new Set<number>(profileInfo.skippedPhases);
+
+    for (const p of LIFECYCLE_PHASES) {
+      const key = String(p.number);
+      const current = project.phaseStatus[key];
+      if (current === 'completed') continue;
+      if (skippedSet.has(p.number)) {
+        project.phaseStatus[key] = 'skipped';
+      } else if (current === 'skipped') {
+        project.phaseStatus[key] = 'pending';
+      }
+    }
+
+    if (project.phaseStatus[String(project.currentPhase)] === 'skipped') {
+      const nextActive =
+        profileInfo.activePhases.find(
+          (pNum) => project.phaseStatus[String(pNum)] !== 'completed',
+        ) ?? profileInfo.activePhases[profileInfo.activePhases.length - 1] ?? 6;
+      project.currentPhase = nextActive;
+      if (project.phaseStatus[String(nextActive)] !== 'completed') {
+        project.phaseStatus[String(nextActive)] = 'in_progress';
+      }
+    }
+
+    project.workflowProfile = input.workflowProfile;
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendAudit({
+      category: 'lifecycle',
+      agentId: 'crew-atlas',
+      summary: `Switched workflow profile: ${prevProfile} -> ${input.workflowProfile} (${profileInfo.shortBadge})`,
+      details: {
+        previousProfile: prevProfile,
+        workflowProfile: input.workflowProfile,
+        activePhases: profileInfo.activePhases,
+        currentPhase: project.currentPhase,
+      },
+    });
     return project;
   }
 
@@ -217,6 +299,7 @@ export class OrchestratorService {
         projectType: project.projectType,
         activeAgentsCount,
         config: this.getTokenOptimizationConfig(),
+        workflowProfile: project.workflowProfile,
       });
       const requiredReviewerPhases = new Set(fastTrack.reviewerPhases);
       for (let pNum = project.currentPhase; pNum < input.phase; pNum++) {
@@ -797,6 +880,7 @@ export class OrchestratorService {
       projectType: project?.projectType ?? 'fullstack-web',
       activeAgentsCount,
       config,
+      workflowProfile: project?.workflowProfile,
     });
     return { config, savings, fastTrack };
   }
@@ -805,6 +889,7 @@ export class OrchestratorService {
     workspacePath?: string;
     mode?: TokenEfficiencyMode;
     modelRouting?: ModelRoutingPolicy;
+    defaultWorkflowProfile?: WorkflowProfilePreference;
     compactSkillBodies?: boolean;
     autoPruneProjectSkills?: boolean;
     compactMcpResponses?: boolean;

@@ -26,6 +26,7 @@ export class GlobalIndexStore {
       projectId: project.projectId,
       name: project.name,
       workspacePath: project.workspacePath,
+      workflowProfile: project.workflowProfile,
       currentPhase: project.currentPhase,
       status: project.status,
       updatedAt: project.updatedAt,

@@ -8,6 +8,7 @@ import type {
   TokenEfficiencyMode,
   TokenOptimizationConfig,
   TokenSavingsSummary,
+  WorkflowProfilePreference,
 } from '@ai-dev-crew/shared';
 import type { QuotaSummaryPayload } from '../types.js';
 import {
@@ -42,6 +43,7 @@ export interface SettingsPanelProps {
   onUpdateTokenSettings: (patch: {
     mode?: TokenEfficiencyMode;
     modelRouting?: ModelRoutingPolicy;
+    defaultWorkflowProfile?: WorkflowProfilePreference;
     compactSkillBodies?: boolean;
     autoPruneProjectSkills?: boolean;
     compactMcpResponses?: boolean;
@@ -379,6 +381,57 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       <div className="preset-card-head">
                         <strong>{title}</strong>
                         {active && <span className="badge violet">Active</span>}
+                      </div>
+                      <div className="brand-sub">{desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="settings-group-label">Default project workflow sizing (avoid 9-phase overhead on small projects)</div>
+              <div className="preset-card-grid">
+                {(
+                  [
+                    [
+                      'auto',
+                      'Auto-Detect (Recommended)',
+                      'Matches pipeline depth to each project automatically (2, 3, 6, or 9 stages).',
+                    ],
+                    [
+                      'micro',
+                      'Express (2 Phases)',
+                      'Jumps directly to Build (P6) and Verify/Review (P7) for quick scripts & fixes.',
+                    ],
+                    [
+                      'small',
+                      'Lean (3 Phases)',
+                      '1-page spec (P2), Test-First Build (P6), and QA/Security Gate (P7).',
+                    ],
+                    [
+                      'standard',
+                      'Standard (6 Stages)',
+                      'Balanced full-stack workflow with merged P1+2, P8+9, and P5 folded into P3.',
+                    ],
+                    [
+                      'enterprise',
+                      'Enterprise (Full 9 Phases)',
+                      'Full 9-phase governance with dedicated docs and P3–P8 adversarial reviews.',
+                    ],
+                  ] as const
+                ).map(([wfKey, title, desc]) => {
+                  const currentPref = tokenOptimization.defaultWorkflowProfile ?? 'auto';
+                  const active = currentPref === wfKey;
+                  return (
+                    <button
+                      key={wfKey}
+                      type="button"
+                      disabled={busy}
+                      className={`preset-card ${active ? 'active' : ''}`}
+                      onClick={() => onUpdateTokenSettings({ defaultWorkflowProfile: wfKey })}
+                    >
+                      <div className="preset-card-head">
+                        <strong>{title}</strong>
+                        {active && <span className="badge completed">Selected</span>}
                       </div>
                       <div className="brand-sub">{desc}</div>
                     </button>

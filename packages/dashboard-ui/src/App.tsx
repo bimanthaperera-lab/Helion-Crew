@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_MODEL_TIERS,
   LIFECYCLE_PHASES,
   TEAM_LABELS,
+  WORKFLOW_PROFILES,
   type AgentTeam,
   type ContextRolloverMode,
   type DashboardTheme,
@@ -17,6 +18,8 @@ import {
   type PermissionPreferences,
   type PermissionProfile,
   type TokenEfficiencyMode,
+  type WorkflowProfile,
+  type WorkflowProfilePreference,
 } from '@ai-dev-crew/shared';
 import type { DashboardPayload, QuotaSummaryPayload } from './types.js';
 import { AgentDetailDrawer } from './components/AgentDetailDrawer.js';
@@ -95,6 +98,7 @@ export const AppRoot: React.FC = () => {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [showCreateAgent, setShowCreateAgent] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAllPhases, setShowAllPhases] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notifications, setNotifications] = useState<PushNotificationItem[]>([]);
   const notifTimersRef = useRef<Map<string, number>>(new Map());
@@ -596,6 +600,7 @@ export const AppRoot: React.FC = () => {
   const handleUpdateTokenSettings = async (patch: {
     mode?: TokenEfficiencyMode;
     modelRouting?: ModelRoutingPolicy;
+    defaultWorkflowProfile?: WorkflowProfilePreference;
     compactSkillBodies?: boolean;
     autoPruneProjectSkills?: boolean;
     compactMcpResponses?: boolean;
@@ -618,6 +623,30 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Token settings failed',
+        message: String(err),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateWorkflowProfile = async (workflowProfile: WorkflowProfile) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_set_workflow_profile',
+        arguments: { workspacePath: selectedWorkspace || undefined, workflowProfile },
+      });
+      const body = res.structuredContent as
+        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Workflow update failed',
         message: String(err),
       });
     } finally {
@@ -928,7 +957,7 @@ export const AppRoot: React.FC = () => {
             <h1>Helion Crew</h1>
             <div className="brand-sub">
               {project
-                ? `${project.name} (${project.projectType}) — Phase ${project.currentPhase} of 9`
+                ? `${project.name} (${project.projectType}) — ${WORKFLOW_PROFILES[project.workflowProfile ?? 'standard'].shortBadge} · P${project.currentPhase}`
                 : '10 core specialists + on-demand skills · Ready for a project'}
             </div>
           </div>
@@ -1148,54 +1177,99 @@ export const AppRoot: React.FC = () => {
         </div>
       </div>
 
-      {/* 9-Phase Pipeline Bar */}
-      {project && (
-        <div className="card pipeline-card">
-          <div className="card-title-icon" style={{ marginBottom: 9 }}>
-            <IconLayers size={14} />
-            <span className="kpi-label">9-phase development lifecycle</span>
-          </div>
-          <div className="phase-strip">
-            {LIFECYCLE_PHASES.map((p) => {
-              const st = project.phaseStatus[String(p.number)] ?? 'pending';
-              const rev = project.phaseReviews?.[String(p.number)];
-              return (
-                <div
-                  key={p.number}
-                  className={`phase-pill ${st}${rev?.verdict === 'REJECT' ? ' review-rejected' : ''}`}
-                  title={
-                    rev
-                      ? `Code Review ${rev.verdict} (attempt #${rev.attempts}): ${rev.summary}`
-                      : undefined
+      {/* Adaptive Lifecycle Pipeline Bar */}
+      {project && (() => {
+        const activeProfileKey: WorkflowProfile = project.workflowProfile ?? 'standard';
+        const profileInfo = WORKFLOW_PROFILES[activeProfileKey];
+        const skippedPhasesCount = LIFECYCLE_PHASES.filter(
+          (p) => project.phaseStatus[String(p.number)] === 'skipped',
+        ).length;
+        const visiblePhases = showAllPhases
+          ? LIFECYCLE_PHASES
+          : LIFECYCLE_PHASES.filter((p) => project.phaseStatus[String(p.number)] !== 'skipped');
+
+        return (
+          <div className="card pipeline-card">
+            <div className="pipeline-header">
+              <div className="card-title-icon">
+                <IconLayers size={14} />
+                <span className="kpi-label">Development lifecycle</span>
+                <span className="badge violet" title={profileInfo.description}>
+                  {profileInfo.shortBadge}
+                </span>
+                {activeProfileKey !== 'enterprise' && (
+                  <span className="badge completed">{profileInfo.estimatedSavingsLabel}</span>
+                )}
+              </div>
+              <div className="pipeline-header-actions">
+                <select
+                  className="workflow-select"
+                  aria-label="Project workflow tier"
+                  title="Switch active project workflow size (preserves completed phases)"
+                  disabled={busy}
+                  value={activeProfileKey}
+                  onChange={(e) =>
+                    void handleUpdateWorkflowProfile(e.target.value as WorkflowProfile)
                   }
                 >
-                  <div className="phase-pill-head">
-                    <span className="phase-num">P{p.number}</span>
-                    {rev ? (
-                      <span className={`phase-review-tag ${rev.verdict === 'PASS' ? 'pass' : 'reject'}`}>
-                        {rev.verdict === 'PASS'
-                          ? 'PASS'
-                          : rev.attempts > 1
-                            ? `REJECT #${rev.attempts}`
-                            : 'REJECT'}
-                      </span>
-                    ) : st === 'completed' ? (
-                      <span className="phase-state-icon done">
-                        <IconCheck size={12} strokeWidth={2.4} />
-                      </span>
-                    ) : st === 'in_progress' ? (
-                      <span className="live-dot" />
-                    ) : (
-                      <span className="phase-state-text">{st}</span>
-                    )}
+                  <option value="micro">Express (2 Phases · P6→P7)</option>
+                  <option value="small">Lean (3 Phases · P2→P6→P7)</option>
+                  <option value="standard">Standard (6 Stages)</option>
+                  <option value="enterprise">Enterprise (Full 9 Phases)</option>
+                </select>
+                {skippedPhasesCount > 0 && (
+                  <button
+                    type="button"
+                    className={`filter-pill ${showAllPhases ? 'active' : ''}`}
+                    onClick={() => setShowAllPhases((v) => !v)}
+                  >
+                    {showAllPhases ? 'Active only' : `+${skippedPhasesCount} skipped`}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="phase-strip">
+              {visiblePhases.map((p) => {
+                const st = project.phaseStatus[String(p.number)] ?? 'pending';
+                const rev = project.phaseReviews?.[String(p.number)];
+                return (
+                  <div
+                    key={p.number}
+                    className={`phase-pill ${st}${rev?.verdict === 'REJECT' ? ' review-rejected' : ''}`}
+                    title={
+                      rev
+                        ? `Code Review ${rev.verdict} (attempt #${rev.attempts}): ${rev.summary}`
+                        : undefined
+                    }
+                  >
+                    <div className="phase-pill-head">
+                      <span className="phase-num">P{p.number}</span>
+                      {rev ? (
+                        <span className={`phase-review-tag ${rev.verdict === 'PASS' ? 'pass' : 'reject'}`}>
+                          {rev.verdict === 'PASS'
+                            ? 'PASS'
+                            : rev.attempts > 1
+                              ? `REJECT #${rev.attempts}`
+                              : 'REJECT'}
+                        </span>
+                      ) : st === 'completed' ? (
+                        <span className="phase-state-icon done">
+                          <IconCheck size={12} strokeWidth={2.4} />
+                        </span>
+                      ) : st === 'in_progress' ? (
+                        <span className="live-dot" />
+                      ) : (
+                        <span className="phase-state-text">{st}</span>
+                      )}
+                    </div>
+                    <div className="phase-pill-title">{p.title}</div>
                   </div>
-                  <div className="phase-pill-title">{p.title}</div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Navigation Tabs */}
       <div className="tabs">

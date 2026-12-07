@@ -21724,6 +21724,68 @@ var LIFECYCLE_PHASES = [
   { number: 9, key: "documentation", title: "Documentation" }
 ];
 var PhaseNumberSchema = external_exports.number().int().min(1).max(9);
+var WorkflowProfileSchema = external_exports.enum(["micro", "small", "standard", "enterprise"]);
+var WorkflowProfilePreferenceSchema = external_exports.enum([
+  "auto",
+  "micro",
+  "small",
+  "standard",
+  "enterprise"
+]);
+var WORKFLOW_PROFILES = {
+  micro: {
+    key: "micro",
+    label: "Express",
+    shortBadge: "Express \xB7 2 Phases",
+    stageCountLabel: "2 Stages",
+    activePhases: [6, 7],
+    skippedPhases: [1, 2, 3, 4, 5, 8, 9],
+    defaultReviewerPhases: [7],
+    maxRecommendedAgents: 3,
+    docStrategy: "No upfront docs/01\u201309 ceremony; inline brief in task prompt only.",
+    estimatedSavingsLabel: "~75\u201385% fewer tokens",
+    description: "Quick bug fixes, small scripts, or single-component edits. Jumps directly to Build (P6) and Verify/Review (P7)."
+  },
+  small: {
+    key: "small",
+    label: "Lean",
+    shortBadge: "Lean \xB7 3 Phases",
+    stageCountLabel: "3 Stages",
+    activePhases: [2, 6, 7],
+    skippedPhases: [1, 3, 4, 5, 8, 9],
+    defaultReviewerPhases: [7],
+    maxRecommendedAgents: 4,
+    docStrategy: "Single concise docs/spec.md (<=80 lines with locked paths/exports) + README.md.",
+    estimatedSavingsLabel: "~55\u201370% fewer tokens",
+    description: "Landing pages, CLI tools, mini APIs, and small SPAs. Compact 1-page spec (P2), Test-First Build (P6), and QA/Security Gate (P7)."
+  },
+  standard: {
+    key: "standard",
+    label: "Standard",
+    shortBadge: "Standard \xB7 6 Stages",
+    stageCountLabel: "6 Stages",
+    activePhases: [1, 2, 3, 4, 6, 7, 8, 9],
+    skippedPhases: [5],
+    defaultReviewerPhases: [6, 7],
+    maxRecommendedAgents: 7,
+    docStrategy: "Focused specs (P1+2 merged, P3 arch+DAG contract lock, optional P4 UI, P8+9 merged).",
+    estimatedSavingsLabel: "~30\u201340% fewer tokens",
+    description: "Full-stack web apps, SaaS MVPs, mobile apps, and auth+DB backends with balanced speed and architectural rigor."
+  },
+  enterprise: {
+    key: "enterprise",
+    label: "Enterprise",
+    shortBadge: "Full \xB7 9 Phases",
+    stageCountLabel: "9 Stages",
+    activePhases: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+    skippedPhases: [],
+    defaultReviewerPhases: [3, 4, 5, 6, 7, 8],
+    maxRecommendedAgents: 10,
+    docStrategy: "Full docs/01\u201309 engineering suite, ADRs, threat model, and deployment runbooks.",
+    estimatedSavingsLabel: "Full Governance",
+    description: "Multi-service platforms, regulated domains, and high-risk production builds with full 9-phase separation and P3\u2013P8 adversarial gates."
+  }
+};
 var AgentRuntimeStatusSchema = external_exports.enum([
   "inactive",
   "idle",
@@ -21947,6 +22009,7 @@ var ProjectConfigSchema = external_exports.object({
   name: external_exports.string(),
   idea: external_exports.string(),
   projectType: external_exports.string(),
+  workflowProfile: WorkflowProfileSchema.optional(),
   workspacePath: external_exports.string(),
   currentPhase: PhaseNumberSchema,
   phaseStatus: external_exports.record(external_exports.string(), external_exports.enum(["pending", "in_progress", "completed", "skipped"])),
@@ -21961,6 +22024,7 @@ var GlobalProjectEntrySchema = external_exports.object({
   projectId: external_exports.string(),
   name: external_exports.string(),
   workspacePath: external_exports.string(),
+  workflowProfile: WorkflowProfileSchema.optional(),
   currentPhase: PhaseNumberSchema,
   status: ProjectConfigSchema.shape.status,
   updatedAt: external_exports.string()
@@ -22022,6 +22086,7 @@ var ModelRoutingPolicySchema = external_exports.enum(["task_adaptive", "user_sel
 var TokenOptimizationConfigSchema = external_exports.object({
   mode: TokenEfficiencyModeSchema,
   modelRouting: ModelRoutingPolicySchema,
+  defaultWorkflowProfile: WorkflowProfilePreferenceSchema.default("auto"),
   compactSkillBodies: external_exports.boolean(),
   autoPruneProjectSkills: external_exports.boolean(),
   compactMcpResponses: external_exports.boolean(),
@@ -22035,6 +22100,7 @@ function createTokenOptimizationPreset(mode = "balanced") {
     return {
       mode: "economy",
       modelRouting: "task_adaptive",
+      defaultWorkflowProfile: "auto",
       compactSkillBodies: true,
       autoPruneProjectSkills: true,
       compactMcpResponses: true,
@@ -22047,6 +22113,7 @@ function createTokenOptimizationPreset(mode = "balanced") {
     return {
       mode: "max_quality",
       modelRouting: "user_selected",
+      defaultWorkflowProfile: "enterprise",
       compactSkillBodies: false,
       autoPruneProjectSkills: false,
       compactMcpResponses: false,
@@ -22058,6 +22125,7 @@ function createTokenOptimizationPreset(mode = "balanced") {
   return {
     mode: "balanced",
     modelRouting: "task_adaptive",
+    defaultWorkflowProfile: "auto",
     compactSkillBodies: true,
     autoPruneProjectSkills: true,
     compactMcpResponses: true,
@@ -22530,6 +22598,7 @@ var GlobalIndexStore = class {
       projectId: project.projectId,
       name: project.name,
       workspacePath: project.workspacePath,
+      workflowProfile: project.workflowProfile,
       currentPhase: project.currentPhase,
       status: project.status,
       updatedAt: project.updatedAt
@@ -24580,7 +24649,10 @@ var PreferencesStore = class {
     const raw = this.readRaw();
     const tok = raw?.tokenOptimization;
     if (tok && tok.mode && tok.modelRouting) {
-      return tok;
+      return {
+        ...tok,
+        defaultWorkflowProfile: tok.defaultWorkflowProfile ?? "auto"
+      };
     }
     return createTokenOptimizationPreset("balanced");
   }
@@ -24605,6 +24677,7 @@ var PreferencesStore = class {
     const merged = {
       ...base,
       ...input.modelRouting !== void 0 ? { modelRouting: input.modelRouting } : {},
+      ...input.defaultWorkflowProfile !== void 0 ? { defaultWorkflowProfile: input.defaultWorkflowProfile } : {},
       ...input.compactSkillBodies !== void 0 ? { compactSkillBodies: input.compactSkillBodies } : {},
       ...input.autoPruneProjectSkills !== void 0 ? { autoPruneProjectSkills: input.autoPruneProjectSkills } : {},
       ...input.compactMcpResponses !== void 0 ? { compactMcpResponses: input.compactMcpResponses } : {},
@@ -24639,6 +24712,64 @@ var V21_BASELINE_TURN_TOKENS = Math.round(V21_BASELINE_TURN_BYTES / 4);
 var CRITICAL_TASK_PATTERN = /\b(auth|authentication|oauth|jwt|rbac|permission|access[- ]control|encryption|crypto|secret|vulnerability|owasp|stride|threat[- ]model|sql[- ]injection|xss|csrf|payment|stripe|billing|production[- ]deploy|zero[- ]downtime|migration|rollback)\b/i;
 var COMPLEX_TASK_PATTERN = /\b(architecture|system[- ]design|schema|er[- ]diagram|state[- ]machine|websocket|realtime|concurrency|race[- ]condition|deadlock|root[- ]cause|debug|diagnos|refactor|webhook|performance|n\+1|memory[- ]leak|dag|orchestrat|multi[- ]tenant|offline[- ]sync)\b/i;
 var TRIVIAL_TASK_PATTERN = /\b(readme|changelog|env\.example|gitignore|license|typo|badge|smoke[- ]check|format|lint|status[- ]summary|seed[- ]data|mock[- ]data|fixture|copywriting|placeholder|boilerplate[- ]types)\b/i;
+var ENTERPRISE_PROJECT_PATTERN = /\b(enterprise|microservices|distributed|multi[- ]tenant|kubernetes|k8s|hipaa|soc2|pci[- ]dss|compliance|high[- ]availability|multi[- ]region|monorepo|erp|banking|healthcare)\b/i;
+var MICRO_PROJECT_PATTERN = /\b(bug[- ]?fix|hotfix|quick[- ]?fix|patch|typo|snippet|one[- ]?off|small[- ]?script|single[- ]?component|config[- ]?tweak|minor[- ]?edit|refactor[- ]?function|fix[- ]?bug|utility[- ]?script)\b/i;
+var SMALL_PROJECT_PATTERN = /\b(landing[- ]?page|portfolio|static[- ]?site|brochure|calculator|todo|to-do|counter|timer|pomodoro|weather[- ]?widget|widget|mini[- ]?app|mini[- ]?api|prototype|poc|proof[- ]of[- ]concept|chrome[- ]?extension|browser[- ]?extension|markdown[- ]?preview|simple[- ]?cli|cli[- ]?tool|cli[- ]?utility|small[- ]?app|personal[- ]?blog|resume[- ]?site)\b/i;
+var STANDARD_HEAVY_SIGNAL_PATTERN = /\b(full[- ]?stack|saas|auth|authentication|oauth|jwt|rbac|database|postgres|postgresql|mysql|mongodb|prisma|drizzle|supabase|stripe|payment|billing|subscription|checkout|ecommerce|e-commerce|marketplace|dashboard|admin[- ]?panel|realtime|websocket|mobile[- ]?app|react[- ]?native|flutter|expo|graphql|rest[- ]?api|backend[- ]?api|api[- ]?service)\b/i;
+function classifyProjectWorkflowProfile(params) {
+  if (params.explicitProfile && params.explicitProfile !== "auto") {
+    const info = WORKFLOW_PROFILES[params.explicitProfile];
+    return {
+      workflowProfile: params.explicitProfile,
+      source: "explicit",
+      reason: `Explicitly selected ${info.label} (${info.shortBadge}).`
+    };
+  }
+  if (params.defaultPreference && params.defaultPreference !== "auto") {
+    const info = WORKFLOW_PROFILES[params.defaultPreference];
+    return {
+      workflowProfile: params.defaultPreference,
+      source: "global_default",
+      reason: `Applied Settings default workflow profile: ${info.label} (${info.shortBadge}).`
+    };
+  }
+  if (params.tokenMode === "max_quality") {
+    return {
+      workflowProfile: "enterprise",
+      source: "global_default",
+      reason: "Max Quality mode defaults to Full 9-Phase Enterprise workflow."
+    };
+  }
+  const combined = `${params.name} ${params.idea} ${params.projectType}`;
+  const normalizedType = params.projectType.trim().toLowerCase();
+  if (ENTERPRISE_PROJECT_PATTERN.test(combined)) {
+    return {
+      workflowProfile: "enterprise",
+      source: "auto_detected",
+      reason: "Detected enterprise/distributed/regulated scope signals -> Full 9-Phase workflow."
+    };
+  }
+  const hasHeavySignals = STANDARD_HEAVY_SIGNAL_PATTERN.test(combined);
+  if (!hasHeavySignals && MICRO_PROJECT_PATTERN.test(combined) || /^(script|hotfix|bugfix|utility|patch)$/.test(normalizedType)) {
+    return {
+      workflowProfile: "micro",
+      source: "auto_detected",
+      reason: "Detected quick fix/script/single-component scope -> Express 2-stage workflow (P6 -> P7)."
+    };
+  }
+  if (!hasHeavySignals && SMALL_PROJECT_PATTERN.test(combined) || /^(static-site|landing-page|widget|chrome-extension|prototype|portfolio)$/.test(normalizedType) || !hasHeavySignals && /^(cli-tool|cli|library)$/.test(normalizedType) && params.idea.trim().length <= 160) {
+    return {
+      workflowProfile: "small",
+      source: "auto_detected",
+      reason: "Detected compact single-module/landing/CLI scope -> Lean 3-stage workflow (P2 -> P6 -> P7)."
+    };
+  }
+  return {
+    workflowProfile: "standard",
+    source: "auto_detected",
+    reason: "Detected multi-module/full-stack/API scope -> Standard 6-stage workflow (P5 folded into P3, P1+2 & P8+9 merged)."
+  };
+}
 function classifyTaskComplexity(params) {
   if (params.explicitComplexity) {
     return params.explicitComplexity;
@@ -24748,16 +24879,60 @@ function recommendModelForTask(params) {
 function getFastTrackPhasePlan(params) {
   const fullReviewerPhases = [3, 4, 5, 6, 7, 8];
   const codeOnlyReviewerPhases = [6, 7];
-  if (!params.config.mergeLightweightPhases || params.config.mode === "max_quality") {
+  if (params.workflowProfile === "micro") {
+    const info2 = WORKFLOW_PROFILES.micro;
     return {
+      workflowProfile: "micro",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: [...info2.defaultReviewerPhases],
+      summary: "Express workflow (micro \u2014 2 stages: P6 Build -> P7 Verify/Review); skips P1\u2013P5 & P8\u2013P9 (~75\u201385% token savings)."
+    };
+  }
+  if (params.workflowProfile === "small") {
+    const info2 = WORKFLOW_PROFILES.small;
+    return {
+      workflowProfile: "small",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: [...info2.defaultReviewerPhases],
+      summary: "Lean workflow (small \u2014 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); skips P1, P3\u2013P5 & P8\u2013P9 (~55\u201370% token savings)."
+    };
+  }
+  if (params.workflowProfile === "enterprise" || !params.config.mergeLightweightPhases || params.config.mode === "max_quality") {
+    const info2 = WORKFLOW_PROFILES.enterprise;
+    return {
+      workflowProfile: "enterprise",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
       mergePhase1And2: false,
       mergePhase8And9: false,
       reviewerPhases: fullReviewerPhases,
       summary: "Full 9-phase separation active (no phase merging); crew-security adversarial review runs across Phases 3\u20138."
     };
   }
-  if (params.config.mode === "economy") {
+  if (params.workflowProfile === "standard") {
+    const info2 = WORKFLOW_PROFILES.standard;
     return {
+      workflowProfile: "standard",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: codeOnlyReviewerPhases,
+      summary: "Standard workflow (6 stages: P1+2 merged -> P3 Arch+DAG -> optional P4 UI -> P6 Build -> P7 QA/Security -> P8+9 merged); crew-security gates P6\u2013P7."
+    };
+  }
+  if (params.config.mode === "economy") {
+    const info2 = WORKFLOW_PROFILES.standard;
+    return {
+      workflowProfile: "standard",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
       mergePhase1And2: true,
       mergePhase8And9: true,
       reviewerPhases: codeOnlyReviewerPhases,
@@ -24766,7 +24941,11 @@ function getFastTrackPhasePlan(params) {
   }
   const isMassiveEnterprise = params.config.mode === "balanced" && params.activeAgentsCount >= 9 && /enterprise|distributed|microservices/i.test(params.projectType);
   if (isMassiveEnterprise) {
+    const info2 = WORKFLOW_PROFILES.enterprise;
     return {
+      workflowProfile: "enterprise",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
       mergePhase1And2: false,
       mergePhase8And9: true,
       reviewerPhases: fullReviewerPhases,
@@ -24774,7 +24953,11 @@ function getFastTrackPhasePlan(params) {
     };
   }
   const isSmallProject = params.activeAgentsCount <= 6;
+  const info = WORKFLOW_PROFILES.standard;
   return {
+    workflowProfile: "standard",
+    activePhases: [...info.activePhases],
+    skippedPhases: [...info.skippedPhases],
     mergePhase1And2: true,
     mergePhase8And9: true,
     reviewerPhases: isSmallProject ? codeOnlyReviewerPhases : fullReviewerPhases,
@@ -25210,17 +25393,36 @@ var OrchestratorService = class {
   initProject(input) {
     const store = new WorkspaceStore(input.workspacePath);
     const now = (/* @__PURE__ */ new Date()).toISOString();
+    const tokConfig = this.preferences.loadTokenOptimization();
+    const classification = classifyProjectWorkflowProfile({
+      name: input.name,
+      idea: input.idea,
+      projectType: input.projectType,
+      explicitProfile: input.workflowProfile,
+      defaultPreference: tokConfig.defaultWorkflowProfile,
+      tokenMode: tokConfig.mode
+    });
+    const profileInfo = WORKFLOW_PROFILES[classification.workflowProfile];
+    const skippedSet = new Set(profileInfo.skippedPhases);
+    const initialPhase = profileInfo.activePhases[0] ?? 1;
     const phaseStatus = {};
     for (const p of LIFECYCLE_PHASES) {
-      phaseStatus[String(p.number)] = p.number === 1 ? "in_progress" : "pending";
+      if (skippedSet.has(p.number)) {
+        phaseStatus[String(p.number)] = "skipped";
+      } else if (p.number === initialPhase) {
+        phaseStatus[String(p.number)] = "in_progress";
+      } else {
+        phaseStatus[String(p.number)] = "pending";
+      }
     }
     const project = {
       projectId: `proj-${Date.now()}-${crypto7.randomBytes(3).toString("hex")}`,
       name: input.name,
       idea: input.idea,
       projectType: input.projectType,
+      workflowProfile: classification.workflowProfile,
       workspacePath: store.workspacePath,
-      currentPhase: 1,
+      currentPhase: initialPhase,
       phaseStatus,
       status: "active",
       rolloverMode: input.rolloverMode ?? "pause_and_prompt",
@@ -25232,10 +25434,58 @@ var OrchestratorService = class {
     store.appendAudit({
       category: "lifecycle",
       agentId: "crew-atlas",
-      summary: `Initialized project "${project.name}" (${project.projectType})`,
-      details: { projectId: project.projectId, workspacePath: project.workspacePath }
+      summary: `Initialized project "${project.name}" (${project.projectType}) \u2014 ${profileInfo.shortBadge} [P${profileInfo.activePhases.join(", P")}]`,
+      details: {
+        projectId: project.projectId,
+        workspacePath: project.workspacePath,
+        workflowProfile: classification.workflowProfile,
+        classificationSource: classification.source,
+        classificationReason: classification.reason
+      }
     });
     this.globalIndex.upsertProject(project);
+    return project;
+  }
+  setWorkflowProfile(input) {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error("Project not initialized in workspace.");
+    const prevProfile = project.workflowProfile ?? "standard";
+    const profileInfo = WORKFLOW_PROFILES[input.workflowProfile];
+    const skippedSet = new Set(profileInfo.skippedPhases);
+    for (const p of LIFECYCLE_PHASES) {
+      const key = String(p.number);
+      const current = project.phaseStatus[key];
+      if (current === "completed") continue;
+      if (skippedSet.has(p.number)) {
+        project.phaseStatus[key] = "skipped";
+      } else if (current === "skipped") {
+        project.phaseStatus[key] = "pending";
+      }
+    }
+    if (project.phaseStatus[String(project.currentPhase)] === "skipped") {
+      const nextActive = profileInfo.activePhases.find(
+        (pNum) => project.phaseStatus[String(pNum)] !== "completed"
+      ) ?? profileInfo.activePhases[profileInfo.activePhases.length - 1] ?? 6;
+      project.currentPhase = nextActive;
+      if (project.phaseStatus[String(nextActive)] !== "completed") {
+        project.phaseStatus[String(nextActive)] = "in_progress";
+      }
+    }
+    project.workflowProfile = input.workflowProfile;
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendAudit({
+      category: "lifecycle",
+      agentId: "crew-atlas",
+      summary: `Switched workflow profile: ${prevProfile} -> ${input.workflowProfile} (${profileInfo.shortBadge})`,
+      details: {
+        previousProfile: prevProfile,
+        workflowProfile: input.workflowProfile,
+        activePhases: profileInfo.activePhases,
+        currentPhase: project.currentPhase
+      }
+    });
     return project;
   }
   selectTeam(input) {
@@ -25306,7 +25556,8 @@ var OrchestratorService = class {
       const fastTrack = getFastTrackPhasePlan({
         projectType: project.projectType,
         activeAgentsCount,
-        config: this.getTokenOptimizationConfig()
+        config: this.getTokenOptimizationConfig(),
+        workflowProfile: project.workflowProfile
       });
       const requiredReviewerPhases = new Set(fastTrack.reviewerPhases);
       for (let pNum = project.currentPhase; pNum < input.phase; pNum++) {
@@ -25737,7 +25988,8 @@ var OrchestratorService = class {
     const fastTrack = getFastTrackPhasePlan({
       projectType: project?.projectType ?? "fullstack-web",
       activeAgentsCount,
-      config: config2
+      config: config2,
+      workflowProfile: project?.workflowProfile
     });
     return { config: config2, savings, fastTrack };
   }
@@ -26128,7 +26380,7 @@ var service = new OrchestratorService(dataDir, pluginRoot);
 var server = new McpServer(
   {
     name: "helion-crew",
-    version: "2.3.0"
+    version: "2.4.0"
   },
   {
     capabilities: {
@@ -26210,20 +26462,44 @@ server.registerTool(
   "crew_init_project",
   {
     title: "Initialize Crew Project",
-    description: "Initialize a new AI Dev Crew project in a workspace and register all 24 agents.",
+    description: "Initialize a new Helion Crew project in a workspace, auto-sizing its workflow tier (micro=2 stages, small=3 stages, standard=6 stages, enterprise=9 stages) to avoid unnecessary token overhead on small projects.",
     inputSchema: {
       workspacePath: external_exports.string().describe("Absolute workspace directory path"),
       name: external_exports.string().describe("Short project name"),
       idea: external_exports.string().describe("Initial user software idea"),
-      projectType: external_exports.string().describe("e.g. fullstack-web, mobile-app, api-service, cli-tool, library"),
+      projectType: external_exports.string().describe("e.g. fullstack-web, mobile-app, api-service, landing-page, cli-tool, script, bugfix, library"),
+      workflowProfile: WorkflowProfilePreferenceSchema.optional().describe(
+        "Optional workflow size override: auto (default), micro (2 stages), small (3 stages), standard (6 stages), or enterprise (9 stages)."
+      ),
       rolloverMode: ContextRolloverModeSchema.optional()
     }
   },
   async (args) => {
     const project = service.initProject(args);
+    const profileKey = project.workflowProfile ?? "standard";
+    const profileInfo = WORKFLOW_PROFILES[profileKey];
     return jsonResult(
-      `Initialized AI Dev Crew project "${project.name}" (${project.projectId}) in ${project.workspacePath}.`,
-      { project }
+      `Initialized Helion Crew project "${project.name}" (${project.projectId}) in ${project.workspacePath}. Workflow: ${profileInfo.shortBadge} [Active: P${profileInfo.activePhases.join(", P")} | Starting at P${project.currentPhase} | ${profileInfo.estimatedSavingsLabel}].`,
+      { project, workflowProfile: profileInfo }
+    );
+  }
+);
+server.registerTool(
+  "crew_set_workflow_profile",
+  {
+    title: "Set Project Workflow Tier",
+    description: "Upgrade or switch the active project workflow profile mid-project (micro=2 stages, small=3 stages, standard=6 stages, enterprise=9 stages) while preserving completed phases and tasks.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      workflowProfile: WorkflowProfileSchema.describe("Target workflow tier: micro, small, standard, or enterprise")
+    }
+  },
+  async (args) => {
+    const project = service.setWorkflowProfile(args);
+    const info = WORKFLOW_PROFILES[args.workflowProfile];
+    return jsonResult(
+      `Switched "${project.name}" to ${info.shortBadge} [Active: P${info.activePhases.join(", P")} | Current: P${project.currentPhase}].`,
+      { workflowProfile: args.workflowProfile, currentPhase: project.currentPhase, phaseStatus: project.phaseStatus }
     );
   }
 );
@@ -26955,11 +27231,12 @@ server.registerTool(
   "crew_set_token_settings",
   {
     title: "Configure Token Efficiency & Model Routing",
-    description: "Update Token Efficiency Mode (economy, balanced, max_quality) or toggle Per-Task Dynamic Model Routing (task_adaptive = Gemini 4 Hydrogen for routine + Neon/Carbon/Claude 5.5 for complex; user_selected = 100% locked to user selected model).",
+    description: "Update Token Efficiency Mode (economy, balanced, max_quality), Default Workflow Sizing (auto, micro, small, standard, enterprise), or toggle Per-Task Dynamic Model Routing.",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
       mode: TokenEfficiencyModeSchema.optional(),
       modelRouting: ModelRoutingPolicySchema.optional(),
+      defaultWorkflowProfile: WorkflowProfilePreferenceSchema.optional(),
       compactSkillBodies: external_exports.boolean().optional(),
       autoPruneProjectSkills: external_exports.boolean().optional(),
       compactMcpResponses: external_exports.boolean().optional(),
@@ -26970,7 +27247,7 @@ server.registerTool(
   async (args) => {
     const res = service.setTokenOptimizationSettings(args);
     return modelResult(
-      `Updated Token Settings -> mode=${res.config.mode}, modelRouting=${res.config.modelRouting}, activeSkills=${res.savings.activeSkillsCount}/${res.savings.totalSkillsCount}.`,
+      `Updated Token Settings -> mode=${res.config.mode}, modelRouting=${res.config.modelRouting}, defaultWorkflow=${res.config.defaultWorkflowProfile}, activeSkills=${res.savings.activeSkillsCount}/${res.savings.totalSkillsCount}.`,
       res
     );
   }
@@ -27250,11 +27527,12 @@ server.registerTool(
   "crew_ui_set_token_settings",
   {
     title: "UI Set Token Optimization Settings",
-    description: "App-only tool to switch Token Efficiency Mode or Per-Task Model Routing preference from the Dashboard.",
+    description: "App-only tool to switch Token Efficiency Mode, Per-Task Model Routing, or Default Workflow Sizing from the Dashboard.",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
       mode: TokenEfficiencyModeSchema.optional(),
       modelRouting: ModelRoutingPolicySchema.optional(),
+      defaultWorkflowProfile: WorkflowProfilePreferenceSchema.optional(),
       compactSkillBodies: external_exports.boolean().optional(),
       autoPruneProjectSkills: external_exports.boolean().optional(),
       compactMcpResponses: external_exports.boolean().optional(),
@@ -27268,6 +27546,28 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return uiResult("Token settings updated", { tokenSettings, snapshot, quotaSummary });
+  }
+);
+server.registerTool(
+  "crew_ui_set_workflow_profile",
+  {
+    title: "UI Set Project Workflow Tier",
+    description: "App-only tool to switch the active project workflow profile (micro, small, standard, enterprise) from the Dashboard.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      workflowProfile: WorkflowProfileSchema
+    },
+    _meta: APP_ONLY
+  },
+  async (args) => {
+    const project = service.setWorkflowProfile(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Workflow switched to ${args.workflowProfile}`, {
+      project,
+      snapshot,
+      quotaSummary
+    });
   }
 );
 server.registerTool(

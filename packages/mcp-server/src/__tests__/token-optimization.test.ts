@@ -7,6 +7,7 @@ import { createTokenOptimizationPreset } from '@ai-dev-crew/shared';
 import {
   buildModelToolResult,
   buildUiToolResult,
+  classifyProjectWorkflowProfile,
   classifyTaskComplexity,
   getFastTrackPhasePlan,
   recommendModelForTask,
@@ -363,4 +364,77 @@ test('getFastTrackPhasePlan scopes crew-security review to Phases 6-7 on economy
     config: maxQuality,
   });
   assert.deepEqual(maxPlan.reviewerPhases, [3, 4, 5, 6, 7, 8]);
+});
+
+test('classifyProjectWorkflowProfile auto-sizes micro, small, standard, and enterprise projects and honors overrides', () => {
+  const microRes = classifyProjectWorkflowProfile({
+    name: 'CsvFix',
+    idea: 'Quick bug fix in CSV parser script for trailing newline',
+    projectType: 'script',
+  });
+  assert.equal(microRes.workflowProfile, 'micro');
+  assert.equal(microRes.source, 'auto_detected');
+
+  const smallRes = classifyProjectWorkflowProfile({
+    name: 'DevPortfolio',
+    idea: 'Clean static landing page portfolio with contact section',
+    projectType: 'landing-page',
+  });
+  assert.equal(smallRes.workflowProfile, 'small');
+  assert.equal(smallRes.source, 'auto_detected');
+
+  const stdRes = classifyProjectWorkflowProfile({
+    name: 'InvoiceSaaS',
+    idea: 'Full-stack SaaS invoice tracker with JWT auth and PostgreSQL',
+    projectType: 'fullstack-web',
+  });
+  assert.equal(stdRes.workflowProfile, 'standard');
+
+  const entRes = classifyProjectWorkflowProfile({
+    name: 'MedCore',
+    idea: 'HIPAA compliant multi-tenant distributed healthcare microservices platform',
+    projectType: 'enterprise-platform',
+  });
+  assert.equal(entRes.workflowProfile, 'enterprise');
+
+  // Explicit override takes priority over auto-detection & global default
+  const explicitRes = classifyProjectWorkflowProfile({
+    name: 'TinyFix',
+    idea: 'Fix typo in button',
+    projectType: 'bugfix',
+    defaultPreference: 'small',
+    explicitProfile: 'enterprise',
+  });
+  assert.equal(explicitRes.workflowProfile, 'enterprise');
+  assert.equal(explicitRes.source, 'explicit');
+
+  // Global Settings default takes priority when explicitProfile is 'auto' or omitted
+  const globalDefaultRes = classifyProjectWorkflowProfile({
+    name: 'InvoiceSaaS',
+    idea: 'Full-stack SaaS app',
+    projectType: 'fullstack-web',
+    defaultPreference: 'small',
+  });
+  assert.equal(globalDefaultRes.workflowProfile, 'small');
+  assert.equal(globalDefaultRes.source, 'global_default');
+
+  // getFastTrackPhasePlan honors explicit workflowProfile tiers
+  const balanced = createTokenOptimizationPreset('balanced');
+  const microPlan = getFastTrackPhasePlan({
+    projectType: 'script',
+    activeAgentsCount: 3,
+    config: balanced,
+    workflowProfile: 'micro',
+  });
+  assert.deepEqual(microPlan.activePhases, [6, 7]);
+  assert.deepEqual(microPlan.reviewerPhases, [7]);
+
+  const smallPlan = getFastTrackPhasePlan({
+    projectType: 'landing-page',
+    activeAgentsCount: 4,
+    config: balanced,
+    workflowProfile: 'small',
+  });
+  assert.deepEqual(smallPlan.activePhases, [2, 6, 7]);
+  assert.deepEqual(smallPlan.reviewerPhases, [7]);
 });

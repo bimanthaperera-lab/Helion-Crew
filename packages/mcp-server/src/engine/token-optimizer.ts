@@ -2,15 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ANTIGRAVITY_MODEL_TIERS,
+  WORKFLOW_PROFILES,
   resolveAgentId,
   type AntigravityModelKey,
   type CrewTask,
   type ImportedSkillRecord,
+  type PhaseNumber,
   type RuntimeModelTier,
   type TaskComplexity,
   type TaskPriority,
   type TokenOptimizationConfig,
   type TokenSavingsSummary,
+  type WorkflowProfile,
+  type WorkflowProfilePreference,
 } from '@ai-dev-crew/shared';
 
 // Measured v2.1.0 baseline per-turn overhead:
@@ -26,6 +30,103 @@ const COMPLEX_TASK_PATTERN =
 
 const TRIVIAL_TASK_PATTERN =
   /\b(readme|changelog|env\.example|gitignore|license|typo|badge|smoke[- ]check|format|lint|status[- ]summary|seed[- ]data|mock[- ]data|fixture|copywriting|placeholder|boilerplate[- ]types)\b/i;
+
+const ENTERPRISE_PROJECT_PATTERN =
+  /\b(enterprise|microservices|distributed|multi[- ]tenant|kubernetes|k8s|hipaa|soc2|pci[- ]dss|compliance|high[- ]availability|multi[- ]region|monorepo|erp|banking|healthcare)\b/i;
+
+const MICRO_PROJECT_PATTERN =
+  /\b(bug[- ]?fix|hotfix|quick[- ]?fix|patch|typo|snippet|one[- ]?off|small[- ]?script|single[- ]?component|config[- ]?tweak|minor[- ]?edit|refactor[- ]?function|fix[- ]?bug|utility[- ]?script)\b/i;
+
+const SMALL_PROJECT_PATTERN =
+  /\b(landing[- ]?page|portfolio|static[- ]?site|brochure|calculator|todo|to-do|counter|timer|pomodoro|weather[- ]?widget|widget|mini[- ]?app|mini[- ]?api|prototype|poc|proof[- ]of[- ]concept|chrome[- ]?extension|browser[- ]?extension|markdown[- ]?preview|simple[- ]?cli|cli[- ]?tool|cli[- ]?utility|small[- ]?app|personal[- ]?blog|resume[- ]?site)\b/i;
+
+const STANDARD_HEAVY_SIGNAL_PATTERN =
+  /\b(full[- ]?stack|saas|auth|authentication|oauth|jwt|rbac|database|postgres|postgresql|mysql|mongodb|prisma|drizzle|supabase|stripe|payment|billing|subscription|checkout|ecommerce|e-commerce|marketplace|dashboard|admin[- ]?panel|realtime|websocket|mobile[- ]?app|react[- ]?native|flutter|expo|graphql|rest[- ]?api|backend[- ]?api|api[- ]?service)\b/i;
+
+export interface WorkflowClassificationResult {
+  workflowProfile: WorkflowProfile;
+  source: 'explicit' | 'global_default' | 'auto_detected';
+  reason: string;
+}
+
+export function classifyProjectWorkflowProfile(params: {
+  name: string;
+  idea: string;
+  projectType: string;
+  explicitProfile?: WorkflowProfilePreference;
+  defaultPreference?: WorkflowProfilePreference;
+  tokenMode?: TokenOptimizationConfig['mode'];
+}): WorkflowClassificationResult {
+  if (params.explicitProfile && params.explicitProfile !== 'auto') {
+    const info = WORKFLOW_PROFILES[params.explicitProfile];
+    return {
+      workflowProfile: params.explicitProfile,
+      source: 'explicit',
+      reason: `Explicitly selected ${info.label} (${info.shortBadge}).`,
+    };
+  }
+
+  if (params.defaultPreference && params.defaultPreference !== 'auto') {
+    const info = WORKFLOW_PROFILES[params.defaultPreference];
+    return {
+      workflowProfile: params.defaultPreference,
+      source: 'global_default',
+      reason: `Applied Settings default workflow profile: ${info.label} (${info.shortBadge}).`,
+    };
+  }
+
+  if (params.tokenMode === 'max_quality') {
+    return {
+      workflowProfile: 'enterprise',
+      source: 'global_default',
+      reason: 'Max Quality mode defaults to Full 9-Phase Enterprise workflow.',
+    };
+  }
+
+  const combined = `${params.name} ${params.idea} ${params.projectType}`;
+  const normalizedType = params.projectType.trim().toLowerCase();
+
+  if (ENTERPRISE_PROJECT_PATTERN.test(combined)) {
+    return {
+      workflowProfile: 'enterprise',
+      source: 'auto_detected',
+      reason: 'Detected enterprise/distributed/regulated scope signals -> Full 9-Phase workflow.',
+    };
+  }
+
+  const hasHeavySignals = STANDARD_HEAVY_SIGNAL_PATTERN.test(combined);
+
+  if (
+    (!hasHeavySignals && MICRO_PROJECT_PATTERN.test(combined)) ||
+    /^(script|hotfix|bugfix|utility|patch)$/.test(normalizedType)
+  ) {
+    return {
+      workflowProfile: 'micro',
+      source: 'auto_detected',
+      reason: 'Detected quick fix/script/single-component scope -> Express 2-stage workflow (P6 -> P7).',
+    };
+  }
+
+  if (
+    (!hasHeavySignals && SMALL_PROJECT_PATTERN.test(combined)) ||
+    /^(static-site|landing-page|widget|chrome-extension|prototype|portfolio)$/.test(normalizedType) ||
+    (!hasHeavySignals &&
+      /^(cli-tool|cli|library)$/.test(normalizedType) &&
+      params.idea.trim().length <= 160)
+  ) {
+    return {
+      workflowProfile: 'small',
+      source: 'auto_detected',
+      reason: 'Detected compact single-module/landing/CLI scope -> Lean 3-stage workflow (P2 -> P6 -> P7).',
+    };
+  }
+
+  return {
+    workflowProfile: 'standard',
+    source: 'auto_detected',
+    reason: 'Detected multi-module/full-stack/API scope -> Standard 6-stage workflow (P5 folded into P3, P1+2 & P8+9 merged).',
+  };
+}
 
 export interface TaskModelRecommendation {
   complexity: TaskComplexity;
@@ -190,7 +291,11 @@ export function getFastTrackPhasePlan(params: {
   projectType: string;
   activeAgentsCount: number;
   config: TokenOptimizationConfig;
+  workflowProfile?: WorkflowProfile;
 }): {
+  workflowProfile: WorkflowProfile;
+  activePhases: PhaseNumber[];
+  skippedPhases: PhaseNumber[];
   mergePhase1And2: boolean;
   mergePhase8And9: boolean;
   reviewerPhases: number[];
@@ -199,8 +304,44 @@ export function getFastTrackPhasePlan(params: {
   const fullReviewerPhases = [3, 4, 5, 6, 7, 8];
   const codeOnlyReviewerPhases = [6, 7];
 
-  if (!params.config.mergeLightweightPhases || params.config.mode === 'max_quality') {
+  if (params.workflowProfile === 'micro') {
+    const info = WORKFLOW_PROFILES.micro;
     return {
+      workflowProfile: 'micro',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: [...info.defaultReviewerPhases],
+      summary:
+        'Express workflow (micro — 2 stages: P6 Build -> P7 Verify/Review); skips P1–P5 & P8–P9 (~75–85% token savings).',
+    };
+  }
+
+  if (params.workflowProfile === 'small') {
+    const info = WORKFLOW_PROFILES.small;
+    return {
+      workflowProfile: 'small',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: [...info.defaultReviewerPhases],
+      summary:
+        'Lean workflow (small — 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); skips P1, P3–P5 & P8–P9 (~55–70% token savings).',
+    };
+  }
+
+  if (
+    params.workflowProfile === 'enterprise' ||
+    !params.config.mergeLightweightPhases ||
+    params.config.mode === 'max_quality'
+  ) {
+    const info = WORKFLOW_PROFILES.enterprise;
+    return {
+      workflowProfile: 'enterprise',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
       mergePhase1And2: false,
       mergePhase8And9: false,
       reviewerPhases: fullReviewerPhases,
@@ -209,8 +350,26 @@ export function getFastTrackPhasePlan(params: {
     };
   }
 
-  if (params.config.mode === 'economy') {
+  if (params.workflowProfile === 'standard') {
+    const info = WORKFLOW_PROFILES.standard;
     return {
+      workflowProfile: 'standard',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
+      mergePhase1And2: true,
+      mergePhase8And9: true,
+      reviewerPhases: codeOnlyReviewerPhases,
+      summary:
+        'Standard workflow (6 stages: P1+2 merged -> P3 Arch+DAG -> optional P4 UI -> P6 Build -> P7 QA/Security -> P8+9 merged); crew-security gates P6–P7.',
+    };
+  }
+
+  if (params.config.mode === 'economy') {
+    const info = WORKFLOW_PROFILES.standard;
+    return {
+      workflowProfile: 'standard',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
       mergePhase1And2: true,
       mergePhase8And9: true,
       reviewerPhases: codeOnlyReviewerPhases,
@@ -225,7 +384,11 @@ export function getFastTrackPhasePlan(params: {
     /enterprise|distributed|microservices/i.test(params.projectType);
 
   if (isMassiveEnterprise) {
+    const info = WORKFLOW_PROFILES.enterprise;
     return {
+      workflowProfile: 'enterprise',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
       mergePhase1And2: false,
       mergePhase8And9: true,
       reviewerPhases: fullReviewerPhases,
@@ -235,7 +398,11 @@ export function getFastTrackPhasePlan(params: {
   }
 
   const isSmallProject = params.activeAgentsCount <= 6;
+  const info = WORKFLOW_PROFILES.standard;
   return {
+    workflowProfile: 'standard',
+    activePhases: [...info.activePhases],
+    skippedPhases: [...info.skippedPhases],
     mergePhase1And2: true,
     mergePhase8And9: true,
     reviewerPhases: isSmallProject ? codeOnlyReviewerPhases : fullReviewerPhases,
