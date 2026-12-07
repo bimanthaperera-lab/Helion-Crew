@@ -85,6 +85,19 @@ function toFileUri(workspacePath: string, relativePath: string): string {
   return normalized.startsWith('/') ? `file://${normalized}` : `file:///${normalized}`;
 }
 
+function formatTokenCount(tokens: number): string {
+  if (tokens <= 0) return '0';
+  if (tokens >= 1_000_000) {
+    const val = tokens / 1_000_000;
+    return Number.isInteger(val) ? `${val}M` : `${val.toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    const val = tokens / 1_000;
+    return val >= 100 || Number.isInteger(val) ? `${Math.round(val)}k` : `${val.toFixed(1)}k`;
+  }
+  return String(tokens);
+}
+
 export const AppRoot: React.FC = () => {
   const appRef = useRef<App | null>(null);
   const inFlightRef = useRef(false);
@@ -791,6 +804,67 @@ export const AppRoot: React.FC = () => {
     }
   };
 
+  const handleCompactAgentContext = async (agentId: string) => {
+    const app = appRef.current;
+    if (!app) return;
+    setBusy(true);
+    try {
+      const res = await app.callServerTool({
+        name: 'crew_ui_compact_agent_context',
+        arguments: { workspacePath: selectedWorkspace || undefined, agentId },
+      });
+      const body = res.structuredContent as
+        | {
+            outcome?: {
+              agentName: string;
+              isCoordinator: boolean;
+              previousTokens: number;
+              compactedTokens: number;
+              checkpointId: string | null;
+            };
+            snapshot?: DashboardPayload;
+            quotaSummary?: QuotaSummaryPayload;
+          }
+        | undefined;
+      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+
+      const out = body?.outcome;
+      if (out?.isCoordinator) {
+        if (canMessage) {
+          await app.sendMessage({
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `[Crew Dashboard] Saved compaction checkpoint ${out.checkpointId ?? ''} & compact handoff brief for Atlas. Ready to run /compact or resume in a fresh chat.`,
+              },
+            ],
+          });
+        }
+        pushNotification({
+          tone: 'info',
+          title: `Atlas handoff compacted (${out.checkpointId ?? 'saved'})`,
+          message: `Brief shrunk to ~${formatTokenCount(out.compactedTokens)} tok. Run /compact in chat (or open a new chat) to compact Atlas's live conversation.`,
+          durationMs: 6500,
+        });
+      } else {
+        pushNotification({
+          tone: 'success',
+          title: `${out?.agentName ?? agentId} context compacted`,
+          message: `~${formatTokenCount(out?.previousTokens ?? 0)} -> ~${formatTokenCount(out?.compactedTokens ?? 0)} tok. Saved compact brief & cleared session so next run starts fresh.`,
+        });
+      }
+    } catch (err) {
+      pushNotification({
+        tone: 'error',
+        title: 'Context compact failed',
+        message: String(err),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleOpenFile = async (relativePath: string) => {
     const app = appRef.current;
     const ws = data?.project?.workspacePath;
@@ -1288,7 +1362,7 @@ export const AppRoot: React.FC = () => {
           <IconFolderKanban size={14} />
           <span>Project Usage</span>
           <span className="tab-count">
-            {data?.projectUsage?.length ?? data?.projectsIndex.length ?? 0}
+            {activeAgentsCount}
           </span>
         </button>
         <button
@@ -1399,9 +1473,29 @@ export const AppRoot: React.FC = () => {
                     const currentTask = st.currentTaskId
                       ? tasks.find((t) => t.id === st.currentTaskId)
                       : undefined;
+                    const resolvedTierKey =
+                      currentTask?.modelTierKey ??
+                      st.activeModelTierKey ??
+                      (def.isCoordinator || def.id === 'crew-security' || def.id === 'crew-architect'
+                        ? 'user_selected'
+                        : 'hydrogen');
                     const taskModelBadge = currentTask?.modelTierKey
                       ? ANTIGRAVITY_MODEL_TIERS[currentTask.modelTierKey].shortBadge
                       : null;
+                    const usedTokens = st.estimatedTokensUsed ?? 0;
+                    const contextWindowTokens =
+                      st.contextWindowTokens ??
+                      ANTIGRAVITY_MODEL_TIERS[resolvedTierKey].defaultContextWindowTokens;
+                    const ctxPct =
+                      st.estimatedContextPercent ??
+                      (contextWindowTokens > 0
+                        ? Math.min(100, Math.round((usedTokens / contextWindowTokens) * 100))
+                        : 0);
+                    const isTranscriptBacked = st.tokenMetricSource === 'transcript';
+                    const transcriptKb =
+                      st.transcriptBytes && st.transcriptBytes > 0
+                        ? `${(st.transcriptBytes / 1024).toFixed(1)} KB`
+                        : null;
 
                     return (
                       <div
@@ -1430,25 +1524,41 @@ export const AppRoot: React.FC = () => {
                         <div className="agent-task">
                           {st.currentTaskTitle || (st.active ? 'Ready for delegation' : 'Standby (not needed)')}
                         </div>
-                        <div className="meter-track">
+                        <div
+                          className="meter-track"
+                          title={
+                            isTranscriptBacked
+                              ? `Live transcript (${transcriptKb ?? 'JSONL'}): ${usedTokens.toLocaleString()} / ${contextWindowTokens.toLocaleString()} tokens (${ctxPct}%)`
+                              : `Estimated: ~${usedTokens.toLocaleString()} / ${contextWindowTokens.toLocaleString()} tokens (${ctxPct}%) — isolated agent window`
+                          }
+                        >
                           <div
-                            className={`meter-fill ${st.status === 'working' && st.progressPercent > 0 && st.progressPercent < 100 ? 'active-shimmer' : ''}`}
+                            className={`meter-fill ${st.status === 'working' ? 'active-shimmer' : ''}`}
                             style={{
-                              width: `${st.progressPercent}%`,
+                              width: `${usedTokens > 0 ? Math.max(3, ctxPct) : 0}%`,
                               background:
-                                st.status === 'error'
+                                ctxPct >= 82
                                   ? 'var(--danger)'
-                                  : st.status === 'working'
-                                    ? 'var(--success)'
-                                    : 'var(--accent)',
+                                  : ctxPct >= 70
+                                    ? 'var(--warning)'
+                                    : st.status === 'working'
+                                      ? 'var(--success)'
+                                      : 'var(--accent)',
                             }}
                           />
                         </div>
                         <div className="agent-stats">
-                          <span>
-                            Done {st.completedTasks} · Fail {st.failedTasks}
+                          <span className="tabular-num">
+                            {usedTokens > 0
+                              ? `${isTranscriptBacked ? '' : '~'}${formatTokenCount(usedTokens)}`
+                              : '0'}{' '}
+                            / {formatTokenCount(contextWindowTokens)} tok
+                            {isTranscriptBacked ? ' · live' : ''}
                           </span>
-                          <span className="tabular-num">{st.progressPercent}%</span>
+                          <span className="tabular-num">
+                            {ctxPct}% · Done {st.completedTasks}
+                            {st.failedTasks > 0 ? ` · Fail ${st.failedTasks}` : ''}
+                          </span>
                         </div>
                       </div>
                     );
@@ -1555,6 +1665,7 @@ export const AppRoot: React.FC = () => {
             noteMarkdown={data?.agentNotes[selectedAgentId] ?? ''}
             busy={busy}
             onRename={(patch) => void handleRenameAgent(patch)}
+            onCompactContext={(id) => void handleCompactAgentContext(id)}
             onDelete={(id) => void handleDeleteAgent(id)}
             onClose={() => setSelectedAgentId(null)}
           />

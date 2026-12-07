@@ -10,6 +10,7 @@ import {
   classifyProjectWorkflowProfile,
   classifyTaskComplexity,
   getFastTrackPhasePlan,
+  readConversationTranscriptTokens,
   recommendModelForTask,
 } from '../engine/token-optimizer.js';
 import { SkillManager } from '../skills/skill-manager.js';
@@ -437,4 +438,60 @@ test('classifyProjectWorkflowProfile auto-sizes micro, small, standard, and ente
   });
   assert.deepEqual(smallPlan.activePhases, [2, 6, 7]);
   assert.deepEqual(smallPlan.reviewerPhases, [7]);
+});
+
+test('readConversationTranscriptTokens reads live Antigravity transcript_full.jsonl, blocks path traversal, and hydrates AgentState', () => {
+  const tmpBrain = makeTmpDir('helion-brain-');
+  const tmpData = makeTmpDir('helion-tx-data-');
+  const tmpWs = makeTmpDir('helion-tx-ws-');
+
+  try {
+    // Reject path traversal IDs
+    assert.equal(readConversationTranscriptTokens('../outside', tmpBrain), null);
+    assert.equal(readConversationTranscriptTokens('short', tmpBrain), null);
+
+    // Create a real subagent transcript_full.jsonl (~40 KB -> ~10,000 tokens)
+    const convId = 'subagent-conv-123456';
+    const logsDir = path.join(tmpBrain, convId, '.system_generated', 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const payload = 'x'.repeat(40_000);
+    fs.writeFileSync(path.join(logsDir, 'transcript_full.jsonl'), payload, 'utf8');
+
+    const reading = readConversationTranscriptTokens(convId, tmpBrain);
+    assert.ok(reading);
+    assert.equal(reading.bytes, 40_000);
+    assert.equal(reading.estimatedTokens, 10_000);
+
+    // OrchestratorService hydrates crew-api directly from this live transcript
+    const svc = new OrchestratorService(tmpData, null, tmpBrain);
+    svc.initProject({
+      workspacePath: tmpWs,
+      name: 'TranscriptDemo',
+      idea: 'Full-stack SaaS API',
+      projectType: 'fullstack-web',
+    });
+    const { task } = svc.createTask({
+      workspacePath: tmpWs,
+      phase: 6,
+      title: 'Implement REST endpoints',
+      description: 'Add CRUD endpoints',
+      assignedAgent: 'crew-api',
+    });
+    svc.updateTask({
+      workspacePath: tmpWs,
+      taskId: task.id,
+      status: 'completed',
+      conversationId: convId,
+    });
+
+    const snap = svc.getDashboardSnapshot(tmpWs);
+    const apiState = snap.project?.agents['crew-api'];
+    assert.equal(apiState?.tokenMetricSource, 'transcript');
+    assert.equal(apiState?.transcriptBytes, 40_000);
+    assert.equal(apiState?.estimatedTokensUsed, 10_000);
+  } finally {
+    fs.rmSync(tmpBrain, { recursive: true, force: true });
+    fs.rmSync(tmpData, { recursive: true, force: true });
+    fs.rmSync(tmpWs, { recursive: true, force: true });
+  }
 });

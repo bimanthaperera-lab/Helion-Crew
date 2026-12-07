@@ -438,6 +438,26 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
 
       store.saveContextHealth(health);
 
+      // Sync real transcript size onto the matching agent (specialist or Atlas coordinator)
+      if (project && convId && health.transcriptBytes > 0) {
+        const matchedSpecialist = Object.values(project.agents).find(
+          (a) => a.id !== 'crew-atlas' && a.lastConversationId === convId,
+        );
+        const targetAgent = matchedSpecialist ?? project.agents['crew-atlas'];
+        if (targetAgent) {
+          targetAgent.lastConversationId = convId;
+          targetAgent.transcriptBytes = health.transcriptBytes;
+          targetAgent.estimatedTokensUsed = Math.max(1, Math.round(health.transcriptBytes / 4));
+          targetAgent.tokenMetricSource = 'transcript';
+          const winTok = targetAgent.contextWindowTokens ?? 200_000;
+          targetAgent.estimatedContextPercent = Math.min(
+            100,
+            Math.round((targetAgent.estimatedTokensUsed / winTok) * 100),
+          );
+          store.saveProject(project);
+        }
+      }
+
       if (warnings.length > 0) {
         return {
           injectSteps: [

@@ -556,6 +556,30 @@ server.registerTool(
 );
 
 server.registerTool(
+  'crew_compact_agent_context',
+  {
+    title: 'Compact Agent Context Window',
+    description:
+      'Compact an agent context window by writing a concise handoff brief to .ai-dev-crew/notes/<agentId>.md, clearing its previous session ID so its next subagent launch starts with a fresh clean window (and saving a verified checkpoint for Atlas).',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string().describe('Agent ID such as crew-atlas, crew-api, crew-frontend'),
+      note: z.string().optional().describe('Optional operator note to preserve in the compact brief'),
+    },
+  },
+  async (args) => {
+    const outcome = service.compactAgentContext(args);
+    const tail = outcome.isCoordinator
+      ? `Saved checkpoint ${outcome.checkpointId ?? ''} — run /compact in chat (or open a fresh chat) to finish compacting Atlas's live conversation.`
+      : 'Cleared previous subagent session ID so the next delegation starts in a fresh context window.';
+    return jsonResult(
+      `Compacted ${outcome.agentName} context (~${outcome.previousTokens.toLocaleString()} -> ~${outcome.compactedTokens.toLocaleString()} tok). ${tail}`,
+      outcome,
+    );
+  },
+);
+
+server.registerTool(
   'crew_create_checkpoint',
   {
     title: 'Create Verified Progress Checkpoint',
@@ -1472,6 +1496,31 @@ server.registerTool(
     const snapshot = service.getDashboardSnapshot(args.workspacePath);
     const quotaSummary = service.getQuotaStatus();
     return uiResult('Agent updated', { agent, snapshot, quotaSummary });
+  },
+);
+
+server.registerTool(
+  'crew_ui_compact_agent_context',
+  {
+    title: 'UI Compact Agent Context Window',
+    description:
+      'App-only tool invoked when the user clicks Compact Context in the Agent Detail Drawer.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      agentId: z.string(),
+      note: z.string().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (args) => {
+    const outcome = service.compactAgentContext(args);
+    const snapshot = service.getDashboardSnapshot(args.workspacePath);
+    const quotaSummary = service.getQuotaStatus();
+    return uiResult(`Compacted ${outcome.agentName} context`, {
+      outcome,
+      snapshot,
+      quotaSummary,
+    });
   },
 );
 

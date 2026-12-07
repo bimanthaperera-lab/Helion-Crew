@@ -4192,6 +4192,7 @@ var AgentRuntimeStatusSchema = external_exports.enum([
   "blocked",
   "error"
 ]);
+var TokenMetricSourceSchema = external_exports.enum(["transcript", "estimated"]);
 var AgentStateSchema = external_exports.object({
   id: external_exports.string(),
   active: external_exports.boolean(),
@@ -4203,6 +4204,12 @@ var AgentStateSchema = external_exports.object({
   failedTasks: external_exports.number().int().min(0),
   lastConversationId: external_exports.string().nullable(),
   estimatedContextPercent: external_exports.number().min(0).max(100).nullable(),
+  estimatedTokensUsed: external_exports.number().int().min(0).optional(),
+  contextWindowTokens: external_exports.number().int().min(1e3).optional(),
+  activeModelTierKey: external_exports.enum(["hydrogen_lite", "hydrogen", "neon_carbon", "user_selected"]).optional(),
+  tokenMetricSource: TokenMetricSourceSchema.optional(),
+  transcriptBytes: external_exports.number().int().min(0).optional(),
+  compactedAt: external_exports.string().nullable().optional(),
   lastActiveAt: external_exports.string().nullable(),
   lastNoteSummary: external_exports.string().nullable()
 });
@@ -5749,6 +5756,24 @@ Safe resume time: ${quota.safeResumeAfterIso}`
         health.lastNotifiedStepCount = health.stepCount;
       }
       store.saveContextHealth(health);
+      if (project && convId && health.transcriptBytes > 0) {
+        const matchedSpecialist = Object.values(project.agents).find(
+          (a) => a.id !== "crew-atlas" && a.lastConversationId === convId
+        );
+        const targetAgent = matchedSpecialist ?? project.agents["crew-atlas"];
+        if (targetAgent) {
+          targetAgent.lastConversationId = convId;
+          targetAgent.transcriptBytes = health.transcriptBytes;
+          targetAgent.estimatedTokensUsed = Math.max(1, Math.round(health.transcriptBytes / 4));
+          targetAgent.tokenMetricSource = "transcript";
+          const winTok = targetAgent.contextWindowTokens ?? 2e5;
+          targetAgent.estimatedContextPercent = Math.min(
+            100,
+            Math.round(targetAgent.estimatedTokensUsed / winTok * 100)
+          );
+          store.saveProject(project);
+        }
+      }
       if (warnings.length > 0) {
         return {
           injectSteps: [

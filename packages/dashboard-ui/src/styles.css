@@ -1680,6 +1680,17 @@ button.btn-primary:hover:not(:disabled) {
   border-radius: 7px;
 }
 
+.btn-warn-compact {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.btn-warn-compact:hover:not(:disabled) {
+  border-color: var(--warning);
+  filter: brightness(1.08);
+}
+
 /* Floating Push Notifications (Zero Layout Shift) */
 @keyframes pushNotifIn {
   from {

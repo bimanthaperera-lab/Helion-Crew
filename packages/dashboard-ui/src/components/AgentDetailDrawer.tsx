@@ -8,6 +8,7 @@ import {
   type CrewTask,
 } from '@ai-dev-crew/shared';
 import { Pagination } from './Pagination.js';
+import { IconMinimize } from './Icons.js';
 
 interface Props {
   agentDef: AgentDefinition;
@@ -24,6 +25,7 @@ interface Props {
     summary: string;
     customInstructions?: string;
   }) => void;
+  onCompactContext?: (agentId: string) => void;
   onDelete?: (agentId: string) => void;
   onClose: () => void;
 }
@@ -37,6 +39,7 @@ export const AgentDetailDrawer: React.FC<Props> = ({
   noteMarkdown,
   busy,
   onRename,
+  onCompactContext,
   onDelete,
   onClose,
 }) => {
@@ -219,8 +222,59 @@ export const AgentDetailDrawer: React.FC<Props> = ({
             <span className="badge">{agentState.active ? 'Active in Project' : 'Inactive'}</span>
             <span className="badge">Completed: {agentState.completedTasks}</span>
             <span className="badge">Failed: {agentState.failedTasks}</span>
-            {agentState.estimatedContextPercent !== null && (
-              <span className="badge">Est. Context: {agentState.estimatedContextPercent}%</span>
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+              marginBottom: 10,
+              padding: '7px 9px',
+              borderRadius: 8,
+              background: 'var(--bg-primary)',
+              border: '1px solid var(--border-secondary)',
+            }}
+          >
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span className="badge violet">
+                  Tokens:{' '}
+                  {agentState.estimatedTokensUsed && agentState.estimatedTokensUsed > 0
+                    ? `${agentState.tokenMetricSource === 'transcript' ? '' : '~'}${agentState.estimatedTokensUsed.toLocaleString()}`
+                    : '0'}{' '}
+                  / {(agentState.contextWindowTokens ?? 200_000).toLocaleString()} (
+                  {agentState.estimatedContextPercent ?? 0}%)
+                  {agentState.tokenMetricSource === 'transcript'
+                    ? ` · Live Transcript${agentState.transcriptBytes ? ` (${(agentState.transcriptBytes / 1024).toFixed(1)} KB)` : ''}`
+                    : ' · Est.'}
+                </span>
+                {(agentState.estimatedContextPercent ?? 0) >= 50 && (
+                  <span className="badge warning">Compact recommended</span>
+                )}
+              </div>
+              {agentState.compactedAt && (
+                <div className="brand-sub" style={{ marginTop: 4 }}>
+                  Last compacted: {new Date(agentState.compactedAt).toLocaleTimeString()}
+                </div>
+              )}
+            </div>
+            {onCompactContext && (
+              <button
+                type="button"
+                className={`btn-with-icon ${(agentState.estimatedContextPercent ?? 0) >= 50 ? 'btn-warn-compact' : ''}`}
+                disabled={busy}
+                title={
+                  agentDef.isCoordinator
+                    ? 'Save a verified checkpoint & compact handoff brief, then run /compact in chat'
+                    : 'Save compact working brief & clear session ID so next run starts with a fresh context window'
+                }
+                onClick={() => onCompactContext(agentDef.id)}
+              >
+                <IconMinimize size={13} />
+                <span>{agentDef.isCoordinator ? 'Checkpoint for /compact' : 'Reset & Compact'}</span>
+              </button>
             )}
           </div>
           <p style={{ margin: '0 0 8px 0', color: 'var(--text-secondary)' }}>{agentDef.summary}</p>

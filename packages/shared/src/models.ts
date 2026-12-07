@@ -111,6 +111,9 @@ export const AgentRuntimeStatusSchema = z.enum([
 ]);
 export type AgentRuntimeStatus = z.infer<typeof AgentRuntimeStatusSchema>;
 
+export const TokenMetricSourceSchema = z.enum(['transcript', 'estimated']);
+export type TokenMetricSource = z.infer<typeof TokenMetricSourceSchema>;
+
 export const AgentStateSchema = z.object({
   id: z.string(),
   active: z.boolean(),
@@ -122,6 +125,12 @@ export const AgentStateSchema = z.object({
   failedTasks: z.number().int().min(0),
   lastConversationId: z.string().nullable(),
   estimatedContextPercent: z.number().min(0).max(100).nullable(),
+  estimatedTokensUsed: z.number().int().min(0).optional(),
+  contextWindowTokens: z.number().int().min(1000).optional(),
+  activeModelTierKey: z.enum(['hydrogen_lite', 'hydrogen', 'neon_carbon', 'user_selected']).optional(),
+  tokenMetricSource: TokenMetricSourceSchema.optional(),
+  transcriptBytes: z.number().int().min(0).optional(),
+  compactedAt: z.string().nullable().optional(),
   lastActiveAt: z.string().nullable(),
   lastNoteSummary: z.string().nullable(),
 });
@@ -185,6 +194,7 @@ export interface AntigravityModelTierInfo {
   displayLabel: string;
   shortBadge: string;
   family: 'gemini-4' | 'inherit';
+  defaultContextWindowTokens: number;
   description: string;
 }
 
@@ -195,6 +205,7 @@ export const ANTIGRAVITY_MODEL_TIERS: Record<AntigravityModelKey, AntigravityMod
     displayLabel: 'Gemini 4 Hydrogen (Lite)',
     shortBadge: 'Hydrogen Lite',
     family: 'gemini-4',
+    defaultContextWindowTokens: 1_000_000,
     description:
       'Hyper-fast low-cost Gemini 4 Hydrogen worker for trivial checks, config templates, and doc formatting.',
   },
@@ -204,6 +215,7 @@ export const ANTIGRAVITY_MODEL_TIERS: Record<AntigravityModelKey, AntigravityMod
     displayLabel: 'Gemini 4 Hydrogen',
     shortBadge: 'Hydrogen',
     family: 'gemini-4',
+    defaultContextWindowTokens: 1_000_000,
     description:
       'Fast everyday Gemini 4 Hydrogen worker for standard UI/CRUD scaffolding, CSS tokens, unit tests, and DevOps.',
   },
@@ -213,6 +225,7 @@ export const ANTIGRAVITY_MODEL_TIERS: Record<AntigravityModelKey, AntigravityMod
     displayLabel: 'Gemini 4 Neon / Carbon',
     shortBadge: 'Neon / Carbon',
     family: 'gemini-4',
+    defaultContextWindowTokens: 1_000_000,
     description:
       'High-reasoning Gemini 4 Neon / Carbon tier for complex architecture and multi-module engineering.',
   },
@@ -222,6 +235,7 @@ export const ANTIGRAVITY_MODEL_TIERS: Record<AntigravityModelKey, AntigravityMod
     displayLabel: 'User Selected (Neon / Carbon / Claude 5.5)',
     shortBadge: 'User Selected',
     family: 'inherit',
+    defaultContextWindowTokens: 200_000,
     description:
       'Uses the exact model and thinking level selected in Antigravity (Gemini 4 Neon, Carbon, Hydrogen, or Claude Sonnet/Opus 5.5).',
   },
@@ -491,6 +505,11 @@ export interface ProjectAgentUsageItem {
   currentTaskTitle: string | null;
   latestTaskTitle: string | null;
   estimatedContextPercent: number | null;
+  estimatedTokensUsed: number;
+  contextWindowTokens: number;
+  activeModelTierKey: AntigravityModelKey;
+  tokenMetricSource: TokenMetricSource;
+  transcriptBytes: number;
   lastActiveAt: string | null;
 }
 
@@ -510,6 +529,7 @@ export interface ProjectUsageSummary {
   usedAgentsCount: number;
   workingAgentsCount: number;
   totalCatalogAgents: number;
+  totalEstimatedTokensUsed: number;
   updatedAt: string;
   agentUsage: ProjectAgentUsageItem[];
 }

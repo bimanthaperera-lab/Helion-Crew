@@ -519,4 +519,107 @@ describe('OrchestratorService integration', () => {
     assert.equal(upgraded.phaseStatus['8'], 'pending');
     assert.equal(upgraded.phaseStatus['9'], 'pending');
   });
+
+  it('creates a fresh isolated context window per project with per-agent token estimates and zero cross-project leakage', () => {
+    const wsA = path.join(tmpRoot, 'iso-proj-a');
+    const wsB = path.join(tmpRoot, 'iso-proj-b');
+    fs.mkdirSync(wsA, { recursive: true });
+    fs.mkdirSync(wsB, { recursive: true });
+
+    service.initProject({
+      workspacePath: wsA,
+      name: 'ProjectAlpha',
+      idea: 'Full-stack SaaS billing app',
+      projectType: 'fullstack-web',
+    });
+    const tA = service.createTask({
+      workspacePath: wsA,
+      phase: 6,
+      title: 'Build invoice UI card',
+      description: 'Create responsive card component',
+      assignedAgent: 'crew-frontend',
+    });
+    service.updateTask({
+      workspacePath: wsA,
+      taskId: tA.task.id,
+      status: 'completed',
+      resultSummary: 'Built card component with tests.',
+    });
+
+    // Initialize a brand-new Project B in a separate workspace
+    service.initProject({
+      workspacePath: wsB,
+      name: 'ProjectBeta',
+      idea: 'Landing page portfolio',
+      projectType: 'landing-page',
+    });
+
+    const snapA = service.getDashboardSnapshot(wsA);
+    const snapB = service.getDashboardSnapshot(wsB);
+
+    // Project A's crew-frontend should have non-zero estimated tokens & 1M Hydrogen window
+    const feA = snapA.project?.agents['crew-frontend'];
+    assert.ok((feA?.estimatedTokensUsed ?? 0) > 0);
+    assert.equal(feA?.contextWindowTokens, 1_000_000);
+
+    // Project B starts completely fresh: contextHealth 0% and crew-frontend at 0 tokens (zero leakage from Project A)
+    assert.equal(snapB.contextHealth.estimatedPercent, 0);
+    assert.equal(snapB.contextHealth.stepCount, 0);
+    assert.equal(snapB.contextHealth.transcriptBytes, 0);
+    assert.equal(snapB.project?.agents['crew-frontend']?.estimatedTokensUsed, 0);
+    assert.equal(snapB.project?.agents['crew-atlas']?.contextWindowTokens, 200_000);
+  });
+
+  it('compacts an agent context window by writing a compact brief, clearing session ID, and checkpointing Atlas', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'CompactDemo',
+      idea: 'Full-stack SaaS CRM',
+      projectType: 'fullstack-web',
+    });
+    const tFe = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Build contacts table',
+      description: 'Paginated contacts table with filter and export',
+      assignedAgent: 'crew-frontend',
+    });
+    service.updateTask({
+      workspacePath: workspaceDir,
+      taskId: tFe.task.id,
+      status: 'completed',
+      conversationId: 'conv-fe-old-session',
+      resultSummary: 'Implemented ContactsTable with pagination and unit tests.',
+    });
+
+    const beforeFe = service.getDashboardSnapshot(workspaceDir).project?.agents['crew-frontend'];
+    assert.ok((beforeFe?.estimatedTokensUsed ?? 0) > 1000);
+    assert.equal(beforeFe?.lastConversationId, 'conv-fe-old-session');
+
+    // Compact specialist subagent -> shrinks token estimate, clears lastConversationId, persists compact note
+    const feCompact = service.compactAgentContext({
+      workspacePath: workspaceDir,
+      agentId: 'crew-frontend',
+    });
+    assert.equal(feCompact.isCoordinator, false);
+    assert.equal(feCompact.checkpointId, null);
+    assert.ok(feCompact.compactedTokens < feCompact.previousTokens);
+    assert.ok(fs.existsSync(feCompact.notePath));
+
+    const afterFe = service.getDashboardSnapshot(workspaceDir).project?.agents['crew-frontend'];
+    assert.equal(afterFe?.lastConversationId, null);
+    assert.ok(afterFe?.compactedAt);
+    assert.equal(afterFe?.estimatedTokensUsed, feCompact.compactedTokens);
+
+    // Compact Atlas coordinator -> also saves a verified checkpoint & resets contextHealth
+    const atlasCompact = service.compactAgentContext({
+      workspacePath: workspaceDir,
+      agentId: 'crew-atlas',
+    });
+    assert.equal(atlasCompact.isCoordinator, true);
+    assert.ok(atlasCompact.checkpointId && atlasCompact.checkpointId.startsWith('cp-'));
+    const afterSnap = service.getDashboardSnapshot(workspaceDir);
+    assert.equal(afterSnap.contextHealth.stepCount, 0);
+    assert.equal(afterSnap.contextHealth.transcriptBytes, 0);
+  });
 });
