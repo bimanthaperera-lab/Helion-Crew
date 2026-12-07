@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   LIFECYCLE_PHASES,
@@ -14,6 +16,7 @@ import {
   type DashboardSnapshot,
   type DashboardTheme,
   type ModelRoutingPolicy,
+  type NewProjectLaunchResult,
   type PermissionPreferences,
   type PermissionProfile,
   type PhaseReviewRecord,
@@ -176,6 +179,154 @@ export class OrchestratorService {
     });
     this.globalIndex.upsertProject(project);
     return project;
+  }
+
+  getDefaultProjectsRoot(): string {
+    return path.join(os.homedir(), '.gemini', 'antigravity', 'scratch');
+  }
+
+  private slugifyProjectName(name: string): string {
+    const slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+    return slug || `helion-project-${crypto.randomBytes(2).toString('hex')}`;
+  }
+
+  buildProjectKickoffPrompt(project: ProjectConfig): string {
+    const profileInfo = WORKFLOW_PROFILES[project.workflowProfile ?? 'standard'];
+    return [
+      `Start a new Helion Crew project "${project.name}" (${project.projectType}, ${profileInfo.shortBadge} tier).`,
+      `Workspace: ${project.workspacePath}`,
+      `Goal: ${project.idea}`,
+      '',
+      `Load the \`atlas-orchestrator\` skill, open the already-initialized Helion Crew workspace at "${project.workspacePath}" (call \`crew_get_resume_state\` and \`crew_open_dashboard\`), select the leanest needed specialists via \`crew_select_team\`, and begin Phase ${project.currentPhase} following our Adaptive Workflow Tiers, Strict Test-First TDD, and Adversarial Review gates.`,
+    ].join('\n');
+  }
+
+  linkProjectConversation(workspacePath: string, conversationId: string): boolean {
+    const trimmed = conversationId.trim();
+    if (!trimmed) return false;
+    const store = this.getStore(workspacePath);
+    const project = store.getProject();
+    if (!project) return false;
+
+    const now = new Date().toISOString();
+    const health = store.getContextHealth();
+    store.saveContextHealth({
+      ...health,
+      conversationId: trimmed,
+      updatedAt: now,
+    });
+    if (project.agents['crew-atlas']) {
+      project.agents['crew-atlas'].lastConversationId = trimmed;
+      project.agents['crew-atlas'].lastActiveAt = now;
+      store.saveProject(project);
+    }
+    store.appendAudit({
+      category: 'lifecycle',
+      agentId: 'crew-atlas',
+      summary: `Linked fresh conversation (${trimmed.slice(0, 12)}) to project "${project.name}"`,
+      details: { conversationId: trimmed },
+    });
+    return true;
+  }
+
+  async startNewProject(input: {
+    name: string;
+    idea: string;
+    projectType?: string;
+    workflowProfile?: WorkflowProfilePreference;
+    workspacePath?: string;
+    rolloverMode?: ContextRolloverMode;
+    launchViaLanguageServer?: boolean;
+  }): Promise<NewProjectLaunchResult> {
+    const cleanName = input.name.trim();
+    const cleanIdea = input.idea.trim();
+    if (!cleanName) throw new Error('Project name is required.');
+    if (!cleanIdea) throw new Error('Project idea / prompt is required.');
+
+    let resolvedWorkspace: string;
+    if (input.workspacePath && input.workspacePath.trim().length > 0) {
+      resolvedWorkspace = path.resolve(input.workspacePath.trim());
+    } else {
+      const root = this.getDefaultProjectsRoot();
+      const baseSlug = this.slugifyProjectName(cleanName);
+      let candidate = path.join(root, baseSlug);
+      if (new WorkspaceStore(candidate).exists()) {
+        candidate = path.join(root, `${baseSlug}-${crypto.randomBytes(2).toString('hex')}`);
+      }
+      resolvedWorkspace = path.resolve(candidate);
+    }
+
+    fs.mkdirSync(resolvedWorkspace, { recursive: true });
+
+    const project = this.initProject({
+      workspacePath: resolvedWorkspace,
+      name: cleanName,
+      idea: cleanIdea,
+      projectType: input.projectType?.trim() || 'fullstack-web',
+      workflowProfile: input.workflowProfile ?? 'auto',
+      rolloverMode: input.rolloverMode,
+    });
+
+    const kickoffPrompt = this.buildProjectKickoffPrompt(project);
+
+    if (input.launchViaLanguageServer) {
+      const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
+      const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+      if (lsAddr && csrfToken) {
+        try {
+          const endpoint = `http://${lsAddr}/product.v1.ConversationService/CreateConversation`;
+          const body: Record<string, unknown> = {
+            title: cleanName,
+            tags: ['helion-crew'],
+            prompt: [{ text: kickoffPrompt }],
+          };
+          const projectIdEnv = process.env.ANTIGRAVITY_PROJECT_ID?.trim();
+          if (projectIdEnv) {
+            body.projectId = projectIdEnv;
+          }
+          const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Connect-Protocol-Version': '1',
+              'x-antigravity-csrf-token': csrfToken,
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(6000),
+          });
+          if (resp.ok) {
+            const parsed = (await resp.json()) as { conversation?: { id?: string } };
+            const convId = parsed?.conversation?.id ?? null;
+            if (convId) {
+              this.linkProjectConversation(project.workspacePath, convId);
+            }
+            return {
+              project,
+              workspacePath: project.workspacePath,
+              kickoffPrompt,
+              launchedVia: 'language_server',
+              conversationId: convId,
+              launchNote: `Started "${project.name}" in a new Antigravity conversation${convId ? ` (${convId.slice(0, 8)})` : ''}.`,
+            };
+          }
+        } catch {
+          // Fall through cleanly to manual kickoff prompt handoff
+        }
+      }
+    }
+
+    return {
+      project,
+      workspacePath: project.workspacePath,
+      kickoffPrompt,
+      launchedVia: 'manual',
+      conversationId: null,
+      launchNote: `Workspace initialized at ${project.workspacePath}. Ready to launch in a new conversation.`,
+    };
   }
 
   setWorkflowProfile(input: {
@@ -1497,6 +1648,7 @@ export class OrchestratorService {
         tokenSavings,
         dashboardTheme,
         agentCatalog,
+        defaultProjectsRoot: this.getDefaultProjectsRoot(),
       };
     }
 
@@ -1567,6 +1719,7 @@ export class OrchestratorService {
       tokenSavings,
       dashboardTheme,
       agentCatalog,
+      defaultProjectsRoot: this.getDefaultProjectsRoot(),
     };
   }
 }

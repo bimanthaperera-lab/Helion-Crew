@@ -4,6 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { OrchestratorService } from '../tools/orchestrator-service.js';
+import {
+  buildFolderPickerSpec,
+  resolveInitialPickerDirectory,
+} from '../engine/folder-picker.js';
 
 describe('OrchestratorService integration', () => {
   let tmpRoot: string;
@@ -621,5 +625,64 @@ describe('OrchestratorService integration', () => {
     const afterSnap = service.getDashboardSnapshot(workspaceDir);
     assert.equal(afterSnap.contextHealth.stepCount, 0);
     assert.equal(afterSnap.contextHealth.transcriptBytes, 0);
+  });
+
+  it('starts a new project workspace cleanly, builds Atlas kickoff prompt, and links a fresh conversation', async () => {
+    const freshWs = path.join(tmpRoot, 'new-launcher-project');
+    assert.equal(fs.existsSync(freshWs), false);
+
+    const launch = await service.startNewProject({
+      name: 'InvoiceFlow',
+      idea: 'Build a lightweight freelance invoice tracker with SQLite',
+      projectType: 'fullstack-web',
+      workflowProfile: 'small',
+      workspacePath: freshWs,
+      launchViaLanguageServer: false,
+    });
+
+    assert.equal(fs.existsSync(freshWs), true);
+    assert.equal(launch.project.name, 'InvoiceFlow');
+    assert.equal(launch.project.workflowProfile, 'small');
+    assert.equal(launch.launchedVia, 'manual');
+    assert.ok(launch.kickoffPrompt.includes('InvoiceFlow'));
+    assert.ok(launch.kickoffPrompt.includes(path.resolve(freshWs)));
+    assert.ok(launch.kickoffPrompt.includes('atlas-orchestrator'));
+
+    const linked = service.linkProjectConversation(launch.workspacePath, 'conv-new-fresh-999');
+    assert.equal(linked, true);
+
+    const snap = service.getDashboardSnapshot(launch.workspacePath);
+    assert.equal(snap.contextHealth.conversationId, 'conv-new-fresh-999');
+    assert.equal(snap.contextHealth.estimatedPercent, 0);
+    assert.equal(snap.project?.agents['crew-atlas']?.lastConversationId, 'conv-new-fresh-999');
+    assert.ok(snap.defaultProjectsRoot && snap.defaultProjectsRoot.length > 0);
+
+    await assert.rejects(
+      () => service.startNewProject({ name: '   ', idea: 'Missing name' }),
+      /Project name is required/,
+    );
+  });
+
+  it('builds safe OS-native folder picker commands without shell interpolation', () => {
+    const existing = resolveInitialPickerDirectory(workspaceDir);
+    assert.equal(existing, path.resolve(workspaceDir));
+
+    const missingChild = resolveInitialPickerDirectory(path.join(workspaceDir, 'non-existent-sub'));
+    assert.equal(missingChild, path.resolve(workspaceDir));
+
+    const trickyPath = "C:\\Users\\O'Neil\\$(whoami)";
+    const winSpec = buildFolderPickerSpec('win32', trickyPath, 'Pick "Folder"');
+    assert.equal(winSpec.command, 'powershell.exe');
+    assert.equal(winSpec.env?.HELION_PICKER_INIT_DIR, trickyPath);
+    assert.equal(winSpec.env?.HELION_PICKER_TITLE, 'Pick "Folder"');
+    assert.equal(winSpec.args.join(' ').includes('$(whoami)'), false);
+
+    const macSpec = buildFolderPickerSpec('darwin', '/tmp/test', 'Pick Folder');
+    assert.equal(macSpec.command, 'osascript');
+    assert.equal(macSpec.args[2], '/tmp/test');
+
+    const linuxSpec = buildFolderPickerSpec('linux', '/tmp/test', 'Pick Folder');
+    assert.equal(linuxSpec.command, 'zenity');
+    assert.ok(linuxSpec.args.includes('--directory'));
   });
 });
