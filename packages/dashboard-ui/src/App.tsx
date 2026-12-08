@@ -1909,6 +1909,7 @@ export const AppRoot: React.FC = () => {
         return (
           <AgentDetailDrawer
             agentDef={def}
+            agentCatalog={catalog}
             agentState={st}
             tasks={tasks}
             messages={data?.messages ?? []}

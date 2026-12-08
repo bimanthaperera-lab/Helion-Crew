@@ -62,6 +62,8 @@ fs.rmSync(rootDist, { recursive: true, force: true });
 fs.mkdirSync(rootDist, { recursive: true });
 fs.copyFileSync(serverBundle, path.join(rootDist, 'server.mjs'));
 fs.copyFileSync(hookBundle, path.join(rootDist, 'hook-runner.mjs'));
-fs.copyFileSync(uiBundle, path.join(rootDist, 'dashboard.html'));
+// Normalize CRLF and Vite's Windows \r\r\n script-strip artifact to deterministic LF across OSes
+const normalizedUiHtml = fs.readFileSync(uiBundle, 'utf8').replace(/\r+\n/g, '\n');
+fs.writeFileSync(path.join(rootDist, 'dashboard.html'), normalizedUiHtml, 'utf8');
 
 console.log('Packaged self-contained Marketplace plugin bundle at repository root.');
