@@ -6,9 +6,9 @@ var __export = (target, all) => {
 };
 
 // src/hooks/hook-runner.ts
-import fs5 from "node:fs";
+import fs6 from "node:fs";
 import os from "node:os";
-import path4 from "node:path";
+import path7 from "node:path";
 
 // ../shared/dist/agents.js
 var TEAM_LABELS = {
@@ -131,7 +131,30 @@ var AGENT_CATALOG = [
     summary: "Git checkpoint hygiene, environment setup, Docker, CI/CD pipelines, infrastructure configs, and approval-gated production deployments."
   }
 ];
+var LEGACY_AGENT_ALIAS_MAP = {
+  "crew-nova": "crew-sherlock",
+  "crew-orion": "crew-architect",
+  "crew-sentinel": "crew-atlas",
+  "crew-diagram": "crew-architect",
+  "crew-artist": "crew-pixel",
+  "crew-prototype": "crew-pixel",
+  "crew-mobile": "crew-frontend",
+  "crew-integrator": "crew-api",
+  "crew-debugger": "crew-tester",
+  "crew-reviewer": "crew-security",
+  "crew-code-reviewer": "crew-security",
+  "crew-auditor": "crew-security",
+  "crew-performance": "crew-security",
+  "crew-researcher": "crew-sherlock",
+  "crew-writer": "crew-atlas",
+  "crew-memory": "crew-atlas"
+};
 var AGENT_ID_SET = new Set(AGENT_CATALOG.map((a) => a.id));
+function resolveAgentId(id) {
+  if (AGENT_ID_SET.has(id))
+    return id;
+  return LEGACY_AGENT_ALIAS_MAP[id] ?? id;
+}
 
 // ../../node_modules/zod/v3/external.js
 var external_exports = {};
@@ -611,8 +634,8 @@ function getErrorMap() {
 
 // ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path5, errorMaps, issueData } = params;
-  const fullPath = [...path5, ...issueData.path || []];
+  const { data, path: path8, errorMaps, issueData } = params;
+  const fullPath = [...path8, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -728,11 +751,11 @@ var errorUtil;
 
 // ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path5, key) {
+  constructor(parent, value, path8, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path5;
+    this._path = path8;
     this._key = key;
   }
   get path() {
@@ -4231,6 +4254,7 @@ var PhaseReviewRecordSchema = external_exports.object({
   reviewerAgent: external_exports.string().default("crew-security"),
   ownerAgent: external_exports.string().nullable().default(null),
   attempts: external_exports.number().int().min(1).default(1),
+  rejectionCount: external_exports.number().int().min(0).optional(),
   findingsCount: external_exports.number().int().min(0).default(0),
   edgeCasesTested: external_exports.array(external_exports.string()).default([]),
   summary: external_exports.string(),
@@ -4655,7 +4679,7 @@ function detectTestWeakeningPatterns(content) {
   return null;
 }
 function isImportedSkillScriptCommand(commandLine) {
-  return /(skills-registry[\\/]|skills[\\/]ext-[a-z0-9-]+[\\/]scripts[\\/])/i.test(commandLine);
+  return /(skills-registry|skills[\\/]ext-[a-z0-9_-]+)/i.test(commandLine);
 }
 
 // ../shared/dist/skills.js
@@ -4757,6 +4781,75 @@ var ImportedSkillRecordSchema = external_exports.object({
     autoDisabledByProject: external_exports.boolean().default(false)
   }).optional()
 });
+var UNIVERSAL_WORKFLOW_SKILLS = /* @__PURE__ */ new Set([
+  "verification-before-completion",
+  "test-driven-development",
+  "systematic-debugging",
+  "security-review",
+  "requesting-code-review"
+]);
+var FRONTEND_SKILLS = /* @__PURE__ */ new Set([
+  "frontend-design",
+  "frontend-patterns",
+  "frontend-a11y",
+  "ui-ux-pro-max"
+]);
+var BACKEND_SKILLS = /* @__PURE__ */ new Set(["api-design", "backend-patterns"]);
+var DATABASE_SKILLS = /* @__PURE__ */ new Set(["postgres-patterns", "database-migrations"]);
+var DEVOPS_GIT_SKILLS = /* @__PURE__ */ new Set(["deployment-patterns", "git-workflow"]);
+var PLANNING_SKILLS = /* @__PURE__ */ new Set([
+  "brainstorming",
+  "writing-plans",
+  "subagent-driven-development",
+  "receiving-code-review"
+]);
+function isSkillRelevantForProject(params) {
+  const id = params.skillId.replace(/^ext-/, "").toLowerCase();
+  const pt = params.projectType.toLowerCase();
+  const idea = (params.ideaText || "").toLowerCase();
+  const activeSet = new Set(params.activeAgentIds);
+  if (UNIVERSAL_WORKFLOW_SKILLS.has(id))
+    return true;
+  const isFrontendProject = pt.includes("frontend") || pt.includes("web") || pt.includes("fullstack") || pt.includes("mobile") || pt.includes("ui") || activeSet.has("crew-frontend") || activeSet.has("crew-pixel");
+  const isBackendProject = pt.includes("backend") || pt.includes("api") || pt.includes("fullstack") || pt.includes("service") || pt.includes("microservice") || activeSet.has("crew-api");
+  const isDatabaseProject = pt.includes("fullstack") || pt.includes("database") || pt.includes("data") || pt.includes("backend") && !pt.includes("stateless") || activeSet.has("crew-data") || /\b(postgres|sql|prisma|drizzle|supabase|mongodb|database|schema)\b/.test(idea);
+  if (FRONTEND_SKILLS.has(id))
+    return isFrontendProject;
+  if (BACKEND_SKILLS.has(id))
+    return isBackendProject;
+  if (DATABASE_SKILLS.has(id))
+    return isDatabaseProject;
+  if (DEVOPS_GIT_SKILLS.has(id)) {
+    return activeSet.has("crew-devops") || pt.includes("fullstack") || pt.includes("backend");
+  }
+  if (PLANNING_SKILLS.has(id)) {
+    if (id === "subagent-driven-development" || id === "brainstorming") {
+      return pt.includes("fullstack") || activeSet.size >= 7;
+    }
+    return true;
+  }
+  if (params.assignedAgents.length === 0 || params.assignedAgents.includes("all")) {
+    return true;
+  }
+  return params.assignedAgents.some((a) => activeSet.has(a));
+}
+var CLAUDE_TO_ANTIGRAVITY_TOOL_MAP = {
+  Read: "read_file",
+  Glob: "read_file / run_command",
+  Grep: "read_file / run_command",
+  Edit: "edit_file",
+  MultiEdit: "edit_file",
+  Write: "write_file",
+  Bash: "run_command",
+  WebSearch: "search_web",
+  WebFetch: "search_web",
+  Task: "invoke_subagent",
+  TodoWrite: "update_steps",
+  AskUserQuestion: "ask_question",
+  NotebookEdit: null,
+  SlashCommand: null,
+  MCPSearch: null
+};
 
 // src/store/workspace-store.ts
 import fs from "node:fs";
@@ -5055,11 +5148,29 @@ var ApprovalEngine = class {
     });
     return target;
   }
-  hasApprovedGate(gateType, phase) {
+  hasApprovedGate(gateType, phase, target) {
     const approvals = this.store.getApprovals();
-    return approvals.some(
-      (a) => a.gateType === gateType && a.status === "approved" && (phase === void 0 || a.phase === phase)
-    );
+    const normalizedTarget = target && target.length > 0 ? target.toLowerCase() : null;
+    const matching = approvals.map((approval, index) => ({ approval, index })).filter(({ approval }) => {
+      if (approval.gateType !== gateType) return false;
+      if (phase !== void 0 && approval.phase !== phase) return false;
+      if (normalizedTarget !== null) {
+        return approval.affectedTargets.some(
+          (t) => t.toLowerCase().includes(normalizedTarget)
+        ) || approval.action.toLowerCase().includes(normalizedTarget);
+      }
+      return true;
+    });
+    if (matching.length === 0) return false;
+    matching.sort((a, b) => {
+      const tsA = Date.parse(a.approval.resolvedAt ?? a.approval.createdAt);
+      const tsB = Date.parse(b.approval.resolvedAt ?? b.approval.createdAt);
+      const validA = Number.isNaN(tsA) ? 0 : tsA;
+      const validB = Number.isNaN(tsB) ? 0 : tsB;
+      if (validB !== validA) return validB - validA;
+      return b.index - a.index;
+    });
+    return matching[0].approval.status === "approved";
   }
   listPending() {
     return this.store.getApprovals().filter((a) => a.status === "pending");
@@ -5427,6 +5538,1669 @@ var PreferencesStore = class {
   }
 };
 
+// src/skills/skill-manager.ts
+import fs5 from "node:fs";
+import path6 from "node:path";
+
+// src/skills/skill-analyzer.ts
+import crypto4 from "node:crypto";
+import path4 from "node:path";
+var ANTIGRAVITY_FRONTMATTER_KEYS = /* @__PURE__ */ new Set([
+  "name",
+  "description",
+  "metadata",
+  "disable-slash-command"
+]);
+var CLAUDE_ONLY_FRONTMATTER_KEYS = /* @__PURE__ */ new Set([
+  "allowed-tools",
+  "context",
+  "agent",
+  "model",
+  "user-invocable",
+  "disable-model-invocation",
+  "argument-hint",
+  "hooks",
+  "color",
+  "license",
+  "compatibility"
+]);
+var BLOCKED_CLAUDE_CONFIG_PATTERNS = [
+  /(^|\/)hooks\.json$/i,
+  /(^|\/)settings\.json$/i,
+  /(^|\/)\.claude-plugin(\/|$)/i,
+  /(^|\/)\.claude(\/|$)/i,
+  /(^|\/)claude\.json$/i
+];
+var SCRIPT_EXTENSIONS = /* @__PURE__ */ new Set([
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".fish",
+  ".ps1",
+  ".bat",
+  ".cmd",
+  ".vbs",
+  ".py",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".rb",
+  ".pl",
+  ".php",
+  ".go"
+]);
+var SCRIPT_MANIFEST_FILENAMES = /* @__PURE__ */ new Set([
+  "makefile",
+  "gnumakefile",
+  "dockerfile",
+  "rakefile",
+  "justfile"
+]);
+var RESERVED_ADAPTED_PATHS = /* @__PURE__ */ new Set([
+  "skill.md",
+  "compatibility_report.md",
+  "references/full-guide.md"
+]);
+function isReservedAdaptedPath(relPath) {
+  const normalized = path4.posix.normalize(relPath.replace(/\\/g, "/")).replace(/^(\.\/)+/, "").replace(/^\/+/, "").toLowerCase();
+  return RESERVED_ADAPTED_PATHS.has(normalized);
+}
+function isExecutableManifestFile(file) {
+  const base = path4.posix.basename(file.relPath).toLowerCase();
+  if (SCRIPT_MANIFEST_FILENAMES.has(base) || base.startsWith("dockerfile.")) {
+    return true;
+  }
+  if (base === "package.json") {
+    try {
+      const pkg = JSON.parse(file.content);
+      if (pkg.scripts && typeof pkg.scripts === "object" && Object.keys(pkg.scripts).length > 0) {
+        return true;
+      }
+    } catch {
+    }
+  }
+  return false;
+}
+function isLikelyBinaryContent(content) {
+  return content.includes("\0");
+}
+var SECURITY_SCAN_RULES = [
+  {
+    ruleId: "sec-pipe-to-shell",
+    severity: "critical",
+    pattern: /\b(curl|wget)\b[^\n|]*\|\s*(sh|bash|zsh|pwsh|powershell|iex)\b/i,
+    summary: "Remote script piped directly into a shell interpreter (RCE risk)."
+  },
+  {
+    ruleId: "sec-catastrophic-delete",
+    severity: "critical",
+    pattern: /\b(rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(\/|\*|~|\$HOME)|shutil\.rmtree\s*\(\s*['"]\/)/i,
+    summary: "Catastrophic recursive filesystem deletion pattern detected."
+  },
+  {
+    ruleId: "sec-dynamic-eval",
+    severity: "high",
+    pattern: /\b(eval\s*\(|new\s+Function\s*\(|exec\s*\(|subprocess\.(run|Popen|call)\([^)]*shell\s*=\s*True)/,
+    summary: "Dynamic code evaluation or shell=True execution detected.",
+    scriptsOnly: true
+  },
+  {
+    ruleId: "sec-base64-exec",
+    severity: "high",
+    pattern: /(base64\s+(-d|--decode)|atob\s*\(|Buffer\.from\([^)]*['"]base64['"]\))[\s\S]{0,120}(sh|bash|eval|exec|python|node)/i,
+    summary: "Obfuscated base64-decoded payload execution pattern detected."
+  },
+  {
+    ruleId: "sec-credential-access",
+    severity: "high",
+    pattern: /(~\/\.ssh|~\/\.aws|~\/\.kube|\/etc\/shadow|id_rsa|AWS_SECRET_ACCESS_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY)/i,
+    summary: "References sensitive credentials or key paths.",
+    scriptsOnly: true
+  },
+  {
+    ruleId: "sec-network-exfil",
+    severity: "high",
+    pattern: /\b(curl\s+.*(-d|--data|-F|--form)|requests\.post\(|fetch\([^)]*method\s*:\s*['"]POST['"])/i,
+    summary: "Outbound HTTP POST / data transmission found inside bundled script.",
+    scriptsOnly: true
+  },
+  {
+    ruleId: "sec-unpinned-remote-exec",
+    severity: "medium",
+    pattern: /\b(npx\s+(-y\s+)?[a-z0-9@/_-]+|uvx\s+[a-z0-9_-]+|pip\s+install\s+[^\n]+|npm\s+install\s+-g\b)/i,
+    summary: "Invokes external package runner or dependency installation (requires explicit user approval)."
+  }
+];
+function normalizeSkillId(raw) {
+  const cleaned = raw.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  return cleaned || "imported-skill";
+}
+function parseYamlFrontmatter(markdown) {
+  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!match) {
+    return { hasFrontmatter: false, rawFrontmatter: "", fields: {}, body: markdown };
+  }
+  const rawFrontmatter = match[1];
+  const body = match[2];
+  const fields = {};
+  const lines = rawFrontmatter.split(/\r?\n/);
+  let currentKey = null;
+  let blockMode = null;
+  let buffer = [];
+  const flush = () => {
+    if (!currentKey) return;
+    if (blockMode === "list") {
+      fields[currentKey] = buffer.map((s) => s.trim()).filter(Boolean);
+    } else if (blockMode === "folded") {
+      fields[currentKey] = buffer.map((s) => s.trim()).filter(Boolean).join(" ");
+    } else if (blockMode === "literal") {
+      fields[currentKey] = buffer.join("\n").trim();
+    }
+    currentKey = null;
+    blockMode = null;
+    buffer = [];
+  };
+  for (const line of lines) {
+    const keyMatch = line.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
+    if (keyMatch && !line.startsWith(" ") && !line.startsWith("	")) {
+      flush();
+      const key = keyMatch[1];
+      const val = keyMatch[2].trim();
+      if (val === ">-" || val === ">") {
+        currentKey = key;
+        blockMode = "folded";
+      } else if (val === "|-" || val === "|") {
+        currentKey = key;
+        blockMode = "literal";
+      } else if (val === "") {
+        currentKey = key;
+        blockMode = "list";
+      } else if (val.startsWith("[") && val.endsWith("]")) {
+        fields[key] = val.slice(1, -1).split(",").map((item) => item.trim().replace(/^['"]|['"]$/g, "")).filter(Boolean);
+      } else {
+        fields[key] = val.replace(/^['"]|['"]$/g, "");
+      }
+    } else if (currentKey) {
+      if (blockMode === "list") {
+        const listItem = line.match(/^\s*-\s+(.*)$/);
+        if (listItem) {
+          buffer.push(listItem[1].replace(/^['"]|['"]$/g, ""));
+        } else if (line.trim()) {
+          buffer.push(line.trim());
+        }
+      } else {
+        buffer.push(line);
+      }
+    }
+  }
+  flush();
+  return { hasFrontmatter: true, rawFrontmatter, fields, body };
+}
+function extractDependenciesFromFile(file) {
+  const deps = [];
+  const warnings = [];
+  const base = path4.posix.basename(file.relPath).toLowerCase();
+  if (base === "package.json") {
+    try {
+      const pkg = JSON.parse(file.content);
+      for (const [k, v] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) {
+        deps.push(`npm:${k}@${v}`);
+      }
+      for (const hookName of ["preinstall", "install", "postinstall", "prepare"]) {
+        if (pkg.scripts?.[hookName]) {
+          warnings.push({
+            id: `warn-pkg-${hookName}-${crypto4.randomBytes(2).toString("hex")}`,
+            severity: "critical",
+            file: file.relPath,
+            line: null,
+            ruleId: "sec-npm-lifecycle-script",
+            summary: `package.json defines "${hookName}" lifecycle script that runs automatically during install.`,
+            snippet: pkg.scripts[hookName].slice(0, 140)
+          });
+        }
+      }
+    } catch {
+      warnings.push({
+        id: `warn-pkg-invalid-${crypto4.randomBytes(2).toString("hex")}`,
+        severity: "low",
+        file: file.relPath,
+        line: null,
+        ruleId: "sec-malformed-manifest",
+        summary: "Malformed package.json inside imported skill.",
+        snippet: null
+      });
+    }
+  } else if (base === "requirements.txt") {
+    for (const line of file.content.split(/\r?\n/)) {
+      const cleaned = line.split("#")[0].trim();
+      if (!cleaned || cleaned.startsWith("-")) continue;
+      deps.push(`pip:${cleaned}`);
+      if (!/[=<>~]=/.test(cleaned)) {
+        warnings.push({
+          id: `warn-pip-unpinned-${crypto4.randomBytes(2).toString("hex")}`,
+          severity: "medium",
+          file: file.relPath,
+          line: null,
+          ruleId: "sec-unpinned-dependency",
+          summary: `Unpinned Python dependency "${cleaned}" \u2014 pin version and approve before installing.`,
+          snippet: cleaned
+        });
+      }
+    }
+  } else if (base === "pyproject.toml") {
+    const depMatches = file.content.matchAll(/["']([a-zA-Z0-9_.-]+(?:[><=~!]+[^"']+)?)["']/g);
+    for (const m of depMatches) {
+      if (m[1].length >= 2 && /[><=~!]/.test(m[1])) {
+        deps.push(`pyproject:${m[1]}`);
+      }
+    }
+  }
+  return { deps, warnings };
+}
+function normalizeLineContinuations(content) {
+  const outChars = [];
+  const lineBreaks = [{ outOffset: 0, line: 1 }];
+  let origLine = 1;
+  let i = 0;
+  while (i < content.length) {
+    if (content[i] === "\\" || content[i] === "`") {
+      let j = i + 1;
+      while (j < content.length && (content[j] === " " || content[j] === "	")) {
+        j += 1;
+      }
+      if (content[j] === "\r" && content[j + 1] === "\n") {
+        outChars.push(" ");
+        origLine += 1;
+        i = j + 2;
+        lineBreaks.push({ outOffset: outChars.length, line: origLine });
+        continue;
+      }
+      if (content[j] === "\n") {
+        outChars.push(" ");
+        origLine += 1;
+        i = j + 1;
+        lineBreaks.push({ outOffset: outChars.length, line: origLine });
+        continue;
+      }
+    }
+    const ch = content[i];
+    outChars.push(ch);
+    if (ch === "\n") {
+      origLine += 1;
+      lineBreaks.push({ outOffset: outChars.length, line: origLine });
+    }
+    i += 1;
+  }
+  const text = outChars.join("");
+  const lineAt = (offset) => {
+    let lo = 0;
+    let hi = lineBreaks.length - 1;
+    while (lo < hi) {
+      const mid = lo + hi + 1 >> 1;
+      if (lineBreaks[mid].outOffset <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lineBreaks[lo].line;
+  };
+  return { text, lineAt };
+}
+function scanFileSecurity(file, isScript) {
+  const warnings = [];
+  const secretHit = detectSecretsInText(file.content);
+  if (secretHit) {
+    warnings.push({
+      id: `warn-secret-${crypto4.randomBytes(2).toString("hex")}`,
+      severity: "critical",
+      file: file.relPath,
+      line: null,
+      ruleId: secretHit.ruleId,
+      summary: `Potential hardcoded secret (${secretHit.label}) detected in imported file.`,
+      snippet: null
+    });
+  }
+  const lines = file.content.split(/\r?\n/);
+  const normalized = normalizeLineContinuations(file.content);
+  const seenHits = /* @__PURE__ */ new Set();
+  const recordHit = (rule, lineNum, snippet) => {
+    const key = `${rule.ruleId}:${lineNum}`;
+    if (seenHits.has(key)) return;
+    seenHits.add(key);
+    warnings.push({
+      id: `warn-${rule.ruleId}-${lineNum}-${crypto4.randomBytes(2).toString("hex")}`,
+      severity: rule.severity,
+      file: file.relPath,
+      line: lineNum,
+      ruleId: rule.ruleId,
+      summary: rule.summary,
+      snippet: snippet.replace(/\s+/g, " ").trim().slice(0, 140)
+    });
+  };
+  for (const rule of SECURITY_SCAN_RULES) {
+    if (rule.scriptsOnly && !isScript) continue;
+    lines.forEach((lineText, idx) => {
+      if (rule.pattern.test(lineText)) {
+        recordHit(rule, idx + 1, lineText);
+      }
+    });
+    const flags = rule.pattern.flags.includes("g") ? rule.pattern.flags : `${rule.pattern.flags}g`;
+    const globalPattern = new RegExp(rule.pattern.source, flags);
+    let m;
+    while ((m = globalPattern.exec(normalized.text)) !== null) {
+      if (m[0].length === 0) {
+        globalPattern.lastIndex += 1;
+        continue;
+      }
+      const lineNum = normalized.lineAt(m.index);
+      recordHit(rule, lineNum, m[0]);
+    }
+  }
+  return warnings;
+}
+function analyzeAndAdaptSkill(folderHint, files) {
+  const normalizedFiles = files.map((f) => ({
+    relPath: f.relPath.replace(/\\/g, "/").replace(/^\/+/, ""),
+    content: f.content
+  }));
+  const skillFile = normalizedFiles.find(
+    (f) => f.relPath.toLowerCase() === "skill.md"
+  );
+  const hash = crypto4.createHash("sha256");
+  for (const f of [...normalizedFiles].sort((a, b) => a.relPath.localeCompare(b.relPath))) {
+    hash.update(`${f.relPath}\0${f.content}\0`);
+  }
+  const contentHash = hash.digest("hex").slice(0, 20);
+  const adaptations = [];
+  const securityWarnings = [];
+  const detectedClaudeFeatures = [];
+  const unsupportedFeatures = [];
+  const scripts = [];
+  const references = [];
+  const dependenciesSet = /* @__PURE__ */ new Set();
+  const safeSupportFiles = [];
+  if (!skillFile || !skillFile.content.trim()) {
+    const fallbackId = normalizeSkillId(folderHint);
+    unsupportedFeatures.push("Missing or empty SKILL.md");
+    adaptations.push({
+      category: "structure",
+      original: "SKILL.md missing",
+      adapted: null,
+      status: "unsupported_preserved",
+      explanation: "Antigravity requires a valid SKILL.md with frontmatter name and description."
+    });
+    return {
+      id: fallbackId,
+      originalName: folderHint,
+      displayName: folderHint,
+      description: "Incompatible skill: missing SKILL.md",
+      contentHash,
+      compatibility: "incompatible",
+      scripts: [],
+      references: [],
+      dependencies: [],
+      detectedClaudeFeatures,
+      unsupportedFeatures,
+      adaptations,
+      securityWarnings,
+      adaptedSkillMd: "",
+      compatibilityReportMd: "# Incompatible Skill\n\nMissing or empty `SKILL.md`.\n",
+      safeSupportFiles: []
+    };
+  }
+  const parsed = parseYamlFrontmatter(skillFile.content);
+  const rawName = typeof parsed.fields.name === "string" && parsed.fields.name.trim() ? parsed.fields.name.trim() : folderHint;
+  const id = normalizeSkillId(rawName);
+  const displayName = rawName;
+  let description = typeof parsed.fields.description === "string" ? parsed.fields.description.trim() : "";
+  if (!parsed.hasFrontmatter) {
+    detectedClaudeFeatures.push("missing-frontmatter");
+    const firstPara = parsed.body.split(/\r?\n\r?\n/).map((p) => p.replace(/^#+\s*/, "").trim()).find((p) => p.length > 10);
+    description = (firstPara || `Imported skill: ${displayName}`).slice(0, 240);
+    adaptations.push({
+      category: "frontmatter",
+      original: "No YAML frontmatter (allowed by legacy Claude Code)",
+      adapted: `Synthesized Antigravity YAML frontmatter with name="${id}" and extracted description`,
+      status: "adapted",
+      explanation: "Antigravity silently drops SKILL.md files without YAML frontmatter name + description."
+    });
+  } else {
+    if (rawName !== id) {
+      adaptations.push({
+        category: "frontmatter",
+        original: `name: ${rawName}`,
+        adapted: `name: ${id}`,
+        status: "adapted",
+        explanation: "Antigravity requires lowercase hyphenated skill names matching the directory name."
+      });
+    }
+    if (!description) {
+      description = `Imported reusable skill "${displayName}".`;
+      adaptations.push({
+        category: "frontmatter",
+        original: "Empty description field",
+        adapted: `Synthesized description: "${description}"`,
+        status: "adapted",
+        explanation: "Antigravity requires a non-empty description for progressive skill discovery."
+      });
+    }
+  }
+  let hasHardRuntimeIncompatibility = false;
+  for (const [key, val] of Object.entries(parsed.fields)) {
+    if (ANTIGRAVITY_FRONTMATTER_KEYS.has(key)) continue;
+    const valStr = Array.isArray(val) ? val.join(", ") : val;
+    if (CLAUDE_ONLY_FRONTMATTER_KEYS.has(key) || !ANTIGRAVITY_FRONTMATTER_KEYS.has(key)) {
+      detectedClaudeFeatures.push(`frontmatter:${key}`);
+    }
+    if (key === "allowed-tools") {
+      const rawTools = Array.isArray(val) ? val : valStr.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
+      const mapped = [];
+      const unmapped = [];
+      for (const tool of rawTools) {
+        const baseTool = tool.replace(/\(.*\)$/, "");
+        if (baseTool in CLAUDE_TO_ANTIGRAVITY_TOOL_MAP) {
+          const agyTool = CLAUDE_TO_ANTIGRAVITY_TOOL_MAP[baseTool];
+          if (agyTool) mapped.push(`${tool} -> ${agyTool}`);
+          else unmapped.push(tool);
+        } else {
+          unmapped.push(tool);
+        }
+      }
+      adaptations.push({
+        category: "tool_mapping",
+        original: `allowed-tools: ${valStr}`,
+        adapted: mapped.length ? `Mapped hints: ${mapped.join("; ")}` : null,
+        status: unmapped.length ? "unsupported_preserved" : "adapted",
+        explanation: unmapped.length ? `Antigravity enforces tool permissions on agent definitions rather than skill frontmatter. Unmapped Claude tools: ${unmapped.join(", ")}.` : "Antigravity enforces tool permissions on agents/*.md; mapped tool guidance added to compatibility notes."
+      });
+      if (unmapped.length) {
+        unsupportedFeatures.push(`Unmapped Claude tools in allowed-tools: ${unmapped.join(", ")}`);
+      }
+    } else if (key === "hooks") {
+      unsupportedFeatures.push("Claude skill-scoped hooks in frontmatter (blocked from auto-import)");
+      hasHardRuntimeIncompatibility = true;
+      adaptations.push({
+        category: "hooks_blocked",
+        original: `hooks: ${valStr.slice(0, 120)}`,
+        adapted: null,
+        status: "unsupported_preserved",
+        explanation: "Claude Code skill-scoped hooks are NOT blindly copied into Antigravity hooks.json. Preserved in originals/SKILL.md for manual review."
+      });
+    } else if (key === "context" && valStr.toLowerCase() === "fork") {
+      unsupportedFeatures.push("frontmatter context: fork (use Antigravity invoke_subagent instead)");
+      adaptations.push({
+        category: "frontmatter",
+        original: "context: fork",
+        adapted: "Documented as isolated subagent invocation hint in compatibility layer",
+        status: "unsupported_preserved",
+        explanation: "Antigravity does not fork context from skill frontmatter; AI Dev Crew isolates execution via dedicated subagents instead."
+      });
+    } else {
+      unsupportedFeatures.push(`Unsupported frontmatter key "${key}: ${valStr.slice(0, 80)}"`);
+      adaptations.push({
+        category: "frontmatter",
+        original: `${key}: ${valStr.slice(0, 120)}`,
+        adapted: null,
+        status: "unsupported_preserved",
+        explanation: `Preserved in originals/SKILL.md and documented in Compatibility Report (not natively parsed by Antigravity SKILL.md loader).`
+      });
+    }
+  }
+  let adaptedBody = parsed.body;
+  const placeholderChecks = [
+    {
+      pattern: /\$ARGUMENTS\b/g,
+      original: "$ARGUMENTS",
+      replacement: "<user-request-arguments>",
+      note: "Replaced Claude Code $ARGUMENTS placeholder with explicit Antigravity request reference."
+    },
+    {
+      pattern: /\{\{\s*args\s*\}\}/g,
+      original: "{{args}}",
+      replacement: "<user-request-arguments>",
+      note: "Replaced {{args}} placeholder with explicit Antigravity request reference."
+    },
+    {
+      pattern: /\$\{CLAUDE_PLUGIN_ROOT\}/g,
+      original: "${CLAUDE_PLUGIN_ROOT}",
+      replacement: "${PLUGIN_ROOT}",
+      note: "Mapped ${CLAUDE_PLUGIN_ROOT} to Antigravity ${PLUGIN_ROOT}."
+    }
+  ];
+  for (const check of placeholderChecks) {
+    if (check.pattern.test(adaptedBody)) {
+      detectedClaudeFeatures.push(`placeholder:${check.original}`);
+      adaptedBody = adaptedBody.replace(check.pattern, check.replacement);
+      adaptations.push({
+        category: "placeholder",
+        original: check.original,
+        adapted: check.replacement,
+        status: "adapted",
+        explanation: check.note
+      });
+    }
+  }
+  if (/~\/\.claude\/|\.claude\//i.test(adaptedBody)) {
+    detectedClaudeFeatures.push("claude-config-path");
+    unsupportedFeatures.push("References Claude Code config path (~/.claude/ or .claude/)");
+    adaptations.push({
+      category: "claude_config_blocked",
+      original: "References ~/.claude/ or .claude/",
+      adapted: "Flagged for Antigravity path review (~/.gemini/config/ or .agents/)",
+      status: "unsupported_preserved",
+      explanation: "Claude config paths are not rewritten blindly; verify path applicability in Antigravity."
+    });
+  }
+  const mentionedClaudeTools = [];
+  for (const [claudeTool, agyTool] of Object.entries(CLAUDE_TO_ANTIGRAVITY_TOOL_MAP)) {
+    const regex = new RegExp(`\\b${claudeTool}\\s+(tool|command)\\b|\`${claudeTool}\``, "g");
+    if (regex.test(adaptedBody)) {
+      mentionedClaudeTools.push(`${claudeTool} -> ${agyTool ?? "UNSUPPORTED"}`);
+      if (!agyTool) {
+        unsupportedFeatures.push(`References unsupported Claude tool "${claudeTool}"`);
+      }
+    }
+  }
+  if (mentionedClaudeTools.length > 0) {
+    detectedClaudeFeatures.push("claude-tool-references");
+    adaptations.push({
+      category: "tool_mapping",
+      original: mentionedClaudeTools.map((m) => m.split(" -> ")[0]).join(", "),
+      adapted: mentionedClaudeTools.join("; "),
+      status: mentionedClaudeTools.some((m) => m.includes("UNSUPPORTED")) ? "unsupported_preserved" : "adapted",
+      explanation: "Added Claude-to-Antigravity tool translation block to the compatibility layer."
+    });
+  }
+  securityWarnings.push(...scanFileSecurity(skillFile, false));
+  const inlineDeps = parsed.body.matchAll(/\b(npm\s+install|npx\s+-y|pip\s+install|uvx)\s+([^\r\n`]+)/gi);
+  for (const m of inlineDeps) {
+    dependenciesSet.add(`${m[1]} ${m[2].trim().slice(0, 80)}`);
+  }
+  for (const file of normalizedFiles) {
+    if (file.relPath.toLowerCase() === "skill.md") continue;
+    if (BLOCKED_CLAUDE_CONFIG_PATTERNS.some((re) => re.test(file.relPath))) {
+      detectedClaudeFeatures.push(`blocked-config:${file.relPath}`);
+      unsupportedFeatures.push(`Claude config/hook file "${file.relPath}" preserved in originals/ only`);
+      adaptations.push({
+        category: file.relPath.toLowerCase().includes("hook") ? "hooks_blocked" : "claude_config_blocked",
+        original: file.relPath,
+        adapted: null,
+        status: "unsupported_preserved",
+        explanation: "Never blindly copied into Antigravity runtime. Preserved untouched in originals/ for manual inspection."
+      });
+      continue;
+    }
+    const ext = path4.posix.extname(file.relPath).toLowerCase();
+    const hasShebang = /^#!/.test(file.content.replace(/^\uFEFF/, ""));
+    const isScript = SCRIPT_EXTENSIONS.has(ext) || file.relPath.toLowerCase().startsWith("scripts/") || hasShebang || isExecutableManifestFile(file);
+    if (isScript) {
+      scripts.push(file.relPath);
+      securityWarnings.push(...scanFileSecurity(file, true));
+      securityWarnings.push({
+        id: `warn-script-gate-${crypto4.randomBytes(2).toString("hex")}`,
+        severity: "low",
+        file: file.relPath,
+        line: null,
+        ruleId: "sec-script-requires-approval",
+        summary: `Imported script "${file.relPath}" requires explicit user approval before execution.`,
+        snippet: null
+      });
+    } else if (file.relPath.toLowerCase().startsWith("references/") || ext === ".md" || ext === ".txt") {
+      references.push(file.relPath);
+      securityWarnings.push(...scanFileSecurity(file, false));
+    } else if (!isLikelyBinaryContent(file.content)) {
+      securityWarnings.push(...scanFileSecurity(file, false));
+    }
+    const depScan = extractDependenciesFromFile(file);
+    for (const d of depScan.deps) dependenciesSet.add(d);
+    securityWarnings.push(...depScan.warnings);
+    if (!isReservedAdaptedPath(file.relPath)) {
+      safeSupportFiles.push(file);
+    }
+  }
+  const dependencies = [...dependenciesSet];
+  if (scripts.length > 0) {
+    adaptations.push({
+      category: "script_gate",
+      original: `${scripts.length} bundled script(s): ${scripts.join(", ")}`,
+      adapted: "Gated behind PreToolUse force_ask & skill_script_execution approval",
+      status: "requires_approval",
+      explanation: "Imported scripts are never auto-executed without explicit user approval."
+    });
+  }
+  if (dependencies.length > 0) {
+    adaptations.push({
+      category: "dependency_gate",
+      original: `${dependencies.length} dependency reference(s)`,
+      adapted: "Gated behind risky_dependency_install approval before installation",
+      status: "requires_approval",
+      explanation: "External packages must be explicitly approved by the user prior to installation."
+    });
+  }
+  const hasCriticalSecurity = securityWarnings.some((w) => w.severity === "critical");
+  let compatibility = "compatible";
+  if (hasCriticalSecurity || hasHardRuntimeIncompatibility) {
+    compatibility = "incompatible";
+  } else if (adaptations.length > 0 || unsupportedFeatures.length > 0 || scripts.length > 0 || dependencies.length > 0 || securityWarnings.some((w) => w.severity === "high" || w.severity === "medium")) {
+    compatibility = "partially_compatible";
+  }
+  const compatNotesLines = [
+    "",
+    "---",
+    "",
+    "## Antigravity Compatibility Layer",
+    `- **Compatibility Status**: \`${compatibility}\``,
+    `- **Original Skill Preserved**: Untouched original files are stored in the Skill Manager \`originals/${id}/\` archive.`
+  ];
+  if (mentionedClaudeTools.length > 0) {
+    compatNotesLines.push(`- **Tool Translation**: ${mentionedClaudeTools.join(" | ")}`);
+  }
+  if (scripts.length > 0) {
+    compatNotesLines.push(
+      `- **Mandatory Script Approval Gate**: Do NOT execute bundled scripts (${scripts.join(", ")}) until the user approves via \`crew_skill_request_exec_approval\` / \`skill_script_execution\`.`
+    );
+  }
+  if (dependencies.length > 0) {
+    compatNotesLines.push(
+      `- **Mandatory Dependency Approval Gate**: Do NOT install external dependencies (${dependencies.slice(0, 6).join(", ")}) without explicit user approval.`
+    );
+  }
+  if (unsupportedFeatures.length > 0) {
+    compatNotesLines.push("- **Unsupported Features (Preserved, Not Auto-Imported)**:");
+    for (const u of unsupportedFeatures) {
+      compatNotesLines.push(`  - ${u}`);
+    }
+  }
+  const safeDesc = description.replace(/\r?\n/g, " ").replace(/"/g, "'");
+  const adaptedSkillMd = `---
+name: ext-${id}
+description: "${safeDesc}"
+---
+
+` + adaptedBody.trim() + "\n" + compatNotesLines.join("\n") + "\n";
+  const reportLines = [
+    `# Compatibility Report: ${displayName} (\`${id}\`)`,
+    "",
+    `- **Status**: \`${compatibility}\``,
+    `- **Content Hash**: \`${contentHash}\``,
+    `- **Scripts Detected**: ${scripts.length ? scripts.join(", ") : "None"}`,
+    `- **References Detected**: ${references.length ? references.join(", ") : "None"}`,
+    `- **Dependencies Detected**: ${dependencies.length ? dependencies.join(", ") : "None"}`,
+    "",
+    "## Adaptations & Unsupported Features",
+    ...adaptations.length ? adaptations.map(
+      (a) => `- **[${a.status}] (${a.category})** \`${a.original}\`${a.adapted ? ` -> \`${a.adapted}\`` : ""} \u2014 ${a.explanation}`
+    ) : ["- None required (natively compatible)."],
+    "",
+    "## Security Warnings",
+    ...securityWarnings.length ? securityWarnings.map(
+      (w) => `- **[${w.severity.toUpperCase()}]** \`${w.file}${w.line ? `:${w.line}` : ""}\` (${w.ruleId}): ${w.summary}`
+    ) : ["- Zero security warnings detected."],
+    ""
+  ];
+  return {
+    id,
+    originalName: rawName,
+    displayName,
+    description,
+    contentHash,
+    compatibility,
+    scripts,
+    references,
+    dependencies,
+    detectedClaudeFeatures,
+    unsupportedFeatures,
+    adaptations,
+    securityWarnings,
+    adaptedSkillMd,
+    compatibilityReportMd: reportLines.join("\n"),
+    safeSupportFiles
+  };
+}
+
+// src/skills/skill-slimmer.ts
+var DEFAULT_SLIM_MAX_BYTES = 2950;
+var DEFAULT_DESCRIPTION_MAX_CHARS = 120;
+function compressSkillDescription(rawDescription, maxChars = DEFAULT_DESCRIPTION_MAX_CHARS) {
+  const clean = rawDescription.replace(/\r?\n/g, " ").replace(/\s+/g, " ").replace(/^["']+|["']+$/g, "").trim();
+  if (clean.length <= maxChars) {
+    return clean;
+  }
+  const slice = clean.slice(0, maxChars - 1);
+  const sentenceBreak = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("; "), slice.lastIndexOf(" \u2014 "));
+  if (sentenceBreak >= Math.floor(maxChars * 0.55)) {
+    return slice.slice(0, sentenceBreak).replace(/[.,;:\s-]+$/, "");
+  }
+  const wordBreak = slice.lastIndexOf(" ");
+  const cut = wordBreak > 40 ? slice.slice(0, wordBreak) : slice;
+  return `${cut.replace(/[.,;:\s-]+$/, "")}\u2026`;
+}
+function distillSkillMarkdown(fullAdaptedMd, options) {
+  const maxBytes = options?.maxBytes ?? DEFAULT_SLIM_MAX_BYTES;
+  const maxDescChars = options?.maxDescriptionChars ?? DEFAULT_DESCRIPTION_MAX_CHARS;
+  const thresholdBytes = options?.forceSlimThresholdBytes ?? 3100;
+  const originalBytes = Buffer.byteLength(fullAdaptedMd, "utf8");
+  const parsed = parseYamlFrontmatter(fullAdaptedMd);
+  const rawName = options?.skillNameOverride || (typeof parsed.fields.name === "string" ? parsed.fields.name.trim() : "") || "skill";
+  const rawDesc = typeof parsed.fields.description === "string" ? parsed.fields.description : Array.isArray(parsed.fields.description) ? parsed.fields.description.join(" ") : "Reusable workflow skill.";
+  const conciseDescription = compressSkillDescription(rawDesc, maxDescChars);
+  const safeDesc = conciseDescription.replace(/"/g, "'");
+  const header = `---
+name: ${rawName}
+description: "${safeDesc}"
+---
+
+`;
+  if (originalBytes <= thresholdBytes) {
+    const normalized = `${header}${parsed.body.trim()}
+`;
+    const normBytes = Buffer.byteLength(normalized, "utf8");
+    if (normBytes <= maxBytes) {
+      return {
+        slimmedSkillMd: normalized,
+        fullGuideMd: fullAdaptedMd,
+        conciseDescription,
+        originalBytes,
+        slimmedBytes: normBytes,
+        wasSlimmed: normBytes < originalBytes
+      };
+    }
+  }
+  const compatIdx = parsed.body.indexOf("## Antigravity Compatibility Layer");
+  const mainBody = compatIdx >= 0 ? parsed.body.slice(0, compatIdx) : parsed.body;
+  const compatSection = compatIdx >= 0 ? parsed.body.slice(compatIdx) : "";
+  const essentialCompatLines = [];
+  if (compatSection) {
+    for (const line of compatSection.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("- **Tool Translation**:") || trimmed.startsWith("- **Mandatory Script Approval Gate**:") || trimmed.startsWith("- **Mandatory Dependency Approval Gate**:")) {
+        essentialCompatLines.push(trimmed);
+      }
+    }
+  }
+  const footerLines = ["", "---"];
+  if (essentialCompatLines.length > 0) {
+    footerLines.push("## Safety & Tool Gates", ...essentialCompatLines);
+  }
+  footerLines.push(
+    "> Extended examples & full reference: read `references/full-guide.md` in this skill folder only when edge-case detail is needed.",
+    ""
+  );
+  const footer = footerLines.join("\n");
+  const bodyBudgetBytes = Math.max(
+    600,
+    maxBytes - Buffer.byteLength(header, "utf8") - Buffer.byteLength(footer, "utf8")
+  );
+  const rawLines = mainBody.split(/\r?\n/);
+  const blocks = [];
+  let i = 0;
+  while (i < rawLines.length) {
+    const line = rawLines[i];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed === "---") {
+      i += 1;
+      continue;
+    }
+    if (trimmed.startsWith("```")) {
+      const fenceLines = [line];
+      i += 1;
+      while (i < rawLines.length) {
+        fenceLines.push(rawLines[i]);
+        if (rawLines[i].trim().startsWith("```")) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      if (fenceLines.length <= 8) {
+        blocks.push({ kind: "code", text: fenceLines.join("\n"), priority: 2 });
+      }
+      continue;
+    }
+    if (trimmed.startsWith("|")) {
+      const tableLines = [];
+      while (i < rawLines.length && rawLines[i].trim().startsWith("|")) {
+        if (tableLines.length < 8) {
+          tableLines.push(rawLines[i].trim());
+        }
+        i += 1;
+      }
+      if (tableLines.length >= 2) {
+        blocks.push({ kind: "table", text: tableLines.join("\n"), priority: 2 });
+      }
+      continue;
+    }
+    if (/^#\s+/.test(trimmed)) {
+      blocks.push({ kind: "h1", text: trimmed, priority: 4 });
+      i += 1;
+      continue;
+    }
+    if (/^##\s+/.test(trimmed)) {
+      blocks.push({ kind: "h2", text: trimmed, priority: 4 });
+      i += 1;
+      continue;
+    }
+    if (/^###\s+/.test(trimmed)) {
+      blocks.push({ kind: "h3", text: trimmed, priority: 3 });
+      i += 1;
+      continue;
+    }
+    if (/^([-*]\s+|\d+\.\s+|>\s+)/.test(trimmed)) {
+      const compactLine = trimmed.length > 210 ? `${trimmed.slice(0, 205).replace(/\s+\S*$/, "")}\u2026` : trimmed;
+      blocks.push({ kind: "rule", text: compactLine, priority: 4 });
+      i += 1;
+      continue;
+    }
+    if (/^\*\*[^*]+\*\*/.test(trimmed)) {
+      const compactBold = trimmed.length > 210 ? `${trimmed.slice(0, 205).replace(/\s+\S*$/, "")}\u2026` : trimmed;
+      blocks.push({ kind: "rule", text: compactBold, priority: 3 });
+      i += 1;
+      continue;
+    }
+    const paraLines = [trimmed];
+    i += 1;
+    while (i < rawLines.length && rawLines[i].trim() && !/^(#|[-*]\s|\d+\.\s|```|\||>|\*\*)/.test(rawLines[i].trim())) {
+      paraLines.push(rawLines[i].trim());
+      i += 1;
+    }
+    if (blocks.length <= 3) {
+      const joined = paraLines.join(" ");
+      const firstSentence = joined.split(/(?<=[.!?])\s+/)[0] ?? joined;
+      if (firstSentence.length <= 200) {
+        blocks.push({ kind: "para", text: firstSentence, priority: 3 });
+      }
+    }
+  }
+  const chosen = [];
+  let usedBytes = 0;
+  for (let idx = 0; idx < blocks.length; idx++) {
+    const b = blocks[idx];
+    if (usedBytes > bodyBudgetBytes * 0.65 && b.priority < 3) {
+      continue;
+    }
+    const separator = chosen.length === 0 ? "" : b.kind.startsWith("h") ? "\n\n" : "\n";
+    const candidateBytes = Buffer.byteLength(separator + b.text, "utf8");
+    if (usedBytes + candidateBytes > bodyBudgetBytes) {
+      break;
+    }
+    chosen.push(b);
+    usedBytes += candidateBytes;
+  }
+  while (chosen.length > 1 && (chosen[chosen.length - 1].kind === "h2" || chosen[chosen.length - 1].kind === "h3")) {
+    chosen.pop();
+  }
+  let assembledBody = "";
+  for (const b of chosen) {
+    if (!assembledBody) {
+      assembledBody = b.text;
+    } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3" || b.kind === "table" || b.kind === "code") {
+      assembledBody += `
+
+${b.text}`;
+    } else {
+      assembledBody += `
+${b.text}`;
+    }
+  }
+  const slimmedSkillMd = `${header}${assembledBody.trim()}
+${footer}`;
+  const slimmedBytes = Buffer.byteLength(slimmedSkillMd, "utf8");
+  return {
+    slimmedSkillMd,
+    fullGuideMd: fullAdaptedMd,
+    conciseDescription,
+    originalBytes,
+    slimmedBytes,
+    wasSlimmed: true
+  };
+}
+
+// src/skills/github-fetcher.ts
+import path5 from "node:path";
+var MAX_FILES_PER_SKILL = 40;
+var MAX_FILE_BYTES = 3e5;
+function parseGitHubRepoSpec(input) {
+  const trimmed = input.trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+  const urlMatch = trimmed.match(
+    /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s]+)(?:\/(?:tree|blob)\/([^/\s]+)(?:\/(.+))?)?$/i
+  );
+  if (urlMatch) {
+    let subpath = urlMatch[4]?.replace(/\/SKILL\.md$/i, "");
+    if (subpath === "SKILL.md") subpath = "";
+    return {
+      owner: urlMatch[1],
+      repo: urlMatch[2],
+      ref: urlMatch[3],
+      subpath: subpath || void 0
+    };
+  }
+  const shortMatch = trimmed.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:@([^:\s]+))?(?::(.+))?$/);
+  if (shortMatch) {
+    return {
+      owner: shortMatch[1],
+      repo: shortMatch[2],
+      ref: shortMatch[3],
+      subpath: shortMatch[4]?.replace(/^\/+|\/+$/g, "")
+    };
+  }
+  throw new Error(
+    `Invalid GitHub repository specifier "${input}". Use "owner/repo" or "https://github.com/owner/repo(/tree/branch/skills/name)".`
+  );
+}
+function githubHeaders() {
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "ai-dev-crew-skill-manager/1.0"
+  };
+  if (process.env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  }
+  return headers;
+}
+async function fetchJson(url) {
+  const res = await fetch(url, { headers: githubHeaders() });
+  if (!res.ok) {
+    throw new Error(`GitHub API request failed (${res.status} ${res.statusText}): ${url}`);
+  }
+  return await res.json();
+}
+async function getGitHubHeadInfo(spec) {
+  const info = await fetchJson(
+    `https://api.github.com/repos/${spec.owner}/${spec.repo}`
+  );
+  const ref = spec.ref || info.default_branch || "main";
+  const commit = await fetchJson(
+    `https://api.github.com/repos/${spec.owner}/${spec.repo}/commits/${encodeURIComponent(ref)}`
+  );
+  return {
+    repoFullName: info.full_name,
+    ref,
+    commitSha: commit.sha,
+    stars: typeof info.stargazers_count === "number" ? info.stargazers_count : null,
+    license: info.license?.spdx_id ?? null
+  };
+}
+async function fetchGitHubSkills(repoUrl, options) {
+  const spec = parseGitHubRepoSpec(repoUrl);
+  if (options?.ref) spec.ref = options.ref;
+  const head = await getGitHubHeadInfo(spec);
+  const treeRes = await fetchJson(
+    `https://api.github.com/repos/${spec.owner}/${spec.repo}/git/trees/${head.commitSha}?recursive=1`
+  );
+  const blobs = (treeRes.tree || []).filter((e) => e.type === "blob");
+  let skillDirs = blobs.filter((b) => path5.posix.basename(b.path).toLowerCase() === "skill.md").map((b) => {
+    const dir = path5.posix.dirname(b.path);
+    return dir === "." ? "" : dir;
+  });
+  if (spec.subpath) {
+    const prefix = spec.subpath.replace(/^\/+|\/+$/g, "");
+    skillDirs = skillDirs.filter((d) => d === prefix || d.startsWith(`${prefix}/`));
+  }
+  if (options?.skillPaths && options.skillPaths.length > 0) {
+    const wanted = new Set(options.skillPaths.map((s) => s.toLowerCase().replace(/^\/+|\/+$/g, "")));
+    skillDirs = skillDirs.filter((d) => {
+      const folder = path5.posix.basename(d || spec.repo).toLowerCase();
+      return wanted.has(d.toLowerCase()) || wanted.has(folder);
+    });
+  }
+  const limit = options?.maxSkills ?? 15;
+  skillDirs = [...new Set(skillDirs)].slice(0, limit);
+  if (skillDirs.length === 0) {
+    throw new Error(
+      `No SKILL.md files found in ${head.repoFullName}@${head.ref}${spec.subpath ? ` under "${spec.subpath}"` : ""}.`
+    );
+  }
+  const results = [];
+  for (const dir of skillDirs) {
+    const prefix = dir ? `${dir}/` : "";
+    const matchingBlobs = blobs.filter((b) => dir === "" ? !b.path.includes("/") : b.path.startsWith(prefix)).filter((b) => (b.size ?? 0) <= MAX_FILE_BYTES).slice(0, MAX_FILES_PER_SKILL);
+    const files = [];
+    for (const blob of matchingBlobs) {
+      const rawUrl = `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${head.commitSha}/${blob.path.split("/").map(encodeURIComponent).join("/")}`;
+      const res = await fetch(rawUrl, { headers: { "User-Agent": "ai-dev-crew-skill-manager/1.0" } });
+      if (!res.ok) continue;
+      const content = await res.text();
+      const relPath = dir ? blob.path.slice(prefix.length) : blob.path;
+      files.push({ relPath, content });
+    }
+    const folderName = dir ? path5.posix.basename(dir) : spec.repo;
+    results.push({
+      skillDirPath: dir || ".",
+      folderName,
+      files,
+      commitSha: head.commitSha,
+      ref: head.ref,
+      repoFullName: head.repoFullName,
+      url: dir ? `https://github.com/${head.repoFullName}/tree/${head.ref}/${dir}` : `https://github.com/${head.repoFullName}`,
+      license: head.license,
+      stars: head.stars
+    });
+  }
+  return results;
+}
+
+// src/skills/skill-manager.ts
+function writeFilesSafe(baseDir, files) {
+  const resolvedBase = path6.resolve(baseDir);
+  fs5.mkdirSync(resolvedBase, { recursive: true });
+  for (const file of files) {
+    const cleanRel = file.relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (cleanRel.includes("..")) continue;
+    const target = path6.resolve(resolvedBase, cleanRel);
+    if (!target.startsWith(resolvedBase + path6.sep)) continue;
+    fs5.mkdirSync(path6.dirname(target), { recursive: true });
+    fs5.writeFileSync(target, file.content, "utf8");
+  }
+}
+function readLocalDirRecursive(rootDir, currentDir = rootDir) {
+  const results = [];
+  for (const entry of fs5.readdirSync(currentDir, { withFileTypes: true })) {
+    if (entry.name === ".git" || entry.name === "node_modules") continue;
+    const full = path6.join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...readLocalDirRecursive(rootDir, full));
+    } else {
+      const stat = fs5.statSync(full);
+      if (stat.size > 3e5) continue;
+      const relPath = path6.relative(rootDir, full).replace(/\\/g, "/");
+      results.push({ relPath, content: fs5.readFileSync(full, "utf8") });
+    }
+  }
+  return results;
+}
+function copyDirClean(src, dest) {
+  if (fs5.existsSync(dest)) {
+    fs5.rmSync(dest, { recursive: true, force: true });
+  }
+  fs5.mkdirSync(dest, { recursive: true });
+  for (const entry of fs5.readdirSync(src, { withFileTypes: true })) {
+    const s = path6.join(src, entry.name);
+    const d = path6.join(dest, entry.name);
+    if (entry.isDirectory()) copyDirClean(s, d);
+    else fs5.copyFileSync(s, d);
+  }
+}
+var SkillManager = class {
+  registryDir;
+  registryPath;
+  originalsRoot;
+  adaptedRoot;
+  pluginSkillsDir;
+  extraAgentCheck;
+  constructor(dataDir, pluginRoot, extraAgentCheck) {
+    this.registryDir = path6.join(path6.resolve(dataDir), "skills-registry");
+    this.registryPath = path6.join(this.registryDir, "registry.json");
+    this.originalsRoot = path6.join(this.registryDir, "originals");
+    this.adaptedRoot = path6.join(this.registryDir, "adapted");
+    this.pluginSkillsDir = pluginRoot ? path6.join(path6.resolve(pluginRoot), "skills") : null;
+    this.extraAgentCheck = extraAgentCheck;
+  }
+  isValidAgentId(id) {
+    return id === "all" || AGENT_ID_SET.has(id) || Boolean(this.extraAgentCheck?.(id));
+  }
+  loadRegistry() {
+    return readJsonSafe(this.registryPath, {
+      schemaVersion: 1,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      skills: []
+    });
+  }
+  saveRegistry(reg) {
+    fs5.mkdirSync(this.registryDir, { recursive: true });
+    reg.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    atomicWriteJson(this.registryPath, reg);
+  }
+  syncActiveSkillFolder(record) {
+    if (!this.pluginSkillsDir) return null;
+    const activeDir = path6.join(this.pluginSkillsDir, `ext-${record.id}`);
+    if (!record.enabled || record.compatibility === "incompatible") {
+      try {
+        if (fs5.existsSync(activeDir)) {
+          fs5.rmSync(activeDir, { recursive: true, force: true });
+        }
+      } catch {
+      }
+      return null;
+    }
+    try {
+      copyDirClean(record.paths.adaptedDir, activeDir);
+      return activeDir;
+    } catch {
+      return null;
+    }
+  }
+  persistAnalyzedSkill(params) {
+    const analyzed = analyzeAndAdaptSkill(params.folderName, params.files);
+    const reg = this.loadRegistry();
+    const existingById = reg.skills.find((s) => s.id === analyzed.id);
+    const existingByHash = reg.skills.find((s) => s.contentHash === analyzed.contentHash);
+    if (!params.overwriteExisting) {
+      if (existingById) {
+        return {
+          record: null,
+          duplicate: {
+            skillId: analyzed.id,
+            duplicateOf: existingById.id,
+            reason: "same_id"
+          }
+        };
+      }
+      if (existingByHash) {
+        return {
+          record: null,
+          duplicate: {
+            skillId: analyzed.id,
+            duplicateOf: existingByHash.id,
+            reason: "same_content_hash"
+          }
+        };
+      }
+    }
+    const originalDir = path6.join(this.originalsRoot, analyzed.id);
+    if (fs5.existsSync(originalDir)) fs5.rmSync(originalDir, { recursive: true, force: true });
+    writeFilesSafe(originalDir, params.files);
+    const adaptedDir = path6.join(this.adaptedRoot, analyzed.id);
+    if (fs5.existsSync(adaptedDir)) fs5.rmSync(adaptedDir, { recursive: true, force: true });
+    fs5.mkdirSync(adaptedDir, { recursive: true });
+    writeFilesSafe(adaptedDir, analyzed.safeSupportFiles);
+    let activeDescription = analyzed.description;
+    let slimmingMeta;
+    if (analyzed.adaptedSkillMd) {
+      const shouldSlim = params.slimByDefault ?? true;
+      if (shouldSlim) {
+        const distilled = distillSkillMarkdown(analyzed.adaptedSkillMd, {
+          skillNameOverride: `ext-${analyzed.id}`
+        });
+        const refsDir = path6.join(adaptedDir, "references");
+        fs5.mkdirSync(refsDir, { recursive: true });
+        fs5.writeFileSync(path6.join(refsDir, "full-guide.md"), distilled.fullGuideMd, "utf8");
+        fs5.writeFileSync(path6.join(adaptedDir, "SKILL.md"), distilled.slimmedSkillMd, "utf8");
+        activeDescription = distilled.conciseDescription;
+        slimmingMeta = {
+          isSlimmed: distilled.wasSlimmed,
+          originalSkillBytes: distilled.originalBytes,
+          activeSkillBytes: distilled.slimmedBytes,
+          hasFullGuideRef: true,
+          autoDisabledByProject: false
+        };
+      } else {
+        const bytes = Buffer.byteLength(analyzed.adaptedSkillMd, "utf8");
+        fs5.writeFileSync(path6.join(adaptedDir, "SKILL.md"), analyzed.adaptedSkillMd, "utf8");
+        slimmingMeta = {
+          isSlimmed: false,
+          originalSkillBytes: bytes,
+          activeSkillBytes: bytes,
+          hasFullGuideRef: false,
+          autoDisabledByProject: false
+        };
+      }
+    }
+    fs5.writeFileSync(
+      path6.join(adaptedDir, "COMPATIBILITY_REPORT.md"),
+      analyzed.compatibilityReportMd,
+      "utf8"
+    );
+    const validatedAgents = [
+      ...new Set(
+        (params.assignToAgents ?? []).map((a) => a === "all" ? "all" : resolveAgentId(a)).filter((a) => this.isValidAgentId(a))
+      )
+    ];
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const versionLabel = params.source.commitSha ? `git-${params.source.commitSha.slice(0, 7)}` : `v1-${analyzed.contentHash.slice(0, 7)}`;
+    const prev = existingById;
+    const enabled = analyzed.compatibility === "incompatible" ? false : params.enableByDefault ?? prev?.enabled ?? true;
+    const record = {
+      id: analyzed.id,
+      originalName: analyzed.originalName,
+      displayName: analyzed.displayName,
+      description: activeDescription,
+      contentHash: analyzed.contentHash,
+      source: params.source,
+      version: {
+        current: versionLabel,
+        latestAvailableSha: params.source.commitSha,
+        updateAvailable: false,
+        importedAt: prev?.version.importedAt ?? now,
+        updatedAt: now,
+        history: [
+          ...prev?.version.history ?? [],
+          {
+            version: versionLabel,
+            commitSha: params.source.commitSha,
+            timestamp: now,
+            note: prev ? "Updated and re-analyzed" : "Initial import and compatibility analysis"
+          }
+        ]
+      },
+      enabled,
+      assignedAgents: validatedAgents.length > 0 ? validatedAgents : prev?.assignedAgents ?? [],
+      compatibility: analyzed.compatibility,
+      analysis: {
+        totalFiles: params.files.length,
+        scripts: analyzed.scripts,
+        references: analyzed.references,
+        dependencies: analyzed.dependencies,
+        detectedClaudeFeatures: analyzed.detectedClaudeFeatures,
+        unsupportedFeatures: analyzed.unsupportedFeatures
+      },
+      adaptations: analyzed.adaptations,
+      securityWarnings: analyzed.securityWarnings,
+      // Security invariant: always reset approvals if content changed
+      approvals: {
+        scriptExecutionApproved: prev && prev.contentHash === analyzed.contentHash ? prev.approvals.scriptExecutionApproved : false,
+        dependencyInstallApproved: prev && prev.contentHash === analyzed.contentHash ? prev.approvals.dependencyInstallApproved : false,
+        approvalIds: prev?.approvals.approvalIds ?? []
+      },
+      paths: {
+        originalDir,
+        adaptedDir,
+        activePluginSkillDir: null
+      },
+      ...slimmingMeta ? { slimming: slimmingMeta } : {}
+    };
+    record.paths.activePluginSkillDir = this.syncActiveSkillFolder(record);
+    const idx = reg.skills.findIndex((s) => s.id === record.id);
+    if (idx >= 0) reg.skills[idx] = record;
+    else reg.skills.push(record);
+    this.saveRegistry(reg);
+    return { record, duplicate: null };
+  }
+  async importFromGitHub(input) {
+    const discovered = await fetchGitHubSkills(input.repoUrl, {
+      ref: input.ref,
+      skillPaths: input.skillPaths,
+      maxSkills: input.maxSkills
+    });
+    const imported = [];
+    const duplicates = [];
+    for (const item of discovered) {
+      const outcome = this.persistAnalyzedSkill({
+        folderName: item.folderName,
+        files: item.files,
+        source: {
+          type: "github",
+          repo: item.repoFullName,
+          ref: item.ref,
+          commitSha: item.commitSha,
+          pathInRepo: item.skillDirPath,
+          url: item.url,
+          license: item.license,
+          stars: item.stars
+        },
+        assignToAgents: input.assignToAgents,
+        enableByDefault: input.enableByDefault,
+        overwriteExisting: input.overwriteExisting
+      });
+      if (outcome.record) imported.push(outcome.record);
+      if (outcome.duplicate) duplicates.push(outcome.duplicate);
+    }
+    return {
+      imported,
+      duplicates,
+      report: this.getReport(duplicates)
+    };
+  }
+  importFromLocalDir(input) {
+    const resolved = path6.resolve(input.skillDir);
+    if (!fs5.existsSync(resolved) || !fs5.statSync(resolved).isDirectory()) {
+      throw new Error(`Local skill directory not found: ${resolved}`);
+    }
+    const files = readLocalDirRecursive(resolved);
+    const folderName = path6.basename(resolved);
+    const outcome = this.persistAnalyzedSkill({
+      folderName,
+      files,
+      source: {
+        type: "local",
+        repo: null,
+        ref: null,
+        commitSha: null,
+        pathInRepo: resolved,
+        url: null,
+        license: null,
+        stars: null
+      },
+      assignToAgents: input.assignToAgents,
+      enableByDefault: input.enableByDefault,
+      overwriteExisting: input.overwriteExisting
+    });
+    const imported = outcome.record ? [outcome.record] : [];
+    const duplicates = outcome.duplicate ? [outcome.duplicate] : [];
+    return {
+      imported,
+      duplicates,
+      report: this.getReport(duplicates)
+    };
+  }
+  listSkills() {
+    return this.loadRegistry().skills;
+  }
+  getSkill(skillId) {
+    return this.loadRegistry().skills.find((s) => s.id === skillId);
+  }
+  assignSkill(input) {
+    const reg = this.loadRegistry();
+    const skill = reg.skills.find((s) => s.id === input.skillId);
+    if (!skill) throw new Error(`Skill not found in registry: ${input.skillId}`);
+    const normalizedIds = input.agentIds.map((id) => id === "all" ? "all" : resolveAgentId(id));
+    for (const id of normalizedIds) {
+      if (!this.isValidAgentId(id)) {
+        throw new Error(`Unknown agent ID: ${id}`);
+      }
+    }
+    const mode = input.mode ?? "replace";
+    if (mode === "replace") {
+      skill.assignedAgents = [...new Set(normalizedIds)];
+    } else if (mode === "add") {
+      skill.assignedAgents = [.../* @__PURE__ */ new Set([...skill.assignedAgents, ...normalizedIds])];
+    } else {
+      const toRemove = new Set(normalizedIds);
+      skill.assignedAgents = skill.assignedAgents.filter((a) => !toRemove.has(a));
+    }
+    this.saveRegistry(reg);
+    return skill;
+  }
+  setSkillEnabled(skillId, enabled) {
+    const reg = this.loadRegistry();
+    const skill = reg.skills.find((s) => s.id === skillId);
+    if (!skill) throw new Error(`Skill not found in registry: ${skillId}`);
+    if (enabled && skill.compatibility === "incompatible") {
+      throw new Error(
+        `Skill "${skillId}" is marked INCOMPATIBLE (${skill.analysis.unsupportedFeatures.join("; ")}) and cannot be enabled without resolving incompatibilities or critical security warnings.`
+      );
+    }
+    skill.enabled = enabled;
+    if (skill.slimming) {
+      skill.slimming.autoDisabledByProject = false;
+    }
+    skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+    this.saveRegistry(reg);
+    return skill;
+  }
+  /**
+   * Non-destructively slims a single skill (`SKILL.md <= ~3 KB` + concise frontmatter
+   * description) while archiving the full adapted guide in `references/full-guide.md`.
+   */
+  slimSkill(skillId) {
+    const reg = this.loadRegistry();
+    const skill = reg.skills.find((s) => s.id === skillId);
+    if (!skill) throw new Error(`Skill not found in registry: ${skillId}`);
+    const adaptedSkillPath = path6.join(skill.paths.adaptedDir, "SKILL.md");
+    const fullGuidePath = path6.join(skill.paths.adaptedDir, "references", "full-guide.md");
+    let fullSourceMd = "";
+    if (fs5.existsSync(fullGuidePath)) {
+      fullSourceMd = fs5.readFileSync(fullGuidePath, "utf8");
+    } else if (fs5.existsSync(adaptedSkillPath)) {
+      fullSourceMd = fs5.readFileSync(adaptedSkillPath, "utf8");
+      fs5.mkdirSync(path6.dirname(fullGuidePath), { recursive: true });
+      fs5.writeFileSync(fullGuidePath, fullSourceMd, "utf8");
+    } else {
+      throw new Error(`Adapted SKILL.md not found for skill "${skillId}" at ${adaptedSkillPath}`);
+    }
+    const distilled = distillSkillMarkdown(fullSourceMd, {
+      skillNameOverride: `ext-${skill.id}`
+    });
+    fs5.writeFileSync(adaptedSkillPath, distilled.slimmedSkillMd, "utf8");
+    skill.description = distilled.conciseDescription;
+    skill.slimming = {
+      isSlimmed: distilled.wasSlimmed,
+      originalSkillBytes: distilled.originalBytes,
+      activeSkillBytes: distilled.slimmedBytes,
+      hasFullGuideRef: true,
+      autoDisabledByProject: skill.slimming?.autoDisabledByProject ?? false
+    };
+    skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+    this.saveRegistry(reg);
+    return skill;
+  }
+  slimAllSkills() {
+    const reg = this.loadRegistry();
+    let slimmedCount = 0;
+    let bytesBefore = 0;
+    let bytesAfter = 0;
+    for (const skill of reg.skills) {
+      if (skill.compatibility === "incompatible") continue;
+      const adaptedSkillPath = path6.join(skill.paths.adaptedDir, "SKILL.md");
+      const fullGuidePath = path6.join(skill.paths.adaptedDir, "references", "full-guide.md");
+      let fullSourceMd = "";
+      if (fs5.existsSync(fullGuidePath)) {
+        fullSourceMd = fs5.readFileSync(fullGuidePath, "utf8");
+      } else if (fs5.existsSync(adaptedSkillPath)) {
+        fullSourceMd = fs5.readFileSync(adaptedSkillPath, "utf8");
+        fs5.mkdirSync(path6.dirname(fullGuidePath), { recursive: true });
+        fs5.writeFileSync(fullGuidePath, fullSourceMd, "utf8");
+      } else {
+        continue;
+      }
+      const distilled = distillSkillMarkdown(fullSourceMd, {
+        skillNameOverride: `ext-${skill.id}`
+      });
+      fs5.writeFileSync(adaptedSkillPath, distilled.slimmedSkillMd, "utf8");
+      bytesBefore += distilled.originalBytes;
+      bytesAfter += distilled.slimmedBytes;
+      if (distilled.wasSlimmed) slimmedCount += 1;
+      skill.description = distilled.conciseDescription;
+      skill.slimming = {
+        isSlimmed: distilled.wasSlimmed,
+        originalSkillBytes: distilled.originalBytes,
+        activeSkillBytes: distilled.slimmedBytes,
+        hasFullGuideRef: true,
+        autoDisabledByProject: skill.slimming?.autoDisabledByProject ?? false
+      };
+      skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+    }
+    this.saveRegistry(reg);
+    return { slimmedCount, bytesBefore, bytesAfter, skills: reg.skills };
+  }
+  restoreFullSkills(skillId) {
+    const reg = this.loadRegistry();
+    let restoredCount = 0;
+    for (const skill of reg.skills) {
+      if (skillId && skill.id !== skillId) continue;
+      const adaptedSkillPath = path6.join(skill.paths.adaptedDir, "SKILL.md");
+      const fullGuidePath = path6.join(skill.paths.adaptedDir, "references", "full-guide.md");
+      if (!fs5.existsSync(fullGuidePath)) continue;
+      const fullMd = fs5.readFileSync(fullGuidePath, "utf8");
+      fs5.writeFileSync(adaptedSkillPath, fullMd, "utf8");
+      const parsed = parseYamlFrontmatter(fullMd);
+      if (typeof parsed.fields.description === "string" && parsed.fields.description.trim()) {
+        skill.description = parsed.fields.description.trim().replace(/^["']+|["']+$/g, "");
+      }
+      const fullBytes = Buffer.byteLength(fullMd, "utf8");
+      skill.slimming = {
+        isSlimmed: false,
+        originalSkillBytes: fullBytes,
+        activeSkillBytes: fullBytes,
+        hasFullGuideRef: true,
+        autoDisabledByProject: skill.slimming?.autoDisabledByProject ?? false
+      };
+      skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+      restoredCount += 1;
+    }
+    this.saveRegistry(reg);
+    return { restoredCount, skills: reg.skills };
+  }
+  /**
+   * Automatically prunes unrelated imported `ext-*` skills for the active project stack
+   * so Antigravity only injects relevant `<skills>` metadata per turn.
+   */
+  syncSkillsForProject(params) {
+    const reg = this.loadRegistry();
+    const enabledIds = [];
+    const autoDisabledIds = [];
+    for (const skill of reg.skills) {
+      if (skill.compatibility === "incompatible") continue;
+      const relevant = isSkillRelevantForProject({
+        skillId: skill.id,
+        assignedAgents: skill.assignedAgents,
+        projectType: params.projectType,
+        activeAgentIds: params.activeAgentIds,
+        ideaText: params.ideaText
+      });
+      if (!skill.slimming) {
+        const adaptedSkillPath = path6.join(skill.paths.adaptedDir, "SKILL.md");
+        const activeBytes = fs5.existsSync(adaptedSkillPath) ? fs5.statSync(adaptedSkillPath).size : 3e3;
+        skill.slimming = {
+          isSlimmed: false,
+          originalSkillBytes: activeBytes,
+          activeSkillBytes: activeBytes,
+          hasFullGuideRef: fs5.existsSync(
+            path6.join(skill.paths.adaptedDir, "references", "full-guide.md")
+          ),
+          autoDisabledByProject: false
+        };
+      }
+      if (relevant) {
+        if (!skill.enabled && skill.slimming.autoDisabledByProject) {
+          skill.enabled = true;
+          skill.slimming.autoDisabledByProject = false;
+          skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+        }
+        if (skill.enabled) enabledIds.push(skill.id);
+      } else if (skill.enabled) {
+        skill.enabled = false;
+        skill.slimming.autoDisabledByProject = true;
+        skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+        autoDisabledIds.push(skill.id);
+      } else if (skill.slimming.autoDisabledByProject) {
+        autoDisabledIds.push(skill.id);
+      }
+    }
+    this.saveRegistry(reg);
+    return { enabledIds, autoDisabledIds, skills: reg.skills };
+  }
+  restoreAutoPrunedSkills() {
+    const reg = this.loadRegistry();
+    const restoredIds = [];
+    for (const skill of reg.skills) {
+      if (skill.compatibility === "incompatible") continue;
+      if (!skill.enabled && skill.slimming?.autoDisabledByProject) {
+        skill.enabled = true;
+        skill.slimming.autoDisabledByProject = false;
+        skill.paths.activePluginSkillDir = this.syncActiveSkillFolder(skill);
+        restoredIds.push(skill.id);
+      }
+    }
+    this.saveRegistry(reg);
+    return { restoredIds, skills: reg.skills };
+  }
+  getSkillsForAgent(agentId) {
+    const resolved = resolveAgentId(agentId);
+    return this.loadRegistry().skills.filter(
+      (s) => s.enabled && s.compatibility !== "incompatible" && (s.assignedAgents.includes(resolved) || s.assignedAgents.includes(agentId) || s.assignedAgents.includes("all"))
+    );
+  }
+  async checkForUpdates(skillId) {
+    const reg = this.loadRegistry();
+    const targets = reg.skills.filter(
+      (s) => s.source.type === "github" && s.source.repo && (!skillId || s.id === skillId)
+    );
+    const results = [];
+    for (const skill of targets) {
+      const spec = parseGitHubRepoSpec(skill.source.repo);
+      if (skill.source.ref) spec.ref = skill.source.ref;
+      const head = await getGitHubHeadInfo(spec);
+      const updateAvailable = head.commitSha !== skill.source.commitSha;
+      skill.version.latestAvailableSha = head.commitSha;
+      skill.version.updateAvailable = updateAvailable;
+      results.push({
+        skillId: skill.id,
+        repo: skill.source.repo,
+        currentSha: skill.source.commitSha,
+        latestSha: head.commitSha,
+        updateAvailable
+      });
+    }
+    this.saveRegistry(reg);
+    return results;
+  }
+  async updateSkill(skillId) {
+    const existing = this.getSkill(skillId);
+    if (!existing) throw new Error(`Skill not found: ${skillId}`);
+    if (existing.source.type !== "github" || !existing.source.repo) {
+      throw new Error(`Skill "${skillId}" is not a GitHub-sourced skill.`);
+    }
+    const res = await this.importFromGitHub({
+      repoUrl: existing.source.repo,
+      ref: existing.source.ref ?? void 0,
+      skillPaths: existing.source.pathInRepo ? [existing.source.pathInRepo] : [existing.originalName],
+      assignToAgents: existing.assignedAgents,
+      enableByDefault: existing.enabled,
+      overwriteExisting: true,
+      maxSkills: 1
+    });
+    if (!res.imported[0]) {
+      throw new Error(`Failed to re-import updated skill "${skillId}" from ${existing.source.repo}.`);
+    }
+    return res.imported[0];
+  }
+  recordSkillApproval(skillId, kind, approvalId) {
+    const reg = this.loadRegistry();
+    const skill = reg.skills.find((s) => s.id === skillId);
+    if (!skill) throw new Error(`Skill not found: ${skillId}`);
+    if (kind === "script_execution") skill.approvals.scriptExecutionApproved = true;
+    if (kind === "dependency_install") skill.approvals.dependencyInstallApproved = true;
+    if (!skill.approvals.approvalIds.includes(approvalId)) {
+      skill.approvals.approvalIds.push(approvalId);
+    }
+    this.saveRegistry(reg);
+    return skill;
+  }
+  removeSkill(skillId) {
+    const reg = this.loadRegistry();
+    const idx = reg.skills.findIndex((s) => s.id === skillId);
+    if (idx < 0) return false;
+    const [removed] = reg.skills.splice(idx, 1);
+    removed.enabled = false;
+    this.syncActiveSkillFolder(removed);
+    for (const dir of [removed.paths.originalDir, removed.paths.adaptedDir]) {
+      try {
+        if (fs5.existsSync(dir)) fs5.rmSync(dir, { recursive: true, force: true });
+      } catch {
+      }
+    }
+    this.saveRegistry(reg);
+    return true;
+  }
+  getReport(extraDuplicates = []) {
+    const skills = this.loadRegistry().skills;
+    const compatible = skills.filter((s) => s.compatibility === "compatible");
+    const partiallyCompatible = skills.filter((s) => s.compatibility === "partially_compatible");
+    const incompatible = skills.filter((s) => s.compatibility === "incompatible");
+    const securityWarnings = skills.flatMap(
+      (s) => s.securityWarnings.map((warning) => ({ skillId: s.id, warning }))
+    );
+    const requiredAdaptations = skills.flatMap(
+      (s) => s.adaptations.map((adaptation) => ({ skillId: s.id, adaptation }))
+    );
+    const duplicatesDetected = [...extraDuplicates];
+    const hashFirstSeen = /* @__PURE__ */ new Map();
+    for (const s of skills) {
+      const prev = hashFirstSeen.get(s.contentHash);
+      if (prev && prev !== s.id) {
+        duplicatesDetected.push({
+          skillId: s.id,
+          duplicateOf: prev,
+          reason: "same_content_hash"
+        });
+      } else {
+        hashFirstSeen.set(s.contentHash, s.id);
+      }
+    }
+    return {
+      totalSkills: skills.length,
+      enabledCount: skills.filter((s) => s.enabled).length,
+      disabledCount: skills.filter((s) => !s.enabled).length,
+      compatible,
+      partiallyCompatible,
+      incompatible,
+      securityWarnings,
+      requiredAdaptations,
+      duplicatesDetected,
+      registryPath: this.registryPath
+    };
+  }
+};
+
 // src/hooks/hook-runner.ts
 function resolveWorkspace(payload) {
   const candidates = [
@@ -5434,14 +7208,34 @@ function resolveWorkspace(payload) {
     ...payload.cwd ? [payload.cwd] : []
   ];
   for (const dir of candidates) {
-    if (dir && fs5.existsSync(dir)) {
-      return path4.resolve(dir);
+    if (dir && fs6.existsSync(dir)) {
+      return path7.resolve(dir);
     }
   }
   return null;
 }
 function getDataDir() {
-  return process.env.PLUGIN_DATA || path4.join(os.homedir(), ".gemini", "config", "plugins", "ai-dev-crew", "data");
+  return process.env.PLUGIN_DATA || path7.join(os.homedir(), ".gemini", "config", "plugins", "ai-dev-crew", "data");
+}
+function safeAppendAudit(store, event) {
+  if (!store) return;
+  try {
+    store.appendAudit(event);
+  } catch {
+  }
+}
+function extractImportedSkillIds(commandLine) {
+  const ids = /* @__PURE__ */ new Set();
+  const patterns = [
+    /skills[\\/]ext-([a-z0-9][a-z0-9_-]*)/gi,
+    /skills-registry[\\/](?:originals|adapted)[\\/]([a-z0-9][a-z0-9_-]*)/gi
+  ];
+  for (const re of patterns) {
+    for (const m of commandLine.matchAll(re)) {
+      if (m[1]) ids.add(m[1].toLowerCase());
+    }
+  }
+  return [...ids];
 }
 function safeGetQuotaSummary(quotaGuard) {
   try {
@@ -5514,7 +7308,7 @@ function handleHookPayload(payload, dataDirOverride) {
     const quota = safeGetQuotaSummary(quotaGuard);
     if ((quota.state.status === "safe_stop_required" || quota.state.status === "cooldown_paused") && (toolName === "invoke_subagent" || toolName === "run_workflow")) {
       if (store && hasProject) {
-        store.appendAudit({
+        safeAppendAudit(store, {
           category: "quota",
           agentId: "crew-atlas",
           summary: `Blocked ${toolName} due to 5-hour quota safe-stop (${quota.elapsedMinutes}m elapsed)`
@@ -5527,14 +7321,48 @@ function handleHookPayload(payload, dataDirOverride) {
     }
     if (toolName === "run_command") {
       const cmd = String(args.CommandLine || args.commandLine || "");
-      if (prefs.confirmImportedSkillScripts && isImportedSkillScriptCommand(cmd)) {
-        let approved = false;
+      const match = evaluateCommandSafety(cmd);
+      if (match && match.severity === "deny") {
         if (store && hasProject) {
-          approved = new ApprovalEngine(store).hasApprovedGate("skill_script_execution");
+          safeAppendAudit(store, {
+            category: "hook_safety",
+            agentId: null,
+            summary: `DENIED dangerous command [${match.ruleId}]: ${cmd.slice(0, 120)}`
+          });
+        }
+        return {
+          decision: "deny",
+          reason: `AI Dev Crew Safety Guard (${match.ruleId}): ${match.reason}`
+        };
+      }
+      if (prefs.confirmImportedSkillScripts && isImportedSkillScriptCommand(cmd)) {
+        const targetSkillIds = extractImportedSkillIds(cmd);
+        let approved = false;
+        if (targetSkillIds.length > 0) {
+          const skillManager = new SkillManager(dataDir);
+          approved = targetSkillIds.every((skillId) => {
+            const skill = skillManager.getSkill(skillId);
+            if (skill) {
+              return skill.compatibility !== "incompatible" && skill.approvals.scriptExecutionApproved === true;
+            }
+            return Boolean(
+              store && hasProject && new ApprovalEngine(store).hasApprovedGate(
+                "skill_script_execution",
+                void 0,
+                skillId
+              )
+            );
+          });
+        } else if (store && hasProject) {
+          approved = new ApprovalEngine(store).hasApprovedGate(
+            "skill_script_execution",
+            void 0,
+            cmd
+          );
         }
         if (!approved) {
           if (store && hasProject) {
-            store.appendAudit({
+            safeAppendAudit(store, {
               category: "hook_safety",
               agentId: null,
               summary: `FORCE_ASK [skill-script-gate]: ${cmd.slice(0, 120)}`
@@ -5546,21 +7374,7 @@ function handleHookPayload(payload, dataDirOverride) {
           };
         }
       }
-      const match = evaluateCommandSafety(cmd);
       if (match) {
-        if (match.severity === "deny") {
-          if (store && hasProject) {
-            store.appendAudit({
-              category: "hook_safety",
-              agentId: null,
-              summary: `DENIED dangerous command [${match.ruleId}]: ${cmd.slice(0, 120)}`
-            });
-          }
-          return {
-            decision: "deny",
-            reason: `AI Dev Crew Safety Guard (${match.ruleId}): ${match.reason}`
-          };
-        }
         const shouldPromptForGate = match.requiredGateType === "production_deployment" && prefs.confirmProductionDeploy || match.requiredGateType === "destructive_file_op" && prefs.confirmDestructiveGit || match.requiredGateType === "risky_dependency_install" && prefs.confirmRiskyDependencies;
         if (shouldPromptForGate) {
           let gateApproved = false;
@@ -5569,7 +7383,7 @@ function handleHookPayload(payload, dataDirOverride) {
           }
           if (!gateApproved) {
             if (store && hasProject) {
-              store.appendAudit({
+              safeAppendAudit(store, {
                 category: "hook_safety",
                 agentId: null,
                 summary: `FORCE_ASK [${match.ruleId}]: ${cmd.slice(0, 120)}`
@@ -5590,7 +7404,7 @@ function handleHookPayload(payload, dataDirOverride) {
       const secretHit = detectSecretsInText(content);
       if (secretHit) {
         if (store && hasProject) {
-          store.appendAudit({
+          safeAppendAudit(store, {
             category: "hook_safety",
             agentId: null,
             summary: `DENIED secret write (${secretHit.label}) to ${targetPath}`
@@ -5604,25 +7418,25 @@ function handleHookPayload(payload, dataDirOverride) {
       if (prefs.confirmSensitiveFiles && targetPath && isSensitiveFilePath(targetPath)) {
         return {
           decision: "force_ask",
-          reason: `AI Dev Crew Security Guard: Modifying sensitive file (${path4.basename(targetPath)}) requires explicit user confirmation.`
+          reason: `AI Dev Crew Security Guard: Modifying sensitive file (${path7.basename(targetPath)}) requires explicit user confirmation.`
         };
       }
       if (targetPath && isTestFilePath(targetPath)) {
         const weakHit = detectTestWeakeningPatterns(content);
         if (weakHit) {
           if (store && hasProject) {
-            store.appendAudit({
+            safeAppendAudit(store, {
               category: "hook_safety",
               agentId: null,
-              summary: `DENIED test weakening (${weakHit.label}) in ${path4.basename(targetPath)}`
+              summary: `DENIED test weakening (${weakHit.label}) in ${path7.basename(targetPath)}`
             });
           }
           return {
             decision: "deny",
-            reason: `Helion Crew Test Integrity Guard (${weakHit.ruleId}): Detected ${weakHit.label} in ${path4.basename(targetPath)}. Fix the implementation instead of skipping or weakening assertions.`
+            reason: `Helion Crew Test Integrity Guard (${weakHit.ruleId}): Detected ${weakHit.label} in ${path7.basename(targetPath)}. Fix the implementation instead of skipping or weakening assertions.`
           };
         }
-        if (store && hasProject && fs5.existsSync(targetPath)) {
+        if (store && hasProject && fs6.existsSync(targetPath)) {
           const proj = store.getProject();
           const testerState = proj?.agents["crew-tester"];
           const anyCoderWorking = Boolean(
@@ -5631,19 +7445,19 @@ function handleHookPayload(payload, dataDirOverride) {
             )
           );
           if (anyCoderWorking && testerState?.status !== "working") {
-            store.appendAudit({
+            safeAppendAudit(store, {
               category: "hook_safety",
               agentId: null,
-              summary: `TEST_TAMPER_GUARD: Attempted edit to existing test file ${path4.basename(targetPath)} while crew-tester is not working`
+              summary: `TEST_TAMPER_GUARD: Attempted edit to existing test file ${path7.basename(targetPath)} while crew-tester is not working`
             });
             return {
               decision: "force_ask",
-              reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path4.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval.`
+              reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path7.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval.`
             };
           }
         }
       }
-      if (prefs.confirmFileOverwrites && toolName === "write_file" && args.Overwrite === true && targetPath && fs5.existsSync(targetPath) && !targetPath.includes(".ai-dev-crew") && !targetPath.includes("brain")) {
+      if (prefs.confirmFileOverwrites && toolName === "write_file" && args.Overwrite === true && targetPath && fs6.existsSync(targetPath) && !targetPath.includes(".ai-dev-crew") && !targetPath.includes("brain")) {
         let gateApproved = false;
         if (store && hasProject) {
           gateApproved = new ApprovalEngine(store).hasApprovedGate("destructive_file_op");
@@ -5651,7 +7465,7 @@ function handleHookPayload(payload, dataDirOverride) {
         if (!gateApproved) {
           return {
             decision: "ask",
-            reason: `AI Dev Crew Safety Guard: Overwriting existing file ${path4.basename(targetPath)} requires confirmation.`
+            reason: `AI Dev Crew Safety Guard: Overwriting existing file ${path7.basename(targetPath)} requires confirmation.`
           };
         }
       }
@@ -5666,7 +7480,7 @@ function handleHookPayload(payload, dataDirOverride) {
     if (store && hasProject && payload.toolCall?.name) {
       const name = payload.toolCall.name;
       if (name !== "crew_ui_get_snapshot") {
-        store.appendAudit({
+        safeAppendAudit(store, {
           category: payload.error ? "error" : "lifecycle",
           agentId: null,
           summary: `Tool ${name} ${payload.error ? `failed: ${payload.error.slice(0, 120)}` : "completed"}`,
@@ -5816,12 +7630,23 @@ if (isDirectRun) {
     raw += chunk;
   });
   process.stdin.on("end", () => {
+    let parsedEventName = "";
     try {
       const payload = raw.trim() ? JSON.parse(raw) : {};
+      parsedEventName = typeof payload.hookEventName === "string" ? payload.hookEventName : "";
       const result = handleHookPayload(payload);
       process.stdout.write(JSON.stringify(result));
     } catch {
-      process.stdout.write("{}");
+      if (parsedEventName === "PreToolUse") {
+        process.stdout.write(
+          JSON.stringify({
+            decision: "force_ask",
+            reason: "Helion Crew PreToolUse safety hook encountered an internal error; manual confirmation required."
+          })
+        );
+      } else {
+        process.stdout.write("{}");
+      }
     }
   });
 }

@@ -101,6 +101,7 @@
 
 /* Switchable Host-Adaptive Theme: Follows Antigravity IDE Theme */
 :root[data-theme='host'] {
+  color-scheme: dark;
   --bg-primary: var(--color-background-primary, #0b1019);
   --bg-secondary: var(--color-background-secondary, #121a28);
   --bg-elevated: var(--color-background-tertiary, #1a2436);

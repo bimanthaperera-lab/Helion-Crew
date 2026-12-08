@@ -458,26 +458,72 @@ export class OrchestratorService {
     if (!project) throw new Error('Project not initialized in workspace.');
 
     const skipped = new Set(input.skipPhases ?? []);
+    const activeAgentsCount = Object.values(project.agents).filter((a) => a.active).length;
+    const fastTrack = getFastTrackPhasePlan({
+      projectType: project.projectType,
+      activeAgentsCount,
+      config: this.getTokenOptimizationConfig(),
+      workflowProfile: project.workflowProfile,
+    });
+    const requiredReviewerPhases = new Set(fastTrack.reviewerPhases);
+
+    // Validate skipPhases to prevent invalid transitions or bypassing required reviewer gates
+    if (skipped.has(input.phase)) {
+      throw new Error(
+        `Invalid skipPhases: cannot skip target Phase ${input.phase} while transitioning to it.`,
+      );
+    }
+    for (const skipPhase of skipped) {
+      if (project.phaseStatus[String(skipPhase)] === 'completed') {
+        throw new Error(
+          `Invalid skipPhases: Phase ${skipPhase} is already completed and cannot be skipped.`,
+        );
+      }
+      if (
+        !input.bypassReviewGate &&
+        requiredReviewerPhases.has(skipPhase) &&
+        project.phaseStatus[String(skipPhase)] !== 'skipped'
+      ) {
+        throw new Error(
+          `Cannot skip required reviewer Phase ${skipPhase} via skipPhases without bypassReviewGate. Complete crew-security adversarial review for Phase ${skipPhase} before advancing.`,
+        );
+      }
+    }
 
     // Enforce crew-security adversarial PASS gate when advancing forward past an active reviewer phase
     const reviewerActive = Boolean(project.agents['crew-security']?.active);
     if (reviewerActive && !input.bypassReviewGate && input.phase > project.currentPhase) {
-      const activeAgentsCount = Object.values(project.agents).filter((a) => a.active).length;
-      const fastTrack = getFastTrackPhasePlan({
-        projectType: project.projectType,
-        activeAgentsCount,
-        config: this.getTokenOptimizationConfig(),
-        workflowProfile: project.workflowProfile,
-      });
-      const requiredReviewerPhases = new Set(fastTrack.reviewerPhases);
+      const tasks = store.getTasks();
       for (let pNum = project.currentPhase; pNum < input.phase; pNum++) {
         if (skipped.has(pNum) || project.phaseStatus[String(pNum)] === 'skipped') continue;
         if (!requiredReviewerPhases.has(pNum)) continue;
+
         const review = project.phaseReviews?.[String(pNum)];
-        if (review?.verdict !== 'PASS') {
-          const currentState = review ? `${review.verdict} (attempt #${review.attempts})` : 'NOT_REVIEWED';
+        const reviewerValid =
+          Boolean(review) && resolveAgentId(review!.reviewerAgent) === 'crew-security';
+        const rejectedTasks = tasks.filter(
+          (t) => t.phase === pNum && t.reviewVerdict === 'REJECT',
+        );
+
+        if (review?.verdict !== 'PASS' || !reviewerValid) {
+          const currentState = review
+            ? !reviewerValid
+              ? `${review.verdict} by unauthorized reviewer ${review.reviewerAgent} (attempt #${review.attempts})`
+              : `${review.verdict} (attempt #${review.attempts})`
+            : 'NOT_REVIEWED';
+          const rejectedSuffix =
+            rejectedTasks.length > 0
+              ? ` Unresolved rejected task(s): ${rejectedTasks.map((t) => t.id).join(', ')}.`
+              : '';
           throw new Error(
-            `Cannot advance from Phase ${pNum} to Phase ${input.phase}: crew-security has not recorded a PASS verdict for Phase ${pNum} (current: ${currentState}). Run crew-security adversarial review and record its verdict via crew_record_review before advancing.`,
+            `Cannot advance from Phase ${pNum} to Phase ${input.phase}: crew-security has not recorded a PASS verdict for Phase ${pNum} (current: ${currentState}).${rejectedSuffix} Run crew-security adversarial review and record its verdict via crew_record_review before advancing.`,
+          );
+        }
+
+        if (rejectedTasks.length > 0) {
+          const rejectedIds = rejectedTasks.map((t) => t.id).join(', ');
+          throw new Error(
+            `Cannot advance from Phase ${pNum} to Phase ${input.phase}: Phase ${pNum} still has unresolved rejected task(s): ${rejectedIds}. Fix and re-verify via crew_record_review before advancing.`,
           );
         }
       }
@@ -490,6 +536,8 @@ export class OrchestratorService {
         project.phaseStatus[String(p.number)] = 'completed';
       } else if (p.number === input.phase) {
         project.phaseStatus[String(p.number)] = 'in_progress';
+      } else if (p.number > input.phase && project.phaseStatus[String(p.number)] === 'in_progress') {
+        project.phaseStatus[String(p.number)] = 'pending';
       }
     }
     project.currentPhase = input.phase;
@@ -528,22 +576,67 @@ export class OrchestratorService {
 
     const now = new Date().toISOString();
     const reviewerId = resolveAgentId(input.reviewerAgent ?? 'crew-security');
+    if (reviewerId !== 'crew-security') {
+      throw new Error(
+        `Unauthorized reviewer "${input.reviewerAgent}": only crew-security may record adversarial review verdicts.`,
+      );
+    }
+
+    const tasks = store.getTasks();
+    let updatedTask: CrewTask | null = null;
+    if (input.taskId !== undefined) {
+      const target = tasks.find((t) => t.id === input.taskId);
+      if (!target) {
+        throw new Error(`Task not found: ${input.taskId}`);
+      }
+      if (target.phase !== input.phase) {
+        throw new Error(
+          `Task ${input.taskId} belongs to Phase ${target.phase}, not Phase ${input.phase}.`,
+        );
+      }
+      target.reviewVerdict = input.verdict;
+      target.reviewAttempts = (target.reviewAttempts ?? 0) + 1;
+      if (input.verdict === 'REJECT') {
+        target.lastError = `Code Reviewer REJECT (#${target.reviewAttempts}): ${input.summary}`;
+        if (target.status === 'completed' || target.status === 'in_review') {
+          target.status = 'in_progress';
+          target.progressPercent = Math.min(target.progressPercent, 90);
+        }
+      }
+      target.updatedAt = now;
+      store.saveTasks(tasks);
+      updatedTask = target;
+    }
+
     const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
     if (!project.phaseReviews) project.phaseReviews = {};
     const prev = project.phaseReviews[String(input.phase)];
     const attempts = (prev?.attempts ?? 0) + 1;
+    const rejectionCount = (prev?.rejectionCount ?? 0) + (input.verdict === 'REJECT' ? 1 : 0);
     const findingsCount =
       input.findingsCount !== undefined ? input.findingsCount : input.verdict === 'REJECT' ? 1 : 0;
 
+    // Prevent a PASS on one batch/task from masking unresolved REJECT tasks in the same phase
+    const unresolvedRejectedTasks = tasks.filter(
+      (t) => t.phase === input.phase && t.reviewVerdict === 'REJECT',
+    );
+    const hasUnresolvedRejections =
+      input.verdict === 'PASS' && unresolvedRejectedTasks.length > 0;
+    const effectiveVerdict: ReviewVerdict = hasUnresolvedRejections ? 'REJECT' : input.verdict;
+    const effectiveSummary = hasUnresolvedRejections
+      ? `${input.summary} [Unresolved REJECT task(s) in Phase ${input.phase}: ${unresolvedRejectedTasks.map((t) => t.id).join(', ')}]`
+      : input.summary;
+
     const review: PhaseReviewRecord = {
       phase: input.phase,
-      verdict: input.verdict,
+      verdict: effectiveVerdict,
       reviewerAgent: reviewerId,
       ownerAgent: ownerId,
       attempts,
+      rejectionCount,
       findingsCount,
       edgeCasesTested: (input.edgeCasesTested ?? []).slice(0, 6),
-      summary: input.summary,
+      summary: effectiveSummary,
       updatedAt: now,
     };
     project.phaseReviews[String(input.phase)] = review;
@@ -554,36 +647,23 @@ export class OrchestratorService {
       project.agents[reviewerId].status = 'idle';
     }
 
-    let updatedTask: CrewTask | null = null;
-    if (input.taskId) {
-      const tasks = store.getTasks();
-      const target = tasks.find((t) => t.id === input.taskId);
-      if (target) {
-        target.reviewVerdict = input.verdict;
-        target.reviewAttempts = (target.reviewAttempts ?? 0) + 1;
-        if (input.verdict === 'REJECT') {
-          target.lastError = `Code Reviewer REJECT (#${target.reviewAttempts}): ${input.summary}`;
-        }
-        target.updatedAt = now;
-        store.saveTasks(tasks);
-        updatedTask = target;
-      }
-    }
-
-    const escalatedToUser = input.verdict === 'REJECT' && attempts >= 3;
+    const escalatedToUser = input.verdict === 'REJECT' && rejectionCount >= 3;
     store.saveProject(project);
     this.globalIndex.upsertProject(project);
     store.appendAudit({
-      category: input.verdict === 'REJECT' ? 'error' : 'lifecycle',
+      category: effectiveVerdict === 'REJECT' ? 'error' : 'lifecycle',
       agentId: reviewerId,
-      summary: `Phase ${input.phase} Code Review [${input.verdict}] (attempt #${attempts}${ownerId ? `, owner=${ownerId}` : ''}): ${input.summary.slice(0, 140)}`,
+      summary: `Phase ${input.phase} Code Review [${effectiveVerdict}] (attempt #${attempts}, rejections=${rejectionCount}${ownerId ? `, owner=${ownerId}` : ''}): ${effectiveSummary.slice(0, 140)}`,
       details: {
         phase: input.phase,
-        verdict: input.verdict,
+        verdict: effectiveVerdict,
+        submittedVerdict: input.verdict,
         attempts,
+        rejectionCount,
         findingsCount,
         ownerAgent: ownerId,
         taskId: input.taskId ?? null,
+        unresolvedRejectedTaskIds: unresolvedRejectedTasks.map((t) => t.id),
         edgeCasesTested: review.edgeCasesTested,
         escalatedToUser,
       },
@@ -894,20 +974,71 @@ export class OrchestratorService {
     const store = this.getStore(input.workspacePath);
     const engine = new ApprovalEngine(store);
     const res = engine.resolveApproval(input.approvalId, input.decision, input.userComment);
+
+    if (
+      res.status === 'approved' &&
+      (res.gateType === 'skill_script_execution' || res.gateType === 'risky_dependency_install')
+    ) {
+      const kind =
+        res.gateType === 'skill_script_execution' ? 'script_execution' : 'dependency_install';
+      const haystacks = [res.action, ...res.affectedTargets].map((s) => s.toLowerCase());
+      const normSlash = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+      for (const skill of this.skillManager.listSkills()) {
+        const idLower = skill.id.toLowerCase();
+        const escapedId = idLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const extBoundaryRe = new RegExp(`(?:^|[^a-z0-9_-])ext-${escapedId}(?![a-z0-9_-])`, 'i');
+        const adaptedNorm = normSlash(skill.paths.adaptedDir.toLowerCase());
+        const origNorm = normSlash(skill.paths.originalDir.toLowerCase());
+        const matched = haystacks.some((h) => {
+          const hNorm = normSlash(h);
+          return (
+            h === idLower ||
+            h.includes(`"${idLower}"`) ||
+            extBoundaryRe.test(h) ||
+            hNorm === adaptedNorm ||
+            hNorm.startsWith(`${adaptedNorm}/`) ||
+            hNorm === origNorm ||
+            hNorm.startsWith(`${origNorm}/`)
+          );
+        });
+        if (matched) {
+          try {
+            this.skillManager.recordSkillApproval(skill.id, kind, res.id);
+          } catch {
+            // Non-fatal if registry changed concurrently
+          }
+        }
+      }
+    }
+
     const project = store.getProject();
     if (project) this.globalIndex.upsertProject(project);
     return res;
   }
 
-  checkApproval(workspacePath: string | undefined, gateType: ApprovalGateType, phase?: number): {
+  checkApproval(
+    workspacePath: string | undefined,
+    gateType: ApprovalGateType,
+    phase?: number,
+    target?: string,
+  ): {
     approved: boolean;
     pending: ApprovalRequest[];
   } {
     const store = this.getStore(workspacePath);
     const engine = new ApprovalEngine(store);
+    const normalizedTarget = target && target.length > 0 ? target.toLowerCase() : null;
     return {
-      approved: engine.hasApprovedGate(gateType, phase),
-      pending: engine.listPending().filter((p) => p.gateType === gateType),
+      approved: engine.hasApprovedGate(gateType, phase, target),
+      pending: engine
+        .listPending()
+        .filter(
+          (p) =>
+            p.gateType === gateType &&
+            (phase === undefined || p.phase === phase) &&
+            (normalizedTarget === null ||
+              p.affectedTargets.some((t) => t.toLowerCase().includes(normalizedTarget))),
+        ),
     };
   }
 

@@ -21833,6 +21833,7 @@ var PhaseReviewRecordSchema = external_exports.object({
   reviewerAgent: external_exports.string().default("crew-security"),
   ownerAgent: external_exports.string().nullable().default(null),
   attempts: external_exports.number().int().min(1).default(1),
+  rejectionCount: external_exports.number().int().min(0).optional(),
   findingsCount: external_exports.number().int().min(0).default(0),
   edgeCasesTested: external_exports.array(external_exports.string()).default([]),
   summary: external_exports.string(),
@@ -22789,11 +22790,29 @@ var ApprovalEngine = class {
     });
     return target;
   }
-  hasApprovedGate(gateType, phase) {
+  hasApprovedGate(gateType, phase, target) {
     const approvals = this.store.getApprovals();
-    return approvals.some(
-      (a) => a.gateType === gateType && a.status === "approved" && (phase === void 0 || a.phase === phase)
-    );
+    const normalizedTarget = target && target.length > 0 ? target.toLowerCase() : null;
+    const matching = approvals.map((approval, index) => ({ approval, index })).filter(({ approval }) => {
+      if (approval.gateType !== gateType) return false;
+      if (phase !== void 0 && approval.phase !== phase) return false;
+      if (normalizedTarget !== null) {
+        return approval.affectedTargets.some(
+          (t) => t.toLowerCase().includes(normalizedTarget)
+        ) || approval.action.toLowerCase().includes(normalizedTarget);
+      }
+      return true;
+    });
+    if (matching.length === 0) return false;
+    matching.sort((a, b) => {
+      const tsA = Date.parse(a.approval.resolvedAt ?? a.approval.createdAt);
+      const tsB = Date.parse(b.approval.resolvedAt ?? b.approval.createdAt);
+      const validA = Number.isNaN(tsA) ? 0 : tsA;
+      const validB = Number.isNaN(tsB) ? 0 : tsB;
+      if (validB !== validA) return validB - validA;
+      return b.index - a.index;
+    });
+    return matching[0].approval.status === "approved";
   }
   listPending() {
     return this.store.getApprovals().filter((a) => a.status === "pending");
@@ -23094,17 +23113,56 @@ var SCRIPT_EXTENSIONS = /* @__PURE__ */ new Set([
   ".sh",
   ".bash",
   ".zsh",
+  ".fish",
   ".ps1",
   ".bat",
   ".cmd",
+  ".vbs",
   ".py",
   ".js",
   ".mjs",
   ".cjs",
   ".ts",
   ".rb",
-  ".pl"
+  ".pl",
+  ".php",
+  ".go"
 ]);
+var SCRIPT_MANIFEST_FILENAMES = /* @__PURE__ */ new Set([
+  "makefile",
+  "gnumakefile",
+  "dockerfile",
+  "rakefile",
+  "justfile"
+]);
+var RESERVED_ADAPTED_PATHS = /* @__PURE__ */ new Set([
+  "skill.md",
+  "compatibility_report.md",
+  "references/full-guide.md"
+]);
+function isReservedAdaptedPath(relPath) {
+  const normalized = path4.posix.normalize(relPath.replace(/\\/g, "/")).replace(/^(\.\/)+/, "").replace(/^\/+/, "").toLowerCase();
+  return RESERVED_ADAPTED_PATHS.has(normalized);
+}
+function isExecutableManifestFile(file) {
+  const base = path4.posix.basename(file.relPath).toLowerCase();
+  if (SCRIPT_MANIFEST_FILENAMES.has(base) || base.startsWith("dockerfile.")) {
+    return true;
+  }
+  if (base === "package.json") {
+    try {
+      const pkg = JSON.parse(file.content);
+      if (pkg.scripts && typeof pkg.scripts === "object" && Object.keys(pkg.scripts).length > 0) {
+        return true;
+      }
+    } catch {
+    }
+  }
+  return false;
+}
+function isLikelyBinaryContent(content) {
+  return content.includes("\0");
+}
 var SECURITY_SCAN_RULES = [
   {
     ruleId: "sec-pipe-to-shell",
@@ -23278,6 +23336,53 @@ function extractDependenciesFromFile(file) {
   }
   return { deps, warnings };
 }
+function normalizeLineContinuations(content) {
+  const outChars = [];
+  const lineBreaks = [{ outOffset: 0, line: 1 }];
+  let origLine = 1;
+  let i = 0;
+  while (i < content.length) {
+    if (content[i] === "\\" || content[i] === "`") {
+      let j = i + 1;
+      while (j < content.length && (content[j] === " " || content[j] === "	")) {
+        j += 1;
+      }
+      if (content[j] === "\r" && content[j + 1] === "\n") {
+        outChars.push(" ");
+        origLine += 1;
+        i = j + 2;
+        lineBreaks.push({ outOffset: outChars.length, line: origLine });
+        continue;
+      }
+      if (content[j] === "\n") {
+        outChars.push(" ");
+        origLine += 1;
+        i = j + 1;
+        lineBreaks.push({ outOffset: outChars.length, line: origLine });
+        continue;
+      }
+    }
+    const ch = content[i];
+    outChars.push(ch);
+    if (ch === "\n") {
+      origLine += 1;
+      lineBreaks.push({ outOffset: outChars.length, line: origLine });
+    }
+    i += 1;
+  }
+  const text = outChars.join("");
+  const lineAt = (offset) => {
+    let lo = 0;
+    let hi = lineBreaks.length - 1;
+    while (lo < hi) {
+      const mid = lo + hi + 1 >> 1;
+      if (lineBreaks[mid].outOffset <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lineBreaks[lo].line;
+  };
+  return { text, lineAt };
+}
 function scanFileSecurity(file, isScript) {
   const warnings = [];
   const secretHit = detectSecretsInText(file.content);
@@ -23293,21 +23398,40 @@ function scanFileSecurity(file, isScript) {
     });
   }
   const lines = file.content.split(/\r?\n/);
+  const normalized = normalizeLineContinuations(file.content);
+  const seenHits = /* @__PURE__ */ new Set();
+  const recordHit = (rule, lineNum, snippet) => {
+    const key = `${rule.ruleId}:${lineNum}`;
+    if (seenHits.has(key)) return;
+    seenHits.add(key);
+    warnings.push({
+      id: `warn-${rule.ruleId}-${lineNum}-${crypto6.randomBytes(2).toString("hex")}`,
+      severity: rule.severity,
+      file: file.relPath,
+      line: lineNum,
+      ruleId: rule.ruleId,
+      summary: rule.summary,
+      snippet: snippet.replace(/\s+/g, " ").trim().slice(0, 140)
+    });
+  };
   for (const rule of SECURITY_SCAN_RULES) {
     if (rule.scriptsOnly && !isScript) continue;
     lines.forEach((lineText, idx) => {
       if (rule.pattern.test(lineText)) {
-        warnings.push({
-          id: `warn-${rule.ruleId}-${idx + 1}-${crypto6.randomBytes(2).toString("hex")}`,
-          severity: rule.severity,
-          file: file.relPath,
-          line: idx + 1,
-          ruleId: rule.ruleId,
-          summary: rule.summary,
-          snippet: lineText.trim().slice(0, 140)
-        });
+        recordHit(rule, idx + 1, lineText);
       }
     });
+    const flags = rule.pattern.flags.includes("g") ? rule.pattern.flags : `${rule.pattern.flags}g`;
+    const globalPattern = new RegExp(rule.pattern.source, flags);
+    let m;
+    while ((m = globalPattern.exec(normalized.text)) !== null) {
+      if (m[0].length === 0) {
+        globalPattern.lastIndex += 1;
+        continue;
+      }
+      const lineNum = normalized.lineAt(m.index);
+      recordHit(rule, lineNum, m[0]);
+    }
   }
   return warnings;
 }
@@ -23544,7 +23668,8 @@ function analyzeAndAdaptSkill(folderHint, files) {
       continue;
     }
     const ext = path4.posix.extname(file.relPath).toLowerCase();
-    const isScript = SCRIPT_EXTENSIONS.has(ext) || file.relPath.toLowerCase().startsWith("scripts/");
+    const hasShebang = /^#!/.test(file.content.replace(/^\uFEFF/, ""));
+    const isScript = SCRIPT_EXTENSIONS.has(ext) || file.relPath.toLowerCase().startsWith("scripts/") || hasShebang || isExecutableManifestFile(file);
     if (isScript) {
       scripts.push(file.relPath);
       securityWarnings.push(...scanFileSecurity(file, true));
@@ -23560,11 +23685,15 @@ function analyzeAndAdaptSkill(folderHint, files) {
     } else if (file.relPath.toLowerCase().startsWith("references/") || ext === ".md" || ext === ".txt") {
       references.push(file.relPath);
       securityWarnings.push(...scanFileSecurity(file, false));
+    } else if (!isLikelyBinaryContent(file.content)) {
+      securityWarnings.push(...scanFileSecurity(file, false));
     }
     const depScan = extractDependenciesFromFile(file);
     for (const d of depScan.deps) dependenciesSet.add(d);
     securityWarnings.push(...depScan.warnings);
-    safeSupportFiles.push(file);
+    if (!isReservedAdaptedPath(file.relPath)) {
+      safeSupportFiles.push(file);
+    }
   }
   const dependencies = [...dependenciesSet];
   if (scripts.length > 0) {
@@ -23989,11 +24118,13 @@ async function fetchGitHubSkills(repoUrl, options) {
 
 // src/skills/skill-manager.ts
 function writeFilesSafe(baseDir, files) {
-  fs4.mkdirSync(baseDir, { recursive: true });
+  const resolvedBase = path6.resolve(baseDir);
+  fs4.mkdirSync(resolvedBase, { recursive: true });
   for (const file of files) {
     const cleanRel = file.relPath.replace(/\\/g, "/").replace(/^\/+/, "");
     if (cleanRel.includes("..")) continue;
-    const target = path6.join(baseDir, cleanRel);
+    const target = path6.resolve(resolvedBase, cleanRel);
+    if (!target.startsWith(resolvedBase + path6.sep)) continue;
     fs4.mkdirSync(path6.dirname(target), { recursive: true });
     fs4.writeFileSync(target, file.content, "utf8");
   }
@@ -24108,6 +24239,7 @@ var SkillManager = class {
     const adaptedDir = path6.join(this.adaptedRoot, analyzed.id);
     if (fs4.existsSync(adaptedDir)) fs4.rmSync(adaptedDir, { recursive: true, force: true });
     fs4.mkdirSync(adaptedDir, { recursive: true });
+    writeFilesSafe(adaptedDir, analyzed.safeSupportFiles);
     let activeDescription = analyzed.description;
     let slimmingMeta;
     if (analyzed.adaptedSkillMd) {
@@ -24145,7 +24277,6 @@ var SkillManager = class {
       analyzed.compatibilityReportMd,
       "utf8"
     );
-    writeFilesSafe(adaptedDir, analyzed.safeSupportFiles);
     const validatedAgents = [
       ...new Set(
         (params.assignToAgents ?? []).map((a) => a === "all" ? "all" : resolveAgentId(a)).filter((a) => this.isValidAgentId(a))
@@ -25856,24 +25987,53 @@ var OrchestratorService = class {
     const project = store.getProject();
     if (!project) throw new Error("Project not initialized in workspace.");
     const skipped = new Set(input.skipPhases ?? []);
+    const activeAgentsCount = Object.values(project.agents).filter((a) => a.active).length;
+    const fastTrack = getFastTrackPhasePlan({
+      projectType: project.projectType,
+      activeAgentsCount,
+      config: this.getTokenOptimizationConfig(),
+      workflowProfile: project.workflowProfile
+    });
+    const requiredReviewerPhases = new Set(fastTrack.reviewerPhases);
+    if (skipped.has(input.phase)) {
+      throw new Error(
+        `Invalid skipPhases: cannot skip target Phase ${input.phase} while transitioning to it.`
+      );
+    }
+    for (const skipPhase of skipped) {
+      if (project.phaseStatus[String(skipPhase)] === "completed") {
+        throw new Error(
+          `Invalid skipPhases: Phase ${skipPhase} is already completed and cannot be skipped.`
+        );
+      }
+      if (!input.bypassReviewGate && requiredReviewerPhases.has(skipPhase) && project.phaseStatus[String(skipPhase)] !== "skipped") {
+        throw new Error(
+          `Cannot skip required reviewer Phase ${skipPhase} via skipPhases without bypassReviewGate. Complete crew-security adversarial review for Phase ${skipPhase} before advancing.`
+        );
+      }
+    }
     const reviewerActive = Boolean(project.agents["crew-security"]?.active);
     if (reviewerActive && !input.bypassReviewGate && input.phase > project.currentPhase) {
-      const activeAgentsCount = Object.values(project.agents).filter((a) => a.active).length;
-      const fastTrack = getFastTrackPhasePlan({
-        projectType: project.projectType,
-        activeAgentsCount,
-        config: this.getTokenOptimizationConfig(),
-        workflowProfile: project.workflowProfile
-      });
-      const requiredReviewerPhases = new Set(fastTrack.reviewerPhases);
+      const tasks = store.getTasks();
       for (let pNum = project.currentPhase; pNum < input.phase; pNum++) {
         if (skipped.has(pNum) || project.phaseStatus[String(pNum)] === "skipped") continue;
         if (!requiredReviewerPhases.has(pNum)) continue;
         const review = project.phaseReviews?.[String(pNum)];
-        if (review?.verdict !== "PASS") {
-          const currentState = review ? `${review.verdict} (attempt #${review.attempts})` : "NOT_REVIEWED";
+        const reviewerValid = Boolean(review) && resolveAgentId(review.reviewerAgent) === "crew-security";
+        const rejectedTasks = tasks.filter(
+          (t) => t.phase === pNum && t.reviewVerdict === "REJECT"
+        );
+        if (review?.verdict !== "PASS" || !reviewerValid) {
+          const currentState = review ? !reviewerValid ? `${review.verdict} by unauthorized reviewer ${review.reviewerAgent} (attempt #${review.attempts})` : `${review.verdict} (attempt #${review.attempts})` : "NOT_REVIEWED";
+          const rejectedSuffix = rejectedTasks.length > 0 ? ` Unresolved rejected task(s): ${rejectedTasks.map((t) => t.id).join(", ")}.` : "";
           throw new Error(
-            `Cannot advance from Phase ${pNum} to Phase ${input.phase}: crew-security has not recorded a PASS verdict for Phase ${pNum} (current: ${currentState}). Run crew-security adversarial review and record its verdict via crew_record_review before advancing.`
+            `Cannot advance from Phase ${pNum} to Phase ${input.phase}: crew-security has not recorded a PASS verdict for Phase ${pNum} (current: ${currentState}).${rejectedSuffix} Run crew-security adversarial review and record its verdict via crew_record_review before advancing.`
+          );
+        }
+        if (rejectedTasks.length > 0) {
+          const rejectedIds = rejectedTasks.map((t) => t.id).join(", ");
+          throw new Error(
+            `Cannot advance from Phase ${pNum} to Phase ${input.phase}: Phase ${pNum} still has unresolved rejected task(s): ${rejectedIds}. Fix and re-verify via crew_record_review before advancing.`
           );
         }
       }
@@ -25885,6 +26045,8 @@ var OrchestratorService = class {
         project.phaseStatus[String(p.number)] = "completed";
       } else if (p.number === input.phase) {
         project.phaseStatus[String(p.number)] = "in_progress";
+      } else if (p.number > input.phase && project.phaseStatus[String(p.number)] === "in_progress") {
+        project.phaseStatus[String(p.number)] = "pending";
       }
     }
     project.currentPhase = input.phase;
@@ -25911,20 +26073,58 @@ var OrchestratorService = class {
     if (!project) throw new Error("Project not initialized in workspace.");
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const reviewerId = resolveAgentId(input.reviewerAgent ?? "crew-security");
+    if (reviewerId !== "crew-security") {
+      throw new Error(
+        `Unauthorized reviewer "${input.reviewerAgent}": only crew-security may record adversarial review verdicts.`
+      );
+    }
+    const tasks = store.getTasks();
+    let updatedTask = null;
+    if (input.taskId !== void 0) {
+      const target = tasks.find((t) => t.id === input.taskId);
+      if (!target) {
+        throw new Error(`Task not found: ${input.taskId}`);
+      }
+      if (target.phase !== input.phase) {
+        throw new Error(
+          `Task ${input.taskId} belongs to Phase ${target.phase}, not Phase ${input.phase}.`
+        );
+      }
+      target.reviewVerdict = input.verdict;
+      target.reviewAttempts = (target.reviewAttempts ?? 0) + 1;
+      if (input.verdict === "REJECT") {
+        target.lastError = `Code Reviewer REJECT (#${target.reviewAttempts}): ${input.summary}`;
+        if (target.status === "completed" || target.status === "in_review") {
+          target.status = "in_progress";
+          target.progressPercent = Math.min(target.progressPercent, 90);
+        }
+      }
+      target.updatedAt = now;
+      store.saveTasks(tasks);
+      updatedTask = target;
+    }
     const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
     if (!project.phaseReviews) project.phaseReviews = {};
     const prev = project.phaseReviews[String(input.phase)];
     const attempts = (prev?.attempts ?? 0) + 1;
+    const rejectionCount = (prev?.rejectionCount ?? 0) + (input.verdict === "REJECT" ? 1 : 0);
     const findingsCount = input.findingsCount !== void 0 ? input.findingsCount : input.verdict === "REJECT" ? 1 : 0;
+    const unresolvedRejectedTasks = tasks.filter(
+      (t) => t.phase === input.phase && t.reviewVerdict === "REJECT"
+    );
+    const hasUnresolvedRejections = input.verdict === "PASS" && unresolvedRejectedTasks.length > 0;
+    const effectiveVerdict = hasUnresolvedRejections ? "REJECT" : input.verdict;
+    const effectiveSummary = hasUnresolvedRejections ? `${input.summary} [Unresolved REJECT task(s) in Phase ${input.phase}: ${unresolvedRejectedTasks.map((t) => t.id).join(", ")}]` : input.summary;
     const review = {
       phase: input.phase,
-      verdict: input.verdict,
+      verdict: effectiveVerdict,
       reviewerAgent: reviewerId,
       ownerAgent: ownerId,
       attempts,
+      rejectionCount,
       findingsCount,
       edgeCasesTested: (input.edgeCasesTested ?? []).slice(0, 6),
-      summary: input.summary,
+      summary: effectiveSummary,
       updatedAt: now
     };
     project.phaseReviews[String(input.phase)] = review;
@@ -25933,35 +26133,23 @@ var OrchestratorService = class {
       project.agents[reviewerId].lastActiveAt = now;
       project.agents[reviewerId].status = "idle";
     }
-    let updatedTask = null;
-    if (input.taskId) {
-      const tasks = store.getTasks();
-      const target = tasks.find((t) => t.id === input.taskId);
-      if (target) {
-        target.reviewVerdict = input.verdict;
-        target.reviewAttempts = (target.reviewAttempts ?? 0) + 1;
-        if (input.verdict === "REJECT") {
-          target.lastError = `Code Reviewer REJECT (#${target.reviewAttempts}): ${input.summary}`;
-        }
-        target.updatedAt = now;
-        store.saveTasks(tasks);
-        updatedTask = target;
-      }
-    }
-    const escalatedToUser = input.verdict === "REJECT" && attempts >= 3;
+    const escalatedToUser = input.verdict === "REJECT" && rejectionCount >= 3;
     store.saveProject(project);
     this.globalIndex.upsertProject(project);
     store.appendAudit({
-      category: input.verdict === "REJECT" ? "error" : "lifecycle",
+      category: effectiveVerdict === "REJECT" ? "error" : "lifecycle",
       agentId: reviewerId,
-      summary: `Phase ${input.phase} Code Review [${input.verdict}] (attempt #${attempts}${ownerId ? `, owner=${ownerId}` : ""}): ${input.summary.slice(0, 140)}`,
+      summary: `Phase ${input.phase} Code Review [${effectiveVerdict}] (attempt #${attempts}, rejections=${rejectionCount}${ownerId ? `, owner=${ownerId}` : ""}): ${effectiveSummary.slice(0, 140)}`,
       details: {
         phase: input.phase,
-        verdict: input.verdict,
+        verdict: effectiveVerdict,
+        submittedVerdict: input.verdict,
         attempts,
+        rejectionCount,
         findingsCount,
         ownerAgent: ownerId,
         taskId: input.taskId ?? null,
+        unresolvedRejectedTaskIds: unresolvedRejectedTasks.map((t) => t.id),
         edgeCasesTested: review.edgeCasesTested,
         escalatedToUser
       }
@@ -26199,16 +26387,41 @@ var OrchestratorService = class {
     const store = this.getStore(input.workspacePath);
     const engine = new ApprovalEngine(store);
     const res = engine.resolveApproval(input.approvalId, input.decision, input.userComment);
+    if (res.status === "approved" && (res.gateType === "skill_script_execution" || res.gateType === "risky_dependency_install")) {
+      const kind = res.gateType === "skill_script_execution" ? "script_execution" : "dependency_install";
+      const haystacks = [res.action, ...res.affectedTargets].map((s) => s.toLowerCase());
+      const normSlash = (p) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+      for (const skill of this.skillManager.listSkills()) {
+        const idLower = skill.id.toLowerCase();
+        const escapedId = idLower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const extBoundaryRe = new RegExp(`(?:^|[^a-z0-9_-])ext-${escapedId}(?![a-z0-9_-])`, "i");
+        const adaptedNorm = normSlash(skill.paths.adaptedDir.toLowerCase());
+        const origNorm = normSlash(skill.paths.originalDir.toLowerCase());
+        const matched = haystacks.some((h) => {
+          const hNorm = normSlash(h);
+          return h === idLower || h.includes(`"${idLower}"`) || extBoundaryRe.test(h) || hNorm === adaptedNorm || hNorm.startsWith(`${adaptedNorm}/`) || hNorm === origNorm || hNorm.startsWith(`${origNorm}/`);
+        });
+        if (matched) {
+          try {
+            this.skillManager.recordSkillApproval(skill.id, kind, res.id);
+          } catch {
+          }
+        }
+      }
+    }
     const project = store.getProject();
     if (project) this.globalIndex.upsertProject(project);
     return res;
   }
-  checkApproval(workspacePath, gateType, phase) {
+  checkApproval(workspacePath, gateType, phase, target) {
     const store = this.getStore(workspacePath);
     const engine = new ApprovalEngine(store);
+    const normalizedTarget = target && target.length > 0 ? target.toLowerCase() : null;
     return {
-      approved: engine.hasApprovedGate(gateType, phase),
-      pending: engine.listPending().filter((p) => p.gateType === gateType)
+      approved: engine.hasApprovedGate(gateType, phase, target),
+      pending: engine.listPending().filter(
+        (p) => p.gateType === gateType && (phase === void 0 || p.phase === phase) && (normalizedTarget === null || p.affectedTargets.some((t) => t.toLowerCase().includes(normalizedTarget)))
+      )
     };
   }
   postMessage(input) {
@@ -27737,7 +27950,7 @@ server.registerTool(
       action: `Approve imported skill "${skillId}" ${kind.replace("_", " ")}: ${target}`,
       rationale: `Imported skill "${skill.displayName}" (${skill.source.repo ?? "local"}) includes ${kind === "script_execution" ? "an executable script" : "external dependencies"} with ${skill.securityWarnings.length} security warning(s).`,
       expectedImpact: kind === "script_execution" ? `Executes imported script "${target}" on your local environment.` : `Installs external dependencies (${target}) into the project environment.`,
-      affectedTargets: [target, skill.paths.adaptedDir]
+      affectedTargets: [skillId, target, skill.paths.adaptedDir]
     });
     return jsonResult(
       `Created mandatory approval ${approval.id} [${gateType}] for skill "${skillId}". Pause until user approves.`,

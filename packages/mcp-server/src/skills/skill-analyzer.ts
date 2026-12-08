@@ -67,9 +67,11 @@ const SCRIPT_EXTENSIONS = new Set([
   '.sh',
   '.bash',
   '.zsh',
+  '.fish',
   '.ps1',
   '.bat',
   '.cmd',
+  '.vbs',
   '.py',
   '.js',
   '.mjs',
@@ -77,7 +79,54 @@ const SCRIPT_EXTENSIONS = new Set([
   '.ts',
   '.rb',
   '.pl',
+  '.php',
+  '.go',
 ]);
+
+const SCRIPT_MANIFEST_FILENAMES = new Set([
+  'makefile',
+  'gnumakefile',
+  'dockerfile',
+  'rakefile',
+  'justfile',
+]);
+
+const RESERVED_ADAPTED_PATHS = new Set([
+  'skill.md',
+  'compatibility_report.md',
+  'references/full-guide.md',
+]);
+
+function isReservedAdaptedPath(relPath: string): boolean {
+  const normalized = path.posix
+    .normalize(relPath.replace(/\\/g, '/'))
+    .replace(/^(\.\/)+/, '')
+    .replace(/^\/+/, '')
+    .toLowerCase();
+  return RESERVED_ADAPTED_PATHS.has(normalized);
+}
+
+function isExecutableManifestFile(file: RawSkillFile): boolean {
+  const base = path.posix.basename(file.relPath).toLowerCase();
+  if (SCRIPT_MANIFEST_FILENAMES.has(base) || base.startsWith('dockerfile.')) {
+    return true;
+  }
+  if (base === 'package.json') {
+    try {
+      const pkg = JSON.parse(file.content) as { scripts?: Record<string, unknown> };
+      if (pkg.scripts && typeof pkg.scripts === 'object' && Object.keys(pkg.scripts).length > 0) {
+        return true;
+      }
+    } catch {
+      // Malformed package.json is flagged by extractDependenciesFromFile and still scanned below
+    }
+  }
+  return false;
+}
+
+function isLikelyBinaryContent(content: string): boolean {
+  return content.includes('\0');
+}
 
 interface SecurityPattern {
   ruleId: string;
@@ -292,6 +341,61 @@ function extractDependenciesFromFile(file: RawSkillFile): {
   return { deps, warnings };
 }
 
+function normalizeLineContinuations(content: string): {
+  text: string;
+  lineAt: (offset: number) => number;
+} {
+  const outChars: string[] = [];
+  const lineBreaks: Array<{ outOffset: number; line: number }> = [{ outOffset: 0, line: 1 }];
+  let origLine = 1;
+  let i = 0;
+
+  while (i < content.length) {
+    if (content[i] === '\\' || content[i] === '`') {
+      let j = i + 1;
+      while (j < content.length && (content[j] === ' ' || content[j] === '\t')) {
+        j += 1;
+      }
+      if (content[j] === '\r' && content[j + 1] === '\n') {
+        outChars.push(' ');
+        origLine += 1;
+        i = j + 2;
+        lineBreaks.push({ outOffset: outChars.length, line: origLine });
+        continue;
+      }
+      if (content[j] === '\n') {
+        outChars.push(' ');
+        origLine += 1;
+        i = j + 1;
+        lineBreaks.push({ outOffset: outChars.length, line: origLine });
+        continue;
+      }
+    }
+
+    const ch = content[i];
+    outChars.push(ch);
+    if (ch === '\n') {
+      origLine += 1;
+      lineBreaks.push({ outOffset: outChars.length, line: origLine });
+    }
+    i += 1;
+  }
+
+  const text = outChars.join('');
+  const lineAt = (offset: number): number => {
+    let lo = 0;
+    let hi = lineBreaks.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineBreaks[mid].outOffset <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lineBreaks[lo].line;
+  };
+
+  return { text, lineAt };
+}
+
 function scanFileSecurity(file: RawSkillFile, isScript: boolean): SkillSecurityWarning[] {
   const warnings: SkillSecurityWarning[] = [];
   const secretHit = detectSecretsInText(file.content);
@@ -308,21 +412,48 @@ function scanFileSecurity(file: RawSkillFile, isScript: boolean): SkillSecurityW
   }
 
   const lines = file.content.split(/\r?\n/);
+  const normalized = normalizeLineContinuations(file.content);
+  const seenHits = new Set<string>();
+
+  const recordHit = (rule: SecurityPattern, lineNum: number, snippet: string) => {
+    const key = `${rule.ruleId}:${lineNum}`;
+    if (seenHits.has(key)) return;
+    seenHits.add(key);
+    warnings.push({
+      id: `warn-${rule.ruleId}-${lineNum}-${crypto.randomBytes(2).toString('hex')}`,
+      severity: rule.severity,
+      file: file.relPath,
+      line: lineNum,
+      ruleId: rule.ruleId,
+      summary: rule.summary,
+      snippet: snippet.replace(/\s+/g, ' ').trim().slice(0, 140),
+    });
+  };
+
   for (const rule of SECURITY_SCAN_RULES) {
     if (rule.scriptsOnly && !isScript) continue;
+
+    // 1. Per-line scan (single-line hits)
     lines.forEach((lineText, idx) => {
       if (rule.pattern.test(lineText)) {
-        warnings.push({
-          id: `warn-${rule.ruleId}-${idx + 1}-${crypto.randomBytes(2).toString('hex')}`,
-          severity: rule.severity,
-          file: file.relPath,
-          line: idx + 1,
-          ruleId: rule.ruleId,
-          summary: rule.summary,
-          snippet: lineText.trim().slice(0, 140),
-        });
+        recordHit(rule, idx + 1, lineText);
       }
     });
+
+    // 2. Full-content scan on continuation-normalized text (multi-line & line-continued hits)
+    const flags = rule.pattern.flags.includes('g')
+      ? rule.pattern.flags
+      : `${rule.pattern.flags}g`;
+    const globalPattern = new RegExp(rule.pattern.source, flags);
+    let m: RegExpExecArray | null;
+    while ((m = globalPattern.exec(normalized.text)) !== null) {
+      if (m[0].length === 0) {
+        globalPattern.lastIndex += 1;
+        continue;
+      }
+      const lineNum = normalized.lineAt(m.index);
+      recordHit(rule, lineNum, m[0]);
+    }
   }
 
   return warnings;
@@ -609,8 +740,12 @@ export function analyzeAndAdaptSkill(
     }
 
     const ext = path.posix.extname(file.relPath).toLowerCase();
+    const hasShebang = /^#!/.test(file.content.replace(/^\uFEFF/, ''));
     const isScript =
-      SCRIPT_EXTENSIONS.has(ext) || file.relPath.toLowerCase().startsWith('scripts/');
+      SCRIPT_EXTENSIONS.has(ext) ||
+      file.relPath.toLowerCase().startsWith('scripts/') ||
+      hasShebang ||
+      isExecutableManifestFile(file);
 
     if (isScript) {
       scripts.push(file.relPath);
@@ -631,13 +766,17 @@ export function analyzeAndAdaptSkill(
     ) {
       references.push(file.relPath);
       securityWarnings.push(...scanFileSecurity(file, false));
+    } else if (!isLikelyBinaryContent(file.content)) {
+      securityWarnings.push(...scanFileSecurity(file, false));
     }
 
     const depScan = extractDependenciesFromFile(file);
     for (const d of depScan.deps) dependenciesSet.add(d);
     securityWarnings.push(...depScan.warnings);
 
-    safeSupportFiles.push(file);
+    if (!isReservedAdaptedPath(file.relPath)) {
+      safeSupportFiles.push(file);
+    }
   }
 
   const dependencies = [...dependenciesSet];

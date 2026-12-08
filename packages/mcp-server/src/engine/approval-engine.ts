@@ -102,14 +102,36 @@ export class ApprovalEngine {
     return target;
   }
 
-  hasApprovedGate(gateType: ApprovalGateType, phase?: number): boolean {
+  hasApprovedGate(gateType: ApprovalGateType, phase?: number, target?: string): boolean {
     const approvals = this.store.getApprovals();
-    return approvals.some(
-      (a) =>
-        a.gateType === gateType &&
-        a.status === 'approved' &&
-        (phase === undefined || a.phase === phase),
-    );
+    const normalizedTarget = target && target.length > 0 ? target.toLowerCase() : null;
+    const matching = approvals
+      .map((approval, index) => ({ approval, index }))
+      .filter(({ approval }) => {
+        if (approval.gateType !== gateType) return false;
+        if (phase !== undefined && approval.phase !== phase) return false;
+        if (normalizedTarget !== null) {
+          return (
+            approval.affectedTargets.some((t) =>
+              t.toLowerCase().includes(normalizedTarget),
+            ) || approval.action.toLowerCase().includes(normalizedTarget)
+          );
+        }
+        return true;
+      });
+
+    if (matching.length === 0) return false;
+
+    matching.sort((a, b) => {
+      const tsA = Date.parse(a.approval.resolvedAt ?? a.approval.createdAt);
+      const tsB = Date.parse(b.approval.resolvedAt ?? b.approval.createdAt);
+      const validA = Number.isNaN(tsA) ? 0 : tsA;
+      const validB = Number.isNaN(tsB) ? 0 : tsB;
+      if (validB !== validA) return validB - validA;
+      return b.index - a.index;
+    });
+
+    return matching[0].approval.status === 'approved';
   }
 
   listPending(): ApprovalRequest[] {

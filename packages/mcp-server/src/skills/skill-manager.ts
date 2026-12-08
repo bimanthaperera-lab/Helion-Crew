@@ -30,11 +30,13 @@ export interface ImportOutcome {
 }
 
 function writeFilesSafe(baseDir: string, files: RawSkillFile[]): void {
-  fs.mkdirSync(baseDir, { recursive: true });
+  const resolvedBase = path.resolve(baseDir);
+  fs.mkdirSync(resolvedBase, { recursive: true });
   for (const file of files) {
     const cleanRel = file.relPath.replace(/\\/g, '/').replace(/^\/+/, '');
     if (cleanRel.includes('..')) continue; // Prevent path traversal
-    const target = path.join(baseDir, cleanRel);
+    const target = path.resolve(resolvedBase, cleanRel);
+    if (!target.startsWith(resolvedBase + path.sep)) continue;
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, file.content, 'utf8');
   }
@@ -176,10 +178,14 @@ export class SkillManager {
     if (fs.existsSync(originalDir)) fs.rmSync(originalDir, { recursive: true, force: true });
     writeFilesSafe(originalDir, params.files);
 
-    // 2. Write Antigravity compatibility layer (excluding blocked Claude hooks/configs)
+    // 2. Write Antigravity compatibility layer (excluding blocked Claude hooks/configs & reserved paths)
     const adaptedDir = path.join(this.adaptedRoot, analyzed.id);
     if (fs.existsSync(adaptedDir)) fs.rmSync(adaptedDir, { recursive: true, force: true });
     fs.mkdirSync(adaptedDir, { recursive: true });
+
+    // Write support files FIRST so Helion's generated SKILL.md, references/full-guide.md,
+    // and COMPATIBILITY_REPORT.md can never be overwritten by untrusted imported files.
+    writeFilesSafe(adaptedDir, analyzed.safeSupportFiles);
 
     let activeDescription = analyzed.description;
     let slimmingMeta: ImportedSkillRecord['slimming'] | undefined;
@@ -219,7 +225,6 @@ export class SkillManager {
       analyzed.compatibilityReportMd,
       'utf8',
     );
-    writeFilesSafe(adaptedDir, analyzed.safeSupportFiles);
 
     const validatedAgents = [
       ...new Set(

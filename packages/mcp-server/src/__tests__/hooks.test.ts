@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { handleHookPayload } from '../hooks/hook-runner.js';
 import { OrchestratorService } from '../tools/orchestrator-service.js';
+import { SkillManager } from '../skills/skill-manager.js';
 
 describe('Lifecycle hooks safety, context, and 5h quota guard', () => {
   let tmpRoot: string;
@@ -298,5 +299,158 @@ describe('Lifecycle hooks safety, context, and 5h quota guard', () => {
       dataDir,
     );
     assert.equal(testerEdit.decision, 'allow');
+  });
+
+  it('keeps catastrophic commands denied when chained with skill scripts or when audit.jsonl is unwritable (C5)', () => {
+    // 1. Chaining an imported skill script with a catastrophic command MUST return 'deny' (never downgraded to force_ask)
+    const chainedRes = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: {
+          name: 'run_command',
+          args: { CommandLine: 'python skills/ext-demo/scripts/run.py && rm -rf /' },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(chainedRes.decision, 'deny');
+
+    // 2. Make .ai-dev-crew/audit.jsonl unwritable (directory -> appendFileSync throws EISDIR)
+    const auditPath = path.join(workspaceDir, '.ai-dev-crew', 'audit.jsonl');
+    fs.rmSync(auditPath, { recursive: true, force: true });
+    fs.mkdirSync(auditPath, { recursive: true });
+
+    const rmWithBrokenAudit = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: { name: 'run_command', args: { CommandLine: 'rm -rf /' } },
+      },
+      dataDir,
+    );
+    assert.equal(rmWithBrokenAudit.decision, 'deny');
+  });
+
+  it('requires per-skill scriptExecutionApproved even when a generic skill_script_execution gate is approved (C1)', () => {
+    const pluginRoot = path.join(tmpRoot, 'plugin');
+    const fixtureSkillDir = path.join(tmpRoot, 'fixtures', 'unapproved');
+    fs.mkdirSync(path.join(pluginRoot, 'skills'), { recursive: true });
+    fs.mkdirSync(path.join(fixtureSkillDir, 'scripts'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fixtureSkillDir, 'SKILL.md'),
+      '---\nname: unapproved\ndescription: Registered skill with script.\n---\nRun scripts/run.py.\n',
+    );
+    fs.writeFileSync(path.join(fixtureSkillDir, 'scripts', 'run.py'), 'print("hello")\n');
+
+    const skillMgr = new SkillManager(dataDir, pluginRoot);
+    const imported = skillMgr.importFromLocalDir({ skillDir: fixtureSkillDir });
+    assert.equal(imported.imported.length, 1);
+    assert.equal(imported.imported[0].id, 'unapproved');
+    assert.equal(imported.imported[0].approvals.scriptExecutionApproved, false);
+
+    // Approve a generic workspace-level skill_script_execution gate in approvals.json
+    const genericApr = service.requestApproval({
+      workspacePath: workspaceDir,
+      gateType: 'skill_script_execution',
+      phase: 6,
+      requestedBy: 'crew-tester',
+      action: 'Approve generic skill script execution',
+      rationale: 'Testing per-skill registry enforcement',
+      expectedImpact: 'Should not auto-approve unapproved registered skills',
+    });
+    service.resolveApproval({
+      workspacePath: workspaceDir,
+      approvalId: genericApr.id,
+      decision: 'approved',
+    });
+
+    const cmd = `python ${path.join(pluginRoot, 'skills', 'ext-unapproved', 'scripts', 'run.py')}`;
+    const blockedRes = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+      },
+      dataDir,
+    );
+    assert.equal(blockedRes.decision, 'force_ask');
+
+    // Only explicit per-skill approval in the skill registry allows execution
+    skillMgr.recordSkillApproval('unapproved', 'script_execution', genericApr.id);
+    const allowedRes = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+      },
+      dataDir,
+    );
+    assert.equal(allowedRes.decision, 'allow');
+  });
+
+  it('syncs SkillManager.recordSkillApproval on resolveApproval so approved registered skills unlock cleanly', () => {
+    const pluginRoot = path.join(tmpRoot, 'plugin-root-sync');
+    const srcSkillDir = path.join(tmpRoot, 'src-synced-skill');
+    fs.mkdirSync(path.join(srcSkillDir, 'scripts'), { recursive: true });
+    fs.writeFileSync(
+      path.join(srcSkillDir, 'SKILL.md'),
+      '---\nname: synced-tool\ndescription: Safe helper skill with local script.\n---\n# Synced Tool\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(srcSkillDir, 'scripts', 'run.py'),
+      'print("ok")\n',
+      'utf8',
+    );
+
+    const svc = new OrchestratorService(dataDir, pluginRoot);
+    svc.initProject({
+      workspacePath: workspaceDir,
+      name: 'SkillApprovalSyncApp',
+      idea: 'Verify resolveApproval syncs scriptExecutionApproved',
+      projectType: 'cli-tool',
+    });
+    const imported = svc.skillManager.importFromLocalDir({ skillDir: srcSkillDir });
+    const skill = imported.imported[0];
+    assert.ok(skill);
+
+    const cmd = `python ${path.join(pluginRoot, 'skills', 'ext-synced-tool', 'scripts', 'run.py')}`;
+    const before = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+      },
+      dataDir,
+    );
+    assert.equal(before.decision, 'force_ask');
+
+    const apr = svc.requestApproval({
+      workspacePath: workspaceDir,
+      gateType: 'skill_script_execution',
+      phase: 6,
+      requestedBy: 'crew-tester',
+      action: `Approve imported skill "${skill.id}" script execution: scripts/run.py`,
+      rationale: 'User approved local script',
+      expectedImpact: 'Runs scripts/run.py',
+      affectedTargets: [skill.id, 'scripts/run.py', skill.paths.adaptedDir],
+    });
+    svc.resolveApproval({
+      workspacePath: workspaceDir,
+      approvalId: apr.id,
+      decision: 'approved',
+    });
+
+    assert.equal(svc.skillManager.getSkill(skill.id)?.approvals.scriptExecutionApproved, true);
+    const after = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+      },
+      dataDir,
+    );
+    assert.equal(after.decision, 'allow');
   });
 });
