@@ -293,6 +293,66 @@ export function recommendModelForTask(params: {
   };
 }
 
+/**
+ * Bumps task complexity one tier upward when a task fails review or hits repeated retries.
+ */
+export function escalateTaskComplexity(current: TaskComplexity): TaskComplexity {
+  switch (current) {
+    case 'trivial':
+      return 'standard';
+    case 'standard':
+      return 'complex';
+    case 'complex':
+    case 'critical':
+      return 'critical';
+  }
+}
+
+/**
+ * Computes an upgraded complexity + model recommendation for a repeatedly rejected task.
+ * In `task_adaptive` mode, guarantees escalation off lightweight Hydrogen tiers (`flash_lite`/`flash`)
+ * onto a higher-reasoning tier (`pro`/`inherit`) so lightweight models cannot ping-pong endlessly.
+ */
+export function recommendEscalatedModelForTask(params: {
+  currentComplexity: TaskComplexity;
+  currentRecommendedModel?: RuntimeModelTier;
+  assignedAgent: string;
+  phase: number;
+  config: TokenOptimizationConfig;
+}): TaskModelRecommendation {
+  const nextComplexity = escalateTaskComplexity(params.currentComplexity);
+  const baseRec = recommendModelForTask({
+    complexity: nextComplexity,
+    assignedAgent: params.assignedAgent,
+    phase: params.phase,
+    config: params.config,
+  });
+
+  if (
+    params.config.modelRouting === 'task_adaptive' &&
+    (params.currentRecommendedModel === 'flash_lite' || params.currentRecommendedModel === 'flash') &&
+    (baseRec.recommendedModel === 'flash_lite' || baseRec.recommendedModel === 'flash')
+  ) {
+    const upgradedTier =
+      nextComplexity === 'critical'
+        ? ANTIGRAVITY_MODEL_TIERS.user_selected
+        : ANTIGRAVITY_MODEL_TIERS.neon_carbon;
+    return {
+      complexity: nextComplexity,
+      modelTierKey: upgradedTier.key,
+      recommendedModel: upgradedTier.runtimeModelTier,
+      displayLabel: upgradedTier.displayLabel,
+      shortBadge: upgradedTier.shortBadge,
+      reason: `Circuit-breaker escalation after repeated review rejections: promoted complexity to "${nextComplexity}" and upgraded model tier from "${params.currentRecommendedModel}" to "${upgradedTier.runtimeModelTier}" (${upgradedTier.shortBadge}).`,
+    };
+  }
+
+  return {
+    ...baseRec,
+    reason: `Circuit-breaker escalation: complexity bumped "${params.currentComplexity}" -> "${nextComplexity}". ${baseRec.reason}`,
+  };
+}
+
 export function getFastTrackPhasePlan(params: {
   projectType: string;
   activeAgentsCount: number;

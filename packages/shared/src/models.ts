@@ -156,6 +156,14 @@ export type TaskComplexity = z.infer<typeof TaskComplexitySchema>;
 export const ReviewVerdictSchema = z.enum(['PASS', 'REJECT']);
 export type ReviewVerdict = z.infer<typeof ReviewVerdictSchema>;
 
+export const CircuitBreakerActionSchema = z.enum([
+  'none',
+  'retry_same_model',
+  'escalate_model_tier',
+  'hard_pause_human_escalation',
+]);
+export type CircuitBreakerAction = z.infer<typeof CircuitBreakerActionSchema>;
+
 export const PhaseReviewRecordSchema = z.object({
   phase: PhaseNumberSchema,
   verdict: ReviewVerdictSchema,
@@ -166,6 +174,10 @@ export const PhaseReviewRecordSchema = z.object({
   findingsCount: z.number().int().min(0).default(0),
   edgeCasesTested: z.array(z.string()).default([]),
   summary: z.string(),
+  circuitBreakerAction: CircuitBreakerActionSchema.optional(),
+  escalatedModelTier: z.enum(['inherit', 'flash_lite', 'flash', 'pro']).optional(),
+  runtimeCheckVerified: z.boolean().optional(),
+  runtimeCheckNotes: z.string().nullable().optional(),
   updatedAt: z.string(),
 });
 export type PhaseReviewRecord = z.infer<typeof PhaseReviewRecordSchema>;
@@ -257,6 +269,7 @@ export const TaskSchema = z.object({
   dependsOn: z.array(z.string()),
   acceptanceCriteria: z.array(z.string()),
   deliverables: z.array(z.string()),
+  ownedFiles: z.array(z.string()).optional(),
   progressPercent: z.number().min(0).max(100),
   retryCount: z.number().int().min(0),
   maxRetries: z.number().int().min(1).default(2),
@@ -280,9 +293,46 @@ export const ApprovalGateTypeSchema = z.enum([
   'risky_dependency_install',
   'skill_script_execution',
   'production_deployment',
+  'review_escalation',
   'custom',
 ]);
 export type ApprovalGateType = z.infer<typeof ApprovalGateTypeSchema>;
+
+export const ContractChangeStatusSchema = z.enum([
+  'pending',
+  'approved',
+  'applied',
+  'rejected',
+]);
+export type ContractChangeStatus = z.infer<typeof ContractChangeStatusSchema>;
+
+export const ContractChangeRequestSchema = z.object({
+  id: z.string(),
+  taskId: z.string(),
+  phase: PhaseNumberSchema,
+  requestedBy: z.string(),
+  contractTarget: z.string().min(1),
+  currentContract: z.string().min(1),
+  proposedContract: z.string().min(1),
+  reason: z.string().min(1),
+  status: ContractChangeStatusSchema,
+  architectNotes: z.string().nullable(),
+  testerNotes: z.string().nullable(),
+  redRunVerified: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  resolvedAt: z.string().nullable(),
+});
+export type ContractChangeRequest = z.infer<typeof ContractChangeRequestSchema>;
+
+export interface FileLockDeferral {
+  taskId: string;
+  title: string;
+  assignedAgent: string;
+  conflictingTaskId: string;
+  conflictingAgent: string;
+  conflictingFiles: string[];
+}
 
 export const ApprovalStatusSchema = z.enum(['pending', 'approved', 'rejected']);
 export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
@@ -639,6 +689,7 @@ export interface DashboardSnapshot {
   projectUsage?: ProjectUsageSummary[];
   tasks: CrewTask[];
   approvals: ApprovalRequest[];
+  contractChanges?: ContractChangeRequest[];
   messages: AgentMessage[];
   auditLog: AuditEvent[];
   checkpoints: Checkpoint[];

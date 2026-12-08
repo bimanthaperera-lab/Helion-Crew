@@ -944,4 +944,275 @@ describe('OrchestratorService integration', () => {
       /belongs to Phase 6, not Phase 7/,
     );
   });
+
+  it('supports controlled Contract Change Request (CCR) lifecycle without breaking Test-First TDD (Batch 1 #1)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'CcrFlowApp',
+      idea: 'Verify controlled contract amendment flow',
+      projectType: 'backend-api',
+      workflowProfile: 'standard',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-architect', 'crew-api', 'crew-tester', 'crew-security'],
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+
+    const { task } = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Implement OAuth PKCE callback route',
+      description: 'Add GET /api/auth/callback',
+      assignedAgent: 'crew-api',
+      ownedFiles: ['src/routes/auth.ts'],
+    });
+    service.updateTask({ workspacePath: workspaceDir, taskId: task.id, status: 'in_progress' });
+
+    // 1. Coder raises CCR -> task becomes blocked, CCR persisted as pending
+    const requested = service.requestContractChange({
+      workspacePath: workspaceDir,
+      taskId: task.id,
+      requestedBy: 'crew-api',
+      contractTarget: 'src/routes/auth.ts#handleOAuthCallback',
+      currentContract: 'handleOAuthCallback(code: string): Promise<Session>',
+      proposedContract: 'handleOAuthCallback(code: string, codeVerifier: string): Promise<Session>',
+      reason: 'OAuth provider enforces PKCE code_verifier on token exchange.',
+    });
+    assert.equal(requested.ccr.status, 'pending');
+    assert.equal(requested.task.status, 'blocked');
+    assert.match(requested.task.lastError ?? '', new RegExp(requested.ccr.id));
+
+    // 2. Architect approves contract update -> task remains blocked until Tester proves True Red
+    const approved = service.resolveContractChange({
+      workspacePath: workspaceDir,
+      ccrId: requested.ccr.id,
+      status: 'approved',
+      resolvedBy: 'crew-architect',
+      architectNotes: 'Updated docs/03-architecture.md Contract Table with codeVerifier parameter.',
+    });
+    assert.equal(approved.ccr.status, 'approved');
+    assert.equal(approved.task.status, 'blocked');
+
+    // 3. Cannot mark CCR applied without redRunVerified=true
+    assert.throws(
+      () =>
+        service.resolveContractChange({
+          workspacePath: workspaceDir,
+          ccrId: requested.ccr.id,
+          status: 'applied',
+          resolvedBy: 'crew-tester',
+          redRunVerified: false,
+        }),
+      /redRunVerified=true/,
+    );
+
+    // 4. Tester updates tests + proves True Red -> task automatically unblocks back to pending
+    const applied = service.resolveContractChange({
+      workspacePath: workspaceDir,
+      ccrId: requested.ccr.id,
+      status: 'applied',
+      resolvedBy: 'crew-tester',
+      testerNotes: 'Updated tests/auth.test.ts and verified True Red failure for missing codeVerifier.',
+      redRunVerified: true,
+    });
+    assert.equal(applied.ccr.status, 'applied');
+    assert.equal(applied.ccr.redRunVerified, true);
+    assert.equal(applied.task.status, 'pending');
+
+    // 5. Finalized CCR cannot be mutated again, and snapshot exposes CCR records
+    assert.throws(
+      () =>
+        service.resolveContractChange({
+          workspacePath: workspaceDir,
+          ccrId: requested.ccr.id,
+          status: 'rejected',
+        }),
+      /already finalized/i,
+    );
+    const snap = service.getDashboardSnapshot(workspaceDir);
+    assert.equal(snap.contractChanges?.length, 1);
+    assert.equal(snap.contractChanges?.[0]?.status, 'applied');
+    assert.match(snap.decisionsMarkdown, /Contract Change/i);
+  });
+
+  it('enforces 3-strike REJECT circuit breaker with automatic model-tier escalation and hard human pause (Batch 1 #2)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'CircuitBreakerApp',
+      idea: 'Verify 3-strike REJECT circuit breaker and auto model escalation',
+      projectType: 'backend-api',
+      workflowProfile: 'standard',
+    });
+    service.setTokenOptimizationSettings({ mode: 'balanced', modelRouting: 'task_adaptive' });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-api', 'crew-tester', 'crew-security'],
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+
+    const { task } = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Implement invoice list route',
+      description: 'Add GET /api/invoices',
+      assignedAgent: 'crew-api',
+      complexity: 'standard',
+    });
+    assert.equal(task.recommendedModel, 'flash');
+
+    // Rejection #1 -> retry_same_model (no model tier jump yet)
+    const r1 = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: task.id,
+      verdict: 'REJECT',
+      ownerAgent: 'crew-api',
+      summary: 'Missing pagination limit cap at src/routes/invoices.ts#L18',
+    });
+    assert.equal(r1.circuitBreakerAction, 'retry_same_model');
+    assert.equal(r1.escalatedToUser, false);
+    assert.equal(r1.task?.recommendedModel, 'flash');
+    assert.equal(r1.escalationApproval, null);
+
+    // Rejection #2 -> escalate_model_tier (auto-bumps complexity and upgrades off flash)
+    const r2 = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: task.id,
+      verdict: 'REJECT',
+      ownerAgent: 'crew-api',
+      summary: 'Cursor pagination still breaks on duplicate timestamps at src/routes/invoices.ts#L22',
+    });
+    assert.equal(r2.circuitBreakerAction, 'escalate_model_tier');
+    assert.equal(r2.escalatedToUser, false);
+    assert.equal(r2.task?.complexity, 'complex');
+    assert.notEqual(r2.task?.recommendedModel, 'flash');
+    assert.notEqual(r2.task?.recommendedModel, 'flash_lite');
+    assert.equal(r2.review.escalatedModelTier, r2.task?.recommendedModel);
+
+    // Rejection #3 -> hard_pause_human_escalation (blocks task, creates pending approval, pauses project)
+    const r3 = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: task.id,
+      verdict: 'REJECT',
+      ownerAgent: 'crew-api',
+      summary: 'Third rejection: race condition persists in invoice cursor query.',
+    });
+    assert.equal(r3.circuitBreakerAction, 'hard_pause_human_escalation');
+    assert.equal(r3.escalatedToUser, true);
+    assert.equal(r3.task?.status, 'blocked');
+    assert.ok(r3.escalationApproval);
+    assert.equal(r3.escalationApproval?.gateType, 'review_escalation');
+    assert.equal(r3.escalationApproval?.status, 'pending');
+
+    const snap = service.getDashboardSnapshot(workspaceDir);
+    assert.equal(snap.project?.status, 'waiting_approval');
+  });
+
+  it('enforces parallel file ownership locks in ready-task scheduling and Phase 7 live runtime checks (Batch 1 #4)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'FileLockApp',
+      idea: 'Verify parallel file ownership locks and Phase 7 live runtime check gate',
+      projectType: 'fullstack-web',
+      workflowProfile: 'standard',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-api', 'crew-frontend', 'crew-data', 'crew-tester', 'crew-security'],
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+
+    const tApi = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Build API routes and add deps',
+      description: 'Add API routes',
+      assignedAgent: 'crew-api',
+      priority: 'high',
+      ownedFiles: ['src/api/*', 'package.json'],
+    }).task;
+    const tUi = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Build frontend views and add UI deps',
+      description: 'Add UI components',
+      assignedAgent: 'crew-frontend',
+      priority: 'medium',
+      ownedFiles: ['src/ui/*', 'package.json'],
+    }).task;
+    const tDb = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Build database migrations',
+      description: 'Add Prisma migrations',
+      assignedAgent: 'crew-data',
+      priority: 'medium',
+      ownedFiles: ['prisma/migrations/*'],
+    }).task;
+
+    // tApi & tDb are conflict-free in parallel, while tUi conflicts with tApi on package.json -> deferred
+    const ready1 = service.getReadyTasks(workspaceDir, 6);
+    assert.deepEqual(
+      ready1.readyTasks.map((t) => t.id),
+      [tApi.id, tDb.id],
+    );
+    assert.equal(ready1.deferredByFileLock.length, 1);
+    assert.equal(ready1.deferredByFileLock[0]?.taskId, tUi.id);
+    assert.equal(ready1.deferredByFileLock[0]?.conflictingTaskId, tApi.id);
+    assert.ok(ready1.deferredByFileLock[0]?.conflictingFiles.includes('package.json'));
+
+    // While tApi is in_progress, tUi remains locked out of readyTasks
+    service.updateTask({ workspacePath: workspaceDir, taskId: tApi.id, status: 'in_progress' });
+    const ready2 = service.getReadyTasks(workspaceDir, 6);
+    assert.deepEqual(
+      ready2.readyTasks.map((t) => t.id),
+      [tDb.id],
+    );
+    assert.equal(ready2.deferredByFileLock.some((d) => d.taskId === tUi.id), true);
+
+    // Completing tApi releases package.json lock -> tUi becomes ready
+    service.updateTask({ workspacePath: workspaceDir, taskId: tApi.id, status: 'completed' });
+    const ready3 = service.getReadyTasks(workspaceDir, 6);
+    assert.equal(ready3.readyTasks.some((t) => t.id === tUi.id), true);
+    assert.equal(ready3.deferredByFileLock.length, 0);
+
+    // Pass Phase 6 and advance to Phase 7
+    service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      verdict: 'PASS',
+      summary: 'Phase 6 code review clean',
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 7 });
+
+    // Phase 7 PASS MUST fail if live runtime verification explicitly failed (runtimeCheckVerified=false)
+    assert.throws(
+      () =>
+        service.recordReviewVerdict({
+          workspacePath: workspaceDir,
+          phase: 7,
+          verdict: 'PASS',
+          summary: 'Unit tests pass but runtime server failed to boot',
+          runtimeCheckVerified: false,
+          runtimeCheckNotes: 'Server crashed on startup with EADDRINUSE',
+        }),
+      /runtimeCheckVerified=false/,
+    );
+
+    // Recording Phase 7 PASS with verified live runtime check succeeds and persists notes
+    const p7Pass = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 7,
+      verdict: 'PASS',
+      summary: 'All unit/integration/E2E suites and live runtime checks passed.',
+      runtimeCheckVerified: true,
+      runtimeCheckNotes: 'Server booted on :3001, Playwright smoke check 0 console errors.',
+    });
+    assert.equal(p7Pass.review.verdict, 'PASS');
+    assert.equal(p7Pass.review.runtimeCheckVerified, true);
+    assert.match(p7Pass.review.runtimeCheckNotes ?? '', /Playwright smoke check/);
+  });
 });

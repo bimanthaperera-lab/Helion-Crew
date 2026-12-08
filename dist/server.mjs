@@ -21827,6 +21827,12 @@ var TaskStatusSchema2 = external_exports.enum([
 var TaskPrioritySchema = external_exports.enum(["low", "medium", "high", "critical"]);
 var TaskComplexitySchema = external_exports.enum(["trivial", "standard", "complex", "critical"]);
 var ReviewVerdictSchema = external_exports.enum(["PASS", "REJECT"]);
+var CircuitBreakerActionSchema = external_exports.enum([
+  "none",
+  "retry_same_model",
+  "escalate_model_tier",
+  "hard_pause_human_escalation"
+]);
 var PhaseReviewRecordSchema = external_exports.object({
   phase: PhaseNumberSchema,
   verdict: ReviewVerdictSchema,
@@ -21837,6 +21843,10 @@ var PhaseReviewRecordSchema = external_exports.object({
   findingsCount: external_exports.number().int().min(0).default(0),
   edgeCasesTested: external_exports.array(external_exports.string()).default([]),
   summary: external_exports.string(),
+  circuitBreakerAction: CircuitBreakerActionSchema.optional(),
+  escalatedModelTier: external_exports.enum(["inherit", "flash_lite", "flash", "pro"]).optional(),
+  runtimeCheckVerified: external_exports.boolean().optional(),
+  runtimeCheckNotes: external_exports.string().nullable().optional(),
   updatedAt: external_exports.string()
 });
 var RuntimeModelTierSchema = external_exports.enum(["inherit", "flash_lite", "flash", "pro"]);
@@ -21899,6 +21909,7 @@ var TaskSchema2 = external_exports.object({
   dependsOn: external_exports.array(external_exports.string()),
   acceptanceCriteria: external_exports.array(external_exports.string()),
   deliverables: external_exports.array(external_exports.string()),
+  ownedFiles: external_exports.array(external_exports.string()).optional(),
   progressPercent: external_exports.number().min(0).max(100),
   retryCount: external_exports.number().int().min(0),
   maxRetries: external_exports.number().int().min(1).default(2),
@@ -21920,8 +21931,32 @@ var ApprovalGateTypeSchema = external_exports.enum([
   "risky_dependency_install",
   "skill_script_execution",
   "production_deployment",
+  "review_escalation",
   "custom"
 ]);
+var ContractChangeStatusSchema = external_exports.enum([
+  "pending",
+  "approved",
+  "applied",
+  "rejected"
+]);
+var ContractChangeRequestSchema = external_exports.object({
+  id: external_exports.string(),
+  taskId: external_exports.string(),
+  phase: PhaseNumberSchema,
+  requestedBy: external_exports.string(),
+  contractTarget: external_exports.string().min(1),
+  currentContract: external_exports.string().min(1),
+  proposedContract: external_exports.string().min(1),
+  reason: external_exports.string().min(1),
+  status: ContractChangeStatusSchema,
+  architectNotes: external_exports.string().nullable(),
+  testerNotes: external_exports.string().nullable(),
+  redRunVerified: external_exports.boolean(),
+  createdAt: external_exports.string(),
+  updatedAt: external_exports.string(),
+  resolvedAt: external_exports.string().nullable()
+});
 var ApprovalStatusSchema = external_exports.enum(["pending", "approved", "rejected"]);
 var ApprovalRequestSchema = external_exports.object({
   id: external_exports.string(),
@@ -22194,6 +22229,76 @@ function detectSecretsInText(content) {
     }
   }
   return null;
+}
+function normalizeOwnedFilePath(rawPath, workspacePath) {
+  if (!rawPath)
+    return "";
+  let norm = rawPath.trim().replace(/\\/g, "/").replace(/\/+/g, "/");
+  if (workspacePath) {
+    const wsNorm = workspacePath.trim().replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/+$/, "");
+    if (wsNorm && norm.toLowerCase().startsWith(`${wsNorm.toLowerCase()}/`)) {
+      norm = norm.slice(wsNorm.length + 1);
+    } else if (wsNorm && norm.toLowerCase() === wsNorm.toLowerCase()) {
+      norm = "";
+    }
+  }
+  while (norm.startsWith("./")) {
+    norm = norm.slice(2);
+  }
+  if (norm.length > 1 && norm.endsWith("/")) {
+    norm = norm.replace(/\/+$/, "");
+  }
+  return norm.toLowerCase();
+}
+function stripTrailingGlobWildcards(normalizedPattern) {
+  const m = normalizedPattern.match(/^(.*?)(?:\/\*\*|\/\*|\*\*|\*)$/);
+  if (!m) {
+    return { prefix: normalizedPattern, isGlob: false };
+  }
+  const prefix = m[1].replace(/\/+$/, "");
+  return { prefix, isGlob: true };
+}
+function doOwnedFilePatternsOverlap(patternA, patternB, workspacePath) {
+  const a = normalizeOwnedFilePath(patternA, workspacePath);
+  const b = normalizeOwnedFilePath(patternB, workspacePath);
+  if (!a || !b)
+    return false;
+  if (a === b)
+    return true;
+  const parsedA = stripTrailingGlobWildcards(a);
+  const parsedB = stripTrailingGlobWildcards(b);
+  if (parsedA.isGlob && parsedA.prefix === "" || parsedB.isGlob && parsedB.prefix === "") {
+    return true;
+  }
+  if (parsedA.prefix === parsedB.prefix) {
+    return parsedA.isGlob || parsedB.isGlob;
+  }
+  if (parsedA.prefix && parsedB.prefix.startsWith(`${parsedA.prefix}/`)) {
+    return true;
+  }
+  if (parsedB.prefix && parsedA.prefix.startsWith(`${parsedB.prefix}/`)) {
+    return true;
+  }
+  return false;
+}
+function findOwnedFileConflicts(filesA, filesB, workspacePath) {
+  if (!filesA.length || !filesB.length)
+    return [];
+  const conflicts = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const b of filesB) {
+    const normB = normalizeOwnedFilePath(b, workspacePath);
+    if (!normB || seen.has(normB))
+      continue;
+    for (const a of filesA) {
+      if (doOwnedFilePatternsOverlap(a, b, workspacePath)) {
+        seen.add(normB);
+        conflicts.push(normB);
+        break;
+      }
+    }
+  }
+  return conflicts;
 }
 
 // ../shared/dist/skills.js
@@ -22476,6 +22581,13 @@ var WorkspaceStore = class {
     this.ensureDirs();
     atomicWriteJson(this.p("approvals.json"), approvals);
   }
+  getContractChanges() {
+    return readJsonSafe(this.p("contract-changes.json"), []);
+  }
+  saveContractChanges(changes) {
+    this.ensureDirs();
+    atomicWriteJson(this.p("contract-changes.json"), changes);
+  }
   getMessages(limit = 300) {
     return readJsonl(this.p("messages.jsonl"), limit);
   }
@@ -22695,7 +22807,61 @@ function getReadyTasks(tasks, phaseFilter) {
     return a.createdAt.localeCompare(b.createdAt);
   });
 }
-function computeParallelBatches(tasks) {
+function partitionReadyTasksByFileLocks(tasks, phaseFilter, workspacePath) {
+  const depsReady = getReadyTasks(tasks, phaseFilter);
+  const activeLockHolders = tasks.filter(
+    (t) => (t.status === "in_progress" || t.status === "in_review") && Array.isArray(t.ownedFiles) && t.ownedFiles.length > 0
+  );
+  const readyTasks = [];
+  const deferredByFileLock = [];
+  for (const candidate of depsReady) {
+    const candidateFiles = candidate.ownedFiles ?? [];
+    if (candidateFiles.length === 0) {
+      readyTasks.push(candidate);
+      continue;
+    }
+    let blockedBy = null;
+    for (const active of activeLockHolders) {
+      const conflicts = findOwnedFileConflicts(
+        active.ownedFiles ?? [],
+        candidateFiles,
+        workspacePath
+      );
+      if (conflicts.length > 0) {
+        blockedBy = { task: active, conflicts };
+        break;
+      }
+    }
+    if (!blockedBy) {
+      for (const selected of readyTasks) {
+        if (!selected.ownedFiles?.length) continue;
+        const conflicts = findOwnedFileConflicts(
+          selected.ownedFiles,
+          candidateFiles,
+          workspacePath
+        );
+        if (conflicts.length > 0) {
+          blockedBy = { task: selected, conflicts };
+          break;
+        }
+      }
+    }
+    if (blockedBy) {
+      deferredByFileLock.push({
+        taskId: candidate.id,
+        title: candidate.title,
+        assignedAgent: candidate.assignedAgent,
+        conflictingTaskId: blockedBy.task.id,
+        conflictingAgent: blockedBy.task.assignedAgent,
+        conflictingFiles: blockedBy.conflicts
+      });
+    } else {
+      readyTasks.push(candidate);
+    }
+  }
+  return { readyTasks, deferredByFileLock };
+}
+function computeParallelBatches(tasks, workspacePath) {
   const remaining = new Map(tasks.filter((t) => t.status !== "cancelled").map((t) => [t.id, t]));
   const completed = /* @__PURE__ */ new Set();
   const batches = [];
@@ -22708,13 +22874,30 @@ function computeParallelBatches(tasks) {
   let guard = 0;
   while (remaining.size > 0 && guard < 100) {
     guard++;
-    const batch = [];
+    const eligible = [];
     for (const task of remaining.values()) {
       const depsMet = task.dependsOn.every((d) => completed.has(d) || !remaining.has(d));
-      if (depsMet) batch.push(task);
+      if (depsMet) eligible.push(task);
     }
-    if (batch.length === 0) break;
-    batch.sort((a, b) => PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]);
+    if (eligible.length === 0) break;
+    eligible.sort((a, b) => {
+      const pDiff = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
+      if (pDiff !== 0) return pDiff;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+    const batch = [];
+    for (const candidate of eligible) {
+      const candidateFiles = candidate.ownedFiles ?? [];
+      const hasConflict = candidateFiles.length > 0 && batch.some(
+        (placed) => (placed.ownedFiles?.length ?? 0) > 0 && findOwnedFileConflicts(placed.ownedFiles ?? [], candidateFiles, workspacePath).length > 0
+      );
+      if (!hasConflict) {
+        batch.push(candidate);
+      }
+    }
+    if (batch.length === 0) {
+      batch.push(eligible[0]);
+    }
     batches.push(batch);
     for (const t of batch) {
       completed.add(t.id);
@@ -25283,6 +25466,41 @@ function recommendModelForTask(params) {
     reason: "Standard task offloaded to Gemini 4 Hydrogen worker, saving Neon / Carbon / Claude 5.5 quota."
   };
 }
+function escalateTaskComplexity(current) {
+  switch (current) {
+    case "trivial":
+      return "standard";
+    case "standard":
+      return "complex";
+    case "complex":
+    case "critical":
+      return "critical";
+  }
+}
+function recommendEscalatedModelForTask(params) {
+  const nextComplexity = escalateTaskComplexity(params.currentComplexity);
+  const baseRec = recommendModelForTask({
+    complexity: nextComplexity,
+    assignedAgent: params.assignedAgent,
+    phase: params.phase,
+    config: params.config
+  });
+  if (params.config.modelRouting === "task_adaptive" && (params.currentRecommendedModel === "flash_lite" || params.currentRecommendedModel === "flash") && (baseRec.recommendedModel === "flash_lite" || baseRec.recommendedModel === "flash")) {
+    const upgradedTier = nextComplexity === "critical" ? ANTIGRAVITY_MODEL_TIERS.user_selected : ANTIGRAVITY_MODEL_TIERS.neon_carbon;
+    return {
+      complexity: nextComplexity,
+      modelTierKey: upgradedTier.key,
+      recommendedModel: upgradedTier.runtimeModelTier,
+      displayLabel: upgradedTier.displayLabel,
+      shortBadge: upgradedTier.shortBadge,
+      reason: `Circuit-breaker escalation after repeated review rejections: promoted complexity to "${nextComplexity}" and upgraded model tier from "${params.currentRecommendedModel}" to "${upgradedTier.runtimeModelTier}" (${upgradedTier.shortBadge}).`
+    };
+  }
+  return {
+    ...baseRec,
+    reason: `Circuit-breaker escalation: complexity bumped "${params.currentComplexity}" -> "${nextComplexity}". ${baseRec.reason}`
+  };
+}
 function getFastTrackPhasePlan(params) {
   const fullReviewerPhases = [3, 4, 5, 6, 7, 8];
   const codeOnlyReviewerPhases = [6, 7];
@@ -26340,8 +26558,15 @@ var OrchestratorService = class {
         `Unauthorized reviewer "${input.reviewerAgent}": only crew-security may record adversarial review verdicts.`
       );
     }
+    if (input.phase === 7 && input.verdict === "PASS" && input.runtimeCheckVerified === false) {
+      throw new Error(
+        "Cannot record Phase 7 PASS when runtimeCheckVerified=false \u2014 boot the app/server/DB and verify live runtime/E2E smoke checks before passing Phase 7."
+      );
+    }
+    const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
     const tasks = store.getTasks();
     let updatedTask = null;
+    let tasksDirty = false;
     if (input.taskId !== void 0) {
       const target = tasks.find((t) => t.id === input.taskId);
       if (!target) {
@@ -26352,20 +26577,24 @@ var OrchestratorService = class {
           `Task ${input.taskId} belongs to Phase ${target.phase}, not Phase ${input.phase}.`
         );
       }
-      target.reviewVerdict = input.verdict;
-      target.reviewAttempts = (target.reviewAttempts ?? 0) + 1;
+      updatedTask = target;
+    } else if (ownerId) {
+      const matching = tasks.filter((t) => t.phase === input.phase && t.assignedAgent === ownerId && t.status !== "cancelled").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      updatedTask = matching[0] ?? null;
+    }
+    if (updatedTask) {
+      updatedTask.reviewVerdict = input.verdict;
+      updatedTask.reviewAttempts = (updatedTask.reviewAttempts ?? 0) + 1;
       if (input.verdict === "REJECT") {
-        target.lastError = `Code Reviewer REJECT (#${target.reviewAttempts}): ${input.summary}`;
-        if (target.status === "completed" || target.status === "in_review") {
-          target.status = "in_progress";
-          target.progressPercent = Math.min(target.progressPercent, 90);
+        updatedTask.lastError = `Code Reviewer REJECT (#${updatedTask.reviewAttempts}): ${input.summary}`;
+        if (updatedTask.status === "completed" || updatedTask.status === "in_review") {
+          updatedTask.status = "in_progress";
+          updatedTask.progressPercent = Math.min(updatedTask.progressPercent, 90);
         }
       }
-      target.updatedAt = now;
-      store.saveTasks(tasks);
-      updatedTask = target;
+      updatedTask.updatedAt = now;
+      tasksDirty = true;
     }
-    const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
     if (!project.phaseReviews) project.phaseReviews = {};
     const prev = project.phaseReviews[String(input.phase)];
     const attempts = (prev?.attempts ?? 0) + 1;
@@ -26377,6 +26606,57 @@ var OrchestratorService = class {
     const hasUnresolvedRejections = input.verdict === "PASS" && unresolvedRejectedTasks.length > 0;
     const effectiveVerdict = hasUnresolvedRejections ? "REJECT" : input.verdict;
     const effectiveSummary = hasUnresolvedRejections ? `${input.summary} [Unresolved REJECT task(s) in Phase ${input.phase}: ${unresolvedRejectedTasks.map((t) => t.id).join(", ")}]` : input.summary;
+    let circuitBreakerAction = "none";
+    let escalatedModelTier = null;
+    let escalatedToUser = false;
+    let escalationApproval = null;
+    if (input.verdict === "REJECT") {
+      if (rejectionCount === 1) {
+        circuitBreakerAction = "retry_same_model";
+      } else if (rejectionCount === 2) {
+        circuitBreakerAction = "escalate_model_tier";
+        if (updatedTask) {
+          const tokConfig = this.preferences.loadTokenOptimization();
+          const currentComplexity = updatedTask.complexity ?? classifyTaskComplexity({
+            phase: updatedTask.phase,
+            priority: updatedTask.priority,
+            assignedAgent: updatedTask.assignedAgent,
+            title: updatedTask.title,
+            description: updatedTask.description,
+            deliverables: updatedTask.deliverables
+          });
+          const escalated = recommendEscalatedModelForTask({
+            currentComplexity,
+            currentRecommendedModel: updatedTask.recommendedModel,
+            assignedAgent: updatedTask.assignedAgent,
+            phase: updatedTask.phase,
+            config: tokConfig
+          });
+          updatedTask.complexity = escalated.complexity;
+          updatedTask.modelTierKey = escalated.modelTierKey;
+          updatedTask.recommendedModel = escalated.recommendedModel;
+          updatedTask.retryCount = Math.max(updatedTask.retryCount, 1);
+          updatedTask.updatedAt = now;
+          escalatedModelTier = escalated.recommendedModel;
+          tasksDirty = true;
+        }
+      } else {
+        circuitBreakerAction = "hard_pause_human_escalation";
+        escalatedToUser = true;
+        if (updatedTask) {
+          updatedTask.status = "blocked";
+          updatedTask.lastError = `Circuit Breaker PAUSE after ${rejectionCount} review rejections: ${input.summary}`;
+          updatedTask.updatedAt = now;
+          tasksDirty = true;
+        }
+        if (ownerId && project.agents[ownerId]) {
+          project.agents[ownerId].status = "blocked";
+        }
+      }
+    }
+    if (tasksDirty) {
+      store.saveTasks(tasks);
+    }
     const review = {
       phase: input.phase,
       verdict: effectiveVerdict,
@@ -26387,6 +26667,10 @@ var OrchestratorService = class {
       findingsCount,
       edgeCasesTested: (input.edgeCasesTested ?? []).slice(0, 6),
       summary: effectiveSummary,
+      circuitBreakerAction,
+      ...escalatedModelTier ? { escalatedModelTier } : {},
+      ...input.runtimeCheckVerified !== void 0 ? { runtimeCheckVerified: input.runtimeCheckVerified } : {},
+      ...input.runtimeCheckNotes !== void 0 ? { runtimeCheckNotes: input.runtimeCheckNotes } : {},
       updatedAt: now
     };
     project.phaseReviews[String(input.phase)] = review;
@@ -26395,13 +26679,37 @@ var OrchestratorService = class {
       project.agents[reviewerId].lastActiveAt = now;
       project.agents[reviewerId].status = "idle";
     }
-    const escalatedToUser = input.verdict === "REJECT" && rejectionCount >= 3;
     store.saveProject(project);
-    this.globalIndex.upsertProject(project);
+    if (circuitBreakerAction === "hard_pause_human_escalation") {
+      const approvalEngine = new ApprovalEngine(store);
+      const existingPending = approvalEngine.listPending().find((a) => a.gateType === "review_escalation" && a.phase === input.phase);
+      if (existingPending) {
+        escalationApproval = existingPending;
+        if (project.status !== "waiting_approval") {
+          project.status = "waiting_approval";
+          store.saveProject(project);
+        }
+      } else {
+        escalationApproval = approvalEngine.requestApproval({
+          gateType: "review_escalation",
+          phase: input.phase,
+          requestedBy: reviewerId,
+          action: `Resolve Phase ${input.phase} review deadlock (${rejectionCount} consecutive REJECT verdicts${ownerId ? ` on ${ownerId}` : ""})`,
+          rationale: `Circuit breaker triggered after ${rejectionCount} rejections to prevent infinite token burn. Latest finding: ${effectiveSummary}`,
+          expectedImpact: "Human direction, Contract Change Request (CCR), or Architect design revisit required before continuing.",
+          affectedTargets: [
+            ...updatedTask ? [updatedTask.id, ...updatedTask.ownedFiles ?? []] : [],
+            `phase-${input.phase}`
+          ]
+        });
+      }
+    }
+    const latestProject = store.getProject() ?? project;
+    this.globalIndex.upsertProject(latestProject);
     store.appendAudit({
       category: effectiveVerdict === "REJECT" ? "error" : "lifecycle",
       agentId: reviewerId,
-      summary: `Phase ${input.phase} Code Review [${effectiveVerdict}] (attempt #${attempts}, rejections=${rejectionCount}${ownerId ? `, owner=${ownerId}` : ""}): ${effectiveSummary.slice(0, 140)}`,
+      summary: `Phase ${input.phase} Code Review [${effectiveVerdict}] (attempt #${attempts}, rejections=${rejectionCount}, cb=${circuitBreakerAction}${ownerId ? `, owner=${ownerId}` : ""}): ${effectiveSummary.slice(0, 140)}`,
       details: {
         phase: input.phase,
         verdict: effectiveVerdict,
@@ -26410,13 +26718,193 @@ var OrchestratorService = class {
         rejectionCount,
         findingsCount,
         ownerAgent: ownerId,
-        taskId: input.taskId ?? null,
+        taskId: updatedTask?.id ?? input.taskId ?? null,
         unresolvedRejectedTaskIds: unresolvedRejectedTasks.map((t) => t.id),
         edgeCasesTested: review.edgeCasesTested,
+        circuitBreakerAction,
+        escalatedModelTier,
+        escalationApprovalId: escalationApproval?.id ?? null,
+        runtimeCheckVerified: input.runtimeCheckVerified ?? null,
+        runtimeCheckNotes: input.runtimeCheckNotes ?? null,
         escalatedToUser
       }
     });
-    return { review, task: updatedTask, escalatedToUser };
+    return {
+      review,
+      task: updatedTask,
+      escalatedToUser,
+      circuitBreakerAction,
+      escalatedModelTier,
+      escalationApproval
+    };
+  }
+  requestContractChange(input) {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error("Project not initialized in workspace.");
+    const tasks = store.getTasks();
+    const task = tasks.find((t) => t.id === input.taskId);
+    if (!task) throw new Error(`Task not found: ${input.taskId}`);
+    const requestedBy = resolveAgentId(input.requestedBy);
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const ccr = {
+      id: `ccr-${Date.now()}-${crypto7.randomBytes(3).toString("hex")}`,
+      taskId: task.id,
+      phase: task.phase,
+      requestedBy,
+      contractTarget: input.contractTarget.trim(),
+      currentContract: input.currentContract.trim(),
+      proposedContract: input.proposedContract.trim(),
+      reason: input.reason.trim(),
+      status: "pending",
+      architectNotes: null,
+      testerNotes: null,
+      redRunVerified: false,
+      createdAt: now,
+      updatedAt: now,
+      resolvedAt: null
+    };
+    const changes = store.getContractChanges();
+    changes.push(ccr);
+    store.saveContractChanges(changes);
+    task.status = "blocked";
+    task.lastError = `Blocked pending Contract Change Request ${ccr.id} (${ccr.contractTarget}): ${ccr.reason}`;
+    task.updatedAt = now;
+    store.saveTasks(tasks);
+    if (project.agents[requestedBy]) {
+      project.agents[requestedBy].status = "blocked";
+      project.agents[requestedBy].lastActiveAt = now;
+    }
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    const bus = new MessageBus(store);
+    bus.post({
+      fromAgent: requestedBy,
+      toAgent: "crew-atlas",
+      taskId: task.id,
+      subject: `CCR ${ccr.id}: ${ccr.contractTarget}`,
+      body: `Current: ${ccr.currentContract}
+Proposed: ${ccr.proposedContract}
+Reason: ${ccr.reason}`,
+      kind: "blocker"
+    });
+    store.appendAudit({
+      category: "lifecycle",
+      agentId: requestedBy,
+      summary: `Requested Contract Change ${ccr.id} for ${ccr.contractTarget} (task ${task.id} blocked)`,
+      details: {
+        ccrId: ccr.id,
+        taskId: task.id,
+        phase: task.phase,
+        contractTarget: ccr.contractTarget
+      }
+    });
+    return {
+      ccr,
+      task,
+      nextSteps: 'Route CCR to crew-architect to amend the locked contract doc and call crew_resolve_contract_change(status="approved"), then route to crew-tester to update tests + prove True Red and call crew_resolve_contract_change(status="applied", redRunVerified=true) to unblock the coder task.'
+    };
+  }
+  resolveContractChange(input) {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error("Project not initialized in workspace.");
+    const changes = store.getContractChanges();
+    const ccr = changes.find((c) => c.id === input.ccrId);
+    if (!ccr) throw new Error(`Contract Change Request not found: ${input.ccrId}`);
+    if (ccr.status === "applied" || ccr.status === "rejected") {
+      throw new Error(
+        `Contract Change Request ${ccr.id} is already finalized (${ccr.status}) and cannot be modified.`
+      );
+    }
+    if (input.status === "applied" && input.redRunVerified !== true) {
+      throw new Error(
+        'Cannot mark Contract Change Request as "applied" without redRunVerified=true (crew-tester must update tests and verify True Red first).'
+      );
+    }
+    const tasks = store.getTasks();
+    const task = tasks.find((t) => t.id === ccr.taskId);
+    if (!task) throw new Error(`Originating task not found for CCR ${ccr.id}: ${ccr.taskId}`);
+    const resolver = resolveAgentId(input.resolvedBy ?? "crew-atlas");
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    ccr.status = input.status;
+    if (input.architectNotes !== void 0) ccr.architectNotes = input.architectNotes;
+    if (input.testerNotes !== void 0) ccr.testerNotes = input.testerNotes;
+    if (input.redRunVerified !== void 0) ccr.redRunVerified = input.redRunVerified;
+    ccr.updatedAt = now;
+    const bus = new MessageBus(store);
+    if (input.status === "approved") {
+      store.appendDecision(
+        `Contract Change Approved (${ccr.id}): ${ccr.contractTarget}`,
+        resolver,
+        ccr.reason,
+        input.architectNotes ?? `Amended contract from "${ccr.currentContract}" to "${ccr.proposedContract}".`
+      );
+      bus.post({
+        fromAgent: resolver,
+        toAgent: "crew-tester",
+        taskId: task.id,
+        subject: `Update Test-First suite for approved CCR ${ccr.id}`,
+        body: `Target: ${ccr.contractTarget}
+New Contract: ${ccr.proposedContract}
+Architect Notes: ${ccr.architectNotes ?? "Updated locked contract."}`,
+        kind: "handoff"
+      });
+    } else if (input.status === "applied") {
+      ccr.resolvedAt = now;
+      task.status = "pending";
+      task.lastError = null;
+      task.updatedAt = now;
+      if (project.agents[task.assignedAgent]?.status === "blocked") {
+        project.agents[task.assignedAgent].status = "idle";
+      }
+      store.appendDecision(
+        `Contract Change Applied (${ccr.id}): ${ccr.contractTarget}`,
+        resolver,
+        `True Red tests verified by crew-tester (${ccr.testerNotes ?? "updated tests verified"}).`,
+        `Unblocked task ${task.id} (${task.assignedAgent}) with amended contract: ${ccr.proposedContract}`
+      );
+      bus.post({
+        fromAgent: resolver,
+        toAgent: task.assignedAgent,
+        taskId: task.id,
+        subject: `CCR ${ccr.id} applied \u2014 task unblocked`,
+        body: `Contract amended and True Red tests updated. Implement against: ${ccr.proposedContract}`,
+        kind: "resolution"
+      });
+    } else if (input.status === "rejected") {
+      ccr.resolvedAt = now;
+      task.status = "pending";
+      task.lastError = `CCR ${ccr.id} rejected: conform to locked contract (${ccr.currentContract}). ${input.architectNotes ?? ""}`.trim();
+      task.updatedAt = now;
+      if (project.agents[task.assignedAgent]?.status === "blocked") {
+        project.agents[task.assignedAgent].status = "idle";
+      }
+      bus.post({
+        fromAgent: resolver,
+        toAgent: task.assignedAgent,
+        taskId: task.id,
+        subject: `CCR ${ccr.id} rejected \u2014 keep locked contract`,
+        body: `Locked contract stands: ${ccr.currentContract}. Notes: ${input.architectNotes ?? "No change approved."}`,
+        kind: "resolution"
+      });
+    }
+    store.saveContractChanges(changes);
+    store.saveTasks(tasks);
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendAudit({
+      category: "lifecycle",
+      agentId: resolver,
+      summary: `Contract Change ${ccr.id} -> ${ccr.status.toUpperCase()} (task ${task.id} status=${task.status})`,
+      details: {
+        ccrId: ccr.id,
+        taskId: task.id,
+        status: ccr.status,
+        redRunVerified: ccr.redRunVerified
+      }
+    });
+    return { ccr, task };
   }
   createTask(input) {
     const store = this.getStore(input.workspacePath);
@@ -26437,6 +26925,7 @@ var OrchestratorService = class {
     if (detectDependencyCycle(tasks, id, dependsOn)) {
       throw new Error(`Dependency cycle detected when creating task "${input.title}".`);
     }
+    const normalizedOwnedFiles = (input.ownedFiles ?? []).map((f) => normalizeOwnedFilePath(f, store.workspacePath)).filter((f, idx, arr) => f.length > 0 && arr.indexOf(f) === idx);
     const tokConfig = this.preferences.loadTokenOptimization();
     const complexity = classifyTaskComplexity({
       phase: input.phase,
@@ -26469,6 +26958,7 @@ var OrchestratorService = class {
       dependsOn,
       acceptanceCriteria: input.acceptanceCriteria ?? [],
       deliverables: input.deliverables ?? [],
+      ...normalizedOwnedFiles.length > 0 ? { ownedFiles: normalizedOwnedFiles } : {},
       progressPercent: 0,
       retryCount: 0,
       maxRetries: 2,
@@ -26587,7 +27077,7 @@ var OrchestratorService = class {
     task.reassignedFrom.push(previousAgent);
     task.assignedAgent = resolvedNewAgent;
     const tokConfig = this.preferences.loadTokenOptimization();
-    const complexity = task.complexity ?? classifyTaskComplexity({
+    const baseComplexity = task.complexity ?? classifyTaskComplexity({
       phase: task.phase,
       priority: task.priority,
       assignedAgent: resolvedNewAgent,
@@ -26595,13 +27085,19 @@ var OrchestratorService = class {
       description: task.description,
       deliverables: task.deliverables
     });
-    const modelRec = recommendModelForTask({
-      complexity,
+    const modelRec = task.retryCount >= 2 && !escalatedToUser ? recommendEscalatedModelForTask({
+      currentComplexity: baseComplexity,
+      currentRecommendedModel: task.recommendedModel,
+      assignedAgent: resolvedNewAgent,
+      phase: task.phase,
+      config: tokConfig
+    }) : recommendModelForTask({
+      complexity: baseComplexity,
       assignedAgent: resolvedNewAgent,
       phase: task.phase,
       config: tokConfig
     });
-    task.complexity = complexity;
+    task.complexity = modelRec.complexity;
     task.modelTierKey = modelRec.modelTierKey;
     task.recommendedModel = modelRec.recommendedModel;
     task.status = escalatedToUser ? "blocked" : "pending";
@@ -26631,9 +27127,11 @@ var OrchestratorService = class {
   getReadyTasks(workspacePath, phaseFilter) {
     const store = this.getStore(workspacePath);
     const tasks = store.getTasks();
+    const partitioned = partitionReadyTasksByFileLocks(tasks, phaseFilter, store.workspacePath);
     return {
-      readyTasks: getReadyTasks(tasks, phaseFilter),
-      parallelBatches: computeParallelBatches(tasks),
+      readyTasks: partitioned.readyTasks,
+      deferredByFileLock: partitioned.deferredByFileLock,
+      parallelBatches: computeParallelBatches(tasks, store.workspacePath),
       overallProgressPercent: calculateOverallProgress(tasks)
     };
   }
@@ -27253,6 +27751,7 @@ var OrchestratorService = class {
         projectUsage,
         tasks: [],
         approvals: [],
+        contractChanges: [],
         messages: [],
         auditLog: [],
         checkpoints: [],
@@ -27324,6 +27823,7 @@ var OrchestratorService = class {
       projectUsage,
       tasks,
       approvals: store.getApprovals(),
+      contractChanges: store.getContractChanges(),
       messages,
       auditLog,
       checkpoints: store.getCheckpoints(),
@@ -27532,7 +28032,7 @@ var service = new OrchestratorService(dataDir, pluginRoot);
 var server = new McpServer(
   {
     name: "helion-crew",
-    version: "2.5.1"
+    version: "2.5.2"
   },
   {
     capabilities: {
@@ -27699,7 +28199,7 @@ server.registerTool(
   "crew_record_review",
   {
     title: "Record Code Review Verdict",
-    description: "Record an adversarial crew-security PASS or REJECT code review verdict for a lifecycle phase (and optional task), including tested edge cases, findings count, and ownerAgent for Atlas routing.",
+    description: "Record an adversarial crew-security PASS or REJECT code review verdict for a lifecycle phase (and optional task), with 3-strike circuit breaker (auto model-tier escalation on reject #2, hard human pause on reject #3) and Phase 7 live runtime verification tracking.",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
       phase: PhaseNumberSchema,
@@ -27709,20 +28209,69 @@ server.registerTool(
       ownerAgent: external_exports.string().optional(),
       findingsCount: external_exports.number().int().min(0).optional(),
       edgeCasesTested: external_exports.array(external_exports.string()).optional(),
-      reviewerAgent: external_exports.string().optional()
+      reviewerAgent: external_exports.string().optional(),
+      runtimeCheckVerified: external_exports.boolean().optional().describe("Phase 7 live runtime/E2E smoke check result (false blocks PASS)."),
+      runtimeCheckNotes: external_exports.string().optional()
     }
   },
   async (args) => {
     const res = service.recordReviewVerdict(args);
-    const msg = res.review.verdict === "PASS" ? `Phase ${res.review.phase} Review PASSED (attempt #${res.review.attempts}): ${res.review.summary}` : `Phase ${res.review.phase} Review REJECTED (attempt #${res.review.attempts}${res.review.ownerAgent ? `, route -> ${res.review.ownerAgent}` : ""}${res.escalatedToUser ? ", ESCALATED TO USER" : ""}): ${res.review.summary}`;
+    const cbNote = res.circuitBreakerAction === "escalate_model_tier" ? `, ESCALATED MODEL -> ${res.escalatedModelTier ?? "inherit"}` : res.circuitBreakerAction === "hard_pause_human_escalation" ? `, HARD PAUSED (approval ${res.escalationApproval?.id ?? "pending"})` : "";
+    const msg = res.review.verdict === "PASS" ? `Phase ${res.review.phase} Review PASSED (attempt #${res.review.attempts}): ${res.review.summary}` : `Phase ${res.review.phase} Review REJECTED (attempt #${res.review.attempts}${res.review.ownerAgent ? `, route -> ${res.review.ownerAgent}` : ""}${cbNote}): ${res.review.summary}`;
     return jsonResult(msg, res);
+  }
+);
+server.registerTool(
+  "crew_request_contract_change",
+  {
+    title: "Request Contract Change (CCR)",
+    description: "Escalate a real technical/library/DB blocker against a locked Phase 3/spec contract instead of hacking around tests. Blocks the coder task and routes to Atlas -> Architect -> Tester.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      taskId: external_exports.string(),
+      requestedBy: external_exports.string(),
+      contractTarget: external_exports.string().min(1),
+      currentContract: external_exports.string().min(1),
+      proposedContract: external_exports.string().min(1),
+      reason: external_exports.string().min(1)
+    }
+  },
+  async (args) => {
+    const res = service.requestContractChange(args);
+    return jsonResult(
+      `Created Contract Change Request ${res.ccr.id} for ${res.ccr.contractTarget} (task ${res.task.id} blocked). ${res.nextSteps}`,
+      res
+    );
+  }
+);
+server.registerTool(
+  "crew_resolve_contract_change",
+  {
+    title: "Resolve Contract Change (CCR)",
+    description: 'Transition a Contract Change Request: "approved" (Architect updated contract doc), "applied" (Tester updated tests + proved redRunVerified=true, automatically unblocking Coder task), or "rejected" (contract stands).',
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      ccrId: external_exports.string(),
+      status: external_exports.enum(["approved", "applied", "rejected"]),
+      resolvedBy: external_exports.string().optional(),
+      architectNotes: external_exports.string().optional(),
+      testerNotes: external_exports.string().optional(),
+      redRunVerified: external_exports.boolean().optional()
+    }
+  },
+  async (args) => {
+    const res = service.resolveContractChange(args);
+    return jsonResult(
+      `Contract Change ${res.ccr.id} marked ${res.ccr.status.toUpperCase()} (task ${res.task.id} is now ${res.task.status}).`,
+      res
+    );
   }
 );
 server.registerTool(
   "crew_create_task",
   {
     title: "Create Crew Task",
-    description: "Create a task in the DAG scheduler with dependency/duplicate detection and per-task Antigravity model routing (Gemini 4 Hydrogen vs Neon/Carbon/Claude 5.5).",
+    description: "Create a task in the DAG scheduler with dependency/duplicate detection, parallel file ownership locks (`ownedFiles`), and per-task Antigravity model routing.",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
       phase: PhaseNumberSchema,
@@ -27733,7 +28282,8 @@ server.registerTool(
       complexity: TaskComplexitySchema.optional(),
       dependsOn: external_exports.array(external_exports.string()).optional(),
       acceptanceCriteria: external_exports.array(external_exports.string()).optional(),
-      deliverables: external_exports.array(external_exports.string()).optional()
+      deliverables: external_exports.array(external_exports.string()).optional(),
+      ownedFiles: external_exports.array(external_exports.string()).optional().describe('Workspace-relative file paths or globs exclusively owned by this task to prevent parallel write collisions (e.g. ["src/api/*", "package.json"]).')
     }
   },
   async (args) => {
@@ -27802,8 +28352,9 @@ server.registerTool(
     const brief = res.readyTasks.map(
       (t) => `${t.id}->${t.assignedAgent}[Model="${t.recommendedModel ?? "inherit"}" (${ANTIGRAVITY_MODEL_TIERS[t.modelTierKey ?? "user_selected"].shortBadge})]: ${t.title}`
     ).join(" | ");
+    const deferredTag = res.deferredByFileLock.length > 0 ? `, deferredByFileLock=${res.deferredByFileLock.length}` : "";
     return modelResult(
-      `Ready (${res.readyTasks.length}, progress ${res.overallProgressPercent}%): ${brief || "none"}`,
+      `Ready (${res.readyTasks.length}${deferredTag}, progress ${res.overallProgressPercent}%): ${brief || "none"}`,
       res,
       verbose
     );

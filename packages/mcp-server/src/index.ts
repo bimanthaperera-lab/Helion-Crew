@@ -81,7 +81,7 @@ const service = new OrchestratorService(dataDir, pluginRoot);
 const server = new McpServer(
   {
     name: 'helion-crew',
-    version: '2.5.1',
+    version: '2.5.2',
   },
   {
     capabilities: {
@@ -277,7 +277,7 @@ server.registerTool(
   {
     title: 'Record Code Review Verdict',
     description:
-      'Record an adversarial crew-security PASS or REJECT code review verdict for a lifecycle phase (and optional task), including tested edge cases, findings count, and ownerAgent for Atlas routing.',
+      'Record an adversarial crew-security PASS or REJECT code review verdict for a lifecycle phase (and optional task), with 3-strike circuit breaker (auto model-tier escalation on reject #2, hard human pause on reject #3) and Phase 7 live runtime verification tracking.',
     inputSchema: {
       workspacePath: z.string().optional(),
       phase: PhaseNumberSchema,
@@ -288,15 +288,76 @@ server.registerTool(
       findingsCount: z.number().int().min(0).optional(),
       edgeCasesTested: z.array(z.string()).optional(),
       reviewerAgent: z.string().optional(),
+      runtimeCheckVerified: z
+        .boolean()
+        .optional()
+        .describe('Phase 7 live runtime/E2E smoke check result (false blocks PASS).'),
+      runtimeCheckNotes: z.string().optional(),
     },
   },
   async (args) => {
     const res = service.recordReviewVerdict(args);
+    const cbNote =
+      res.circuitBreakerAction === 'escalate_model_tier'
+        ? `, ESCALATED MODEL -> ${res.escalatedModelTier ?? 'inherit'}`
+        : res.circuitBreakerAction === 'hard_pause_human_escalation'
+          ? `, HARD PAUSED (approval ${res.escalationApproval?.id ?? 'pending'})`
+          : '';
     const msg =
       res.review.verdict === 'PASS'
         ? `Phase ${res.review.phase} Review PASSED (attempt #${res.review.attempts}): ${res.review.summary}`
-        : `Phase ${res.review.phase} Review REJECTED (attempt #${res.review.attempts}${res.review.ownerAgent ? `, route -> ${res.review.ownerAgent}` : ''}${res.escalatedToUser ? ', ESCALATED TO USER' : ''}): ${res.review.summary}`;
+        : `Phase ${res.review.phase} Review REJECTED (attempt #${res.review.attempts}${res.review.ownerAgent ? `, route -> ${res.review.ownerAgent}` : ''}${cbNote}): ${res.review.summary}`;
     return jsonResult(msg, res);
+  },
+);
+
+server.registerTool(
+  'crew_request_contract_change',
+  {
+    title: 'Request Contract Change (CCR)',
+    description:
+      'Escalate a real technical/library/DB blocker against a locked Phase 3/spec contract instead of hacking around tests. Blocks the coder task and routes to Atlas -> Architect -> Tester.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      taskId: z.string(),
+      requestedBy: z.string(),
+      contractTarget: z.string().min(1),
+      currentContract: z.string().min(1),
+      proposedContract: z.string().min(1),
+      reason: z.string().min(1),
+    },
+  },
+  async (args) => {
+    const res = service.requestContractChange(args);
+    return jsonResult(
+      `Created Contract Change Request ${res.ccr.id} for ${res.ccr.contractTarget} (task ${res.task.id} blocked). ${res.nextSteps}`,
+      res,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_resolve_contract_change',
+  {
+    title: 'Resolve Contract Change (CCR)',
+    description:
+      'Transition a Contract Change Request: "approved" (Architect updated contract doc), "applied" (Tester updated tests + proved redRunVerified=true, automatically unblocking Coder task), or "rejected" (contract stands).',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      ccrId: z.string(),
+      status: z.enum(['approved', 'applied', 'rejected']),
+      resolvedBy: z.string().optional(),
+      architectNotes: z.string().optional(),
+      testerNotes: z.string().optional(),
+      redRunVerified: z.boolean().optional(),
+    },
+  },
+  async (args) => {
+    const res = service.resolveContractChange(args);
+    return jsonResult(
+      `Contract Change ${res.ccr.id} marked ${res.ccr.status.toUpperCase()} (task ${res.task.id} is now ${res.task.status}).`,
+      res,
+    );
   },
 );
 
@@ -305,7 +366,7 @@ server.registerTool(
   {
     title: 'Create Crew Task',
     description:
-      'Create a task in the DAG scheduler with dependency/duplicate detection and per-task Antigravity model routing (Gemini 4 Hydrogen vs Neon/Carbon/Claude 5.5).',
+      'Create a task in the DAG scheduler with dependency/duplicate detection, parallel file ownership locks (`ownedFiles`), and per-task Antigravity model routing.',
     inputSchema: {
       workspacePath: z.string().optional(),
       phase: PhaseNumberSchema,
@@ -317,6 +378,10 @@ server.registerTool(
       dependsOn: z.array(z.string()).optional(),
       acceptanceCriteria: z.array(z.string()).optional(),
       deliverables: z.array(z.string()).optional(),
+      ownedFiles: z
+        .array(z.string())
+        .optional()
+        .describe('Workspace-relative file paths or globs exclusively owned by this task to prevent parallel write collisions (e.g. ["src/api/*", "package.json"]).'),
     },
   },
   async (args) => {
@@ -395,8 +460,12 @@ server.registerTool(
           `${t.id}->${t.assignedAgent}[Model="${t.recommendedModel ?? 'inherit'}" (${ANTIGRAVITY_MODEL_TIERS[t.modelTierKey ?? 'user_selected'].shortBadge})]: ${t.title}`,
       )
       .join(' | ');
+    const deferredTag =
+      res.deferredByFileLock.length > 0
+        ? `, deferredByFileLock=${res.deferredByFileLock.length}`
+        : '';
     return modelResult(
-      `Ready (${res.readyTasks.length}, progress ${res.overallProgressPercent}%): ${brief || 'none'}`,
+      `Ready (${res.readyTasks.length}${deferredTag}, progress ${res.overallProgressPercent}%): ${brief || 'none'}`,
       res,
       verbose,
     );

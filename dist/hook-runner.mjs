@@ -4248,6 +4248,12 @@ var TaskStatusSchema = external_exports.enum([
 var TaskPrioritySchema = external_exports.enum(["low", "medium", "high", "critical"]);
 var TaskComplexitySchema = external_exports.enum(["trivial", "standard", "complex", "critical"]);
 var ReviewVerdictSchema = external_exports.enum(["PASS", "REJECT"]);
+var CircuitBreakerActionSchema = external_exports.enum([
+  "none",
+  "retry_same_model",
+  "escalate_model_tier",
+  "hard_pause_human_escalation"
+]);
 var PhaseReviewRecordSchema = external_exports.object({
   phase: PhaseNumberSchema,
   verdict: ReviewVerdictSchema,
@@ -4258,6 +4264,10 @@ var PhaseReviewRecordSchema = external_exports.object({
   findingsCount: external_exports.number().int().min(0).default(0),
   edgeCasesTested: external_exports.array(external_exports.string()).default([]),
   summary: external_exports.string(),
+  circuitBreakerAction: CircuitBreakerActionSchema.optional(),
+  escalatedModelTier: external_exports.enum(["inherit", "flash_lite", "flash", "pro"]).optional(),
+  runtimeCheckVerified: external_exports.boolean().optional(),
+  runtimeCheckNotes: external_exports.string().nullable().optional(),
   updatedAt: external_exports.string()
 });
 var RuntimeModelTierSchema = external_exports.enum(["inherit", "flash_lite", "flash", "pro"]);
@@ -4282,6 +4292,7 @@ var TaskSchema = external_exports.object({
   dependsOn: external_exports.array(external_exports.string()),
   acceptanceCriteria: external_exports.array(external_exports.string()),
   deliverables: external_exports.array(external_exports.string()),
+  ownedFiles: external_exports.array(external_exports.string()).optional(),
   progressPercent: external_exports.number().min(0).max(100),
   retryCount: external_exports.number().int().min(0),
   maxRetries: external_exports.number().int().min(1).default(2),
@@ -4303,8 +4314,32 @@ var ApprovalGateTypeSchema = external_exports.enum([
   "risky_dependency_install",
   "skill_script_execution",
   "production_deployment",
+  "review_escalation",
   "custom"
 ]);
+var ContractChangeStatusSchema = external_exports.enum([
+  "pending",
+  "approved",
+  "applied",
+  "rejected"
+]);
+var ContractChangeRequestSchema = external_exports.object({
+  id: external_exports.string(),
+  taskId: external_exports.string(),
+  phase: PhaseNumberSchema,
+  requestedBy: external_exports.string(),
+  contractTarget: external_exports.string().min(1),
+  currentContract: external_exports.string().min(1),
+  proposedContract: external_exports.string().min(1),
+  reason: external_exports.string().min(1),
+  status: ContractChangeStatusSchema,
+  architectNotes: external_exports.string().nullable(),
+  testerNotes: external_exports.string().nullable(),
+  redRunVerified: external_exports.boolean(),
+  createdAt: external_exports.string(),
+  updatedAt: external_exports.string(),
+  resolvedAt: external_exports.string().nullable()
+});
 var ApprovalStatusSchema = external_exports.enum(["pending", "approved", "rejected"]);
 var ApprovalRequestSchema = external_exports.object({
   id: external_exports.string(),
@@ -5591,6 +5626,75 @@ function detectTestWeakeningPatterns(content) {
 function isImportedSkillScriptCommand(commandLine) {
   return /(skills-registry|skills[\\/]ext-[a-z0-9_-]+)/i.test(commandLine);
 }
+function normalizeOwnedFilePath(rawPath, workspacePath) {
+  if (!rawPath)
+    return "";
+  let norm = rawPath.trim().replace(/\\/g, "/").replace(/\/+/g, "/");
+  if (workspacePath) {
+    const wsNorm = workspacePath.trim().replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/+$/, "");
+    if (wsNorm && norm.toLowerCase().startsWith(`${wsNorm.toLowerCase()}/`)) {
+      norm = norm.slice(wsNorm.length + 1);
+    } else if (wsNorm && norm.toLowerCase() === wsNorm.toLowerCase()) {
+      norm = "";
+    }
+  }
+  while (norm.startsWith("./")) {
+    norm = norm.slice(2);
+  }
+  if (norm.length > 1 && norm.endsWith("/")) {
+    norm = norm.replace(/\/+$/, "");
+  }
+  return norm.toLowerCase();
+}
+function stripTrailingGlobWildcards(normalizedPattern) {
+  const m = normalizedPattern.match(/^(.*?)(?:\/\*\*|\/\*|\*\*|\*)$/);
+  if (!m) {
+    return { prefix: normalizedPattern, isGlob: false };
+  }
+  const prefix = m[1].replace(/\/+$/, "");
+  return { prefix, isGlob: true };
+}
+function doOwnedFilePatternsOverlap(patternA, patternB, workspacePath) {
+  const a = normalizeOwnedFilePath(patternA, workspacePath);
+  const b = normalizeOwnedFilePath(patternB, workspacePath);
+  if (!a || !b)
+    return false;
+  if (a === b)
+    return true;
+  const parsedA = stripTrailingGlobWildcards(a);
+  const parsedB = stripTrailingGlobWildcards(b);
+  if (parsedA.isGlob && parsedA.prefix === "" || parsedB.isGlob && parsedB.prefix === "") {
+    return true;
+  }
+  if (parsedA.prefix === parsedB.prefix) {
+    return parsedA.isGlob || parsedB.isGlob;
+  }
+  if (parsedA.prefix && parsedB.prefix.startsWith(`${parsedA.prefix}/`)) {
+    return true;
+  }
+  if (parsedB.prefix && parsedA.prefix.startsWith(`${parsedB.prefix}/`)) {
+    return true;
+  }
+  return false;
+}
+function findFileLockOwner(targetFilePath, activeOwners, workspacePath) {
+  const normTarget = normalizeOwnedFilePath(targetFilePath, workspacePath);
+  if (!normTarget)
+    return null;
+  for (const owner of activeOwners) {
+    const files = owner.ownedFiles ?? [];
+    for (const pattern of files) {
+      if (doOwnedFilePatternsOverlap(pattern, normTarget, workspacePath)) {
+        return {
+          taskId: owner.taskId,
+          assignedAgent: owner.assignedAgent,
+          matchedPattern: normalizeOwnedFilePath(pattern, workspacePath)
+        };
+      }
+    }
+  }
+  return null;
+}
 
 // ../shared/dist/skills.js
 var SkillCompatibilityStatusSchema = external_exports.enum([
@@ -5845,6 +5949,13 @@ var WorkspaceStore = class {
   saveApprovals(approvals) {
     this.ensureDirs();
     atomicWriteJson(this.p("approvals.json"), approvals);
+  }
+  getContractChanges() {
+    return readJsonSafe(this.p("contract-changes.json"), []);
+  }
+  saveContractChanges(changes) {
+    this.ensureDirs();
+    atomicWriteJson(this.p("contract-changes.json"), changes);
   }
   getMessages(limit = 300) {
     return readJsonl(this.p("messages.jsonl"), limit);
@@ -8712,7 +8823,7 @@ function handleHookPayload(payload, dataDirOverride) {
               }
               return {
                 decision: "force_ask",
-                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path7.basename(targetPath)}) is owned by crew-tester. Agent "${explicitAgentId}" must fix production code rather than modifying existing tests without explicit approval.`
+                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path7.basename(targetPath)}) is owned by crew-tester. Agent "${explicitAgentId}" must fix production code rather than modifying existing tests without explicit approval. If the locked contract is impossible due to a technical limitation, call crew_request_contract_change instead.`
               };
             }
           } else if (store && hasProject) {
@@ -8735,7 +8846,45 @@ function handleHookPayload(payload, dataDirOverride) {
               });
               return {
                 decision: "force_ask",
-                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path7.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval.`
+                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path7.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval. If the locked contract is impossible due to a technical limitation, call crew_request_contract_change instead.`
+              };
+            }
+          }
+        }
+      }
+      if (targetPath && store && hasProject) {
+        const activeOwnedTasks = store.getTasks().filter(
+          (t) => (t.status === "in_progress" || t.status === "in_review") && Array.isArray(t.ownedFiles) && t.ownedFiles.length > 0
+        );
+        if (activeOwnedTasks.length > 0) {
+          const explicitAgent = typeof payload.agentId === "string" && payload.agentId.trim().length > 0 ? resolveAgentId(payload.agentId.trim()) : null;
+          let callerAgent = explicitAgent;
+          if (!callerAgent && payload.conversationId) {
+            const proj = store.getProject();
+            const matched = proj ? Object.values(proj.agents).find(
+              (a) => a.lastConversationId === payload.conversationId
+            ) : void 0;
+            if (matched) callerAgent = resolveAgentId(matched.id);
+          }
+          if (callerAgent && callerAgent !== "crew-atlas") {
+            const lockOwner = findFileLockOwner(
+              targetPath,
+              activeOwnedTasks.map((t) => ({
+                taskId: t.id,
+                assignedAgent: resolveAgentId(t.assignedAgent),
+                ownedFiles: t.ownedFiles
+              })),
+              workspace ?? void 0
+            );
+            if (lockOwner && lockOwner.assignedAgent !== callerAgent) {
+              safeAppendAudit(store, {
+                category: "hook_safety",
+                agentId: callerAgent,
+                summary: `FILE_OWNERSHIP_LOCK: Denied ${callerAgent} write to ${path7.basename(targetPath)} (locked by ${lockOwner.taskId} / ${lockOwner.assignedAgent})`
+              });
+              return {
+                decision: "deny",
+                reason: `Helion Crew File Ownership Lock: "${path7.basename(targetPath)}" matches locked pattern "${lockOwner.matchedPattern}" owned by active task ${lockOwner.taskId} (${lockOwner.assignedAgent}). Wait for ${lockOwner.assignedAgent} to complete or coordinate via crew_post_message instead of editing concurrently.`
               };
             }
           }

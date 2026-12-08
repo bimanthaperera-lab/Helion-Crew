@@ -9,6 +9,7 @@ import {
   type AuditEvent,
   type Checkpoint,
   type ContextHealth,
+  type ContractChangeRequest,
   type CrewTask,
   type ProjectConfig,
 } from '@ai-dev-crew/shared';
@@ -136,6 +137,15 @@ export class WorkspaceStore {
   saveApprovals(approvals: ApprovalRequest[]): void {
     this.ensureDirs();
     atomicWriteJson(this.p('approvals.json'), approvals);
+  }
+
+  getContractChanges(): ContractChangeRequest[] {
+    return readJsonSafe<ContractChangeRequest[]>(this.p('contract-changes.json'), []);
+  }
+
+  saveContractChanges(changes: ContractChangeRequest[]): void {
+    this.ensureDirs();
+    atomicWriteJson(this.p('contract-changes.json'), changes);
   }
 
   getMessages(limit = 300): AgentMessage[] {

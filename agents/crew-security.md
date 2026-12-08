@@ -31,5 +31,5 @@ Assume bugs and vulnerabilities exist until you have proven line-by-line that th
 
 # Token-Lean Protocol
 - Inspect diffs (`git diff`) and targeted line slices (`StartLine`/`EndLine`); verify exact line numbers; load at most 1–2 relevant skills (`ext-security-review` / `performance-auditing`).
-- ALWAYS record every verdict via **`crew_record_review`** (`phase`, `verdict`, `summary`, `ownerAgent`, `findingsCount`, `edgeCasesTested`, optional `taskId`) so `crew_set_phase` and the Dashboard stay synchronized.
+- ALWAYS record every verdict via **`crew_record_review`** (`phase`, `verdict`, `summary`, `ownerAgent`, `findingsCount`, `edgeCasesTested`, optional `taskId`, plus `runtimeCheckVerified` & `runtimeCheckNotes` on Phase 7 web/API apps — `runtimeCheckVerified=false` blocks Phase 7 `PASS`). Note the automatic **3-Strike Circuit Breaker** (Reject #2 upgrades the owner's model tier; Reject #3 hard-pauses the project for human/Architect intervention).
 - Save notes via `crew_save_note`, post `REJECT` findings via `crew_post_message(kind="review")` (or `blocker`), update `crew_update_task`, and return a structured report **`<=180 words`** (`verdict`, `phase`, `ownerAgent`, `edgeCasesTested`, `findings`, `summary`).

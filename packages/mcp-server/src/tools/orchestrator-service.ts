@@ -5,16 +5,21 @@ import path from 'node:path';
 import {
   LIFECYCLE_PHASES,
   WORKFLOW_PROFILES,
+  normalizeOwnedFilePath,
   resolveAgentId,
   type AgentDefinition,
   type AgentMessage,
   type ApprovalGateType,
   type ApprovalRequest,
   type Checkpoint,
+  type CircuitBreakerAction,
   type ContextRolloverMode,
+  type ContractChangeRequest,
+  type ContractChangeStatus,
   type CrewTask,
   type DashboardSnapshot,
   type DashboardTheme,
+  type FileLockDeferral,
   type ModelRoutingPolicy,
   type NewProjectLaunchResult,
   type PermissionPreferences,
@@ -24,6 +29,7 @@ import {
   type ProjectConfig,
   type ProjectUsageSummary,
   type ReviewVerdict,
+  type RuntimeModelTier,
   type TaskComplexity,
   type TaskPriority,
   type TaskStatus,
@@ -44,7 +50,7 @@ import {
   computeTaskFingerprint,
   detectDependencyCycle,
   findDuplicateTask,
-  getReadyTasks,
+  partitionReadyTasksByFileLocks,
 } from '../engine/dag-scheduler.js';
 import { ApprovalEngine } from '../engine/approval-engine.js';
 import { MessageBus } from '../engine/message-bus.js';
@@ -59,6 +65,7 @@ import {
   computeTokenSavingsSummary,
   getFastTrackPhasePlan,
   readConversationTranscriptTokens,
+  recommendEscalatedModelForTask,
   recommendModelForTask,
 } from '../engine/token-optimizer.js';
 import {
@@ -569,7 +576,16 @@ export class OrchestratorService {
     findingsCount?: number;
     edgeCasesTested?: string[];
     reviewerAgent?: string;
-  }): { review: PhaseReviewRecord; task: CrewTask | null; escalatedToUser: boolean } {
+    runtimeCheckVerified?: boolean;
+    runtimeCheckNotes?: string;
+  }): {
+    review: PhaseReviewRecord;
+    task: CrewTask | null;
+    escalatedToUser: boolean;
+    circuitBreakerAction: CircuitBreakerAction;
+    escalatedModelTier: RuntimeModelTier | null;
+    escalationApproval: ApprovalRequest | null;
+  } {
     const store = this.getStore(input.workspacePath);
     const project = store.getProject();
     if (!project) throw new Error('Project not initialized in workspace.');
@@ -582,8 +598,18 @@ export class OrchestratorService {
       );
     }
 
+    // Batch 1 #4: Phase 7 PASS cannot proceed if live runtime/E2E verification explicitly failed
+    if (input.phase === 7 && input.verdict === 'PASS' && input.runtimeCheckVerified === false) {
+      throw new Error(
+        'Cannot record Phase 7 PASS when runtimeCheckVerified=false — boot the app/server/DB and verify live runtime/E2E smoke checks before passing Phase 7.',
+      );
+    }
+
+    const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
     const tasks = store.getTasks();
     let updatedTask: CrewTask | null = null;
+    let tasksDirty = false;
+
     if (input.taskId !== undefined) {
       const target = tasks.find((t) => t.id === input.taskId);
       if (!target) {
@@ -594,21 +620,28 @@ export class OrchestratorService {
           `Task ${input.taskId} belongs to Phase ${target.phase}, not Phase ${input.phase}.`,
         );
       }
-      target.reviewVerdict = input.verdict;
-      target.reviewAttempts = (target.reviewAttempts ?? 0) + 1;
-      if (input.verdict === 'REJECT') {
-        target.lastError = `Code Reviewer REJECT (#${target.reviewAttempts}): ${input.summary}`;
-        if (target.status === 'completed' || target.status === 'in_review') {
-          target.status = 'in_progress';
-          target.progressPercent = Math.min(target.progressPercent, 90);
-        }
-      }
-      target.updatedAt = now;
-      store.saveTasks(tasks);
       updatedTask = target;
+    } else if (ownerId) {
+      const matching = tasks
+        .filter((t) => t.phase === input.phase && t.assignedAgent === ownerId && t.status !== 'cancelled')
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      updatedTask = matching[0] ?? null;
     }
 
-    const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
+    if (updatedTask) {
+      updatedTask.reviewVerdict = input.verdict;
+      updatedTask.reviewAttempts = (updatedTask.reviewAttempts ?? 0) + 1;
+      if (input.verdict === 'REJECT') {
+        updatedTask.lastError = `Code Reviewer REJECT (#${updatedTask.reviewAttempts}): ${input.summary}`;
+        if (updatedTask.status === 'completed' || updatedTask.status === 'in_review') {
+          updatedTask.status = 'in_progress';
+          updatedTask.progressPercent = Math.min(updatedTask.progressPercent, 90);
+        }
+      }
+      updatedTask.updatedAt = now;
+      tasksDirty = true;
+    }
+
     if (!project.phaseReviews) project.phaseReviews = {};
     const prev = project.phaseReviews[String(input.phase)];
     const attempts = (prev?.attempts ?? 0) + 1;
@@ -627,6 +660,63 @@ export class OrchestratorService {
       ? `${input.summary} [Unresolved REJECT task(s) in Phase ${input.phase}: ${unresolvedRejectedTasks.map((t) => t.id).join(', ')}]`
       : input.summary;
 
+    // Batch 1 #2: 3-Strike REJECT Circuit Breaker with Auto Model-Tier Escalation & Hard Human Pause
+    let circuitBreakerAction: CircuitBreakerAction = 'none';
+    let escalatedModelTier: RuntimeModelTier | null = null;
+    let escalatedToUser = false;
+    let escalationApproval: ApprovalRequest | null = null;
+
+    if (input.verdict === 'REJECT') {
+      if (rejectionCount === 1) {
+        circuitBreakerAction = 'retry_same_model';
+      } else if (rejectionCount === 2) {
+        circuitBreakerAction = 'escalate_model_tier';
+        if (updatedTask) {
+          const tokConfig = this.preferences.loadTokenOptimization();
+          const currentComplexity =
+            updatedTask.complexity ??
+            classifyTaskComplexity({
+              phase: updatedTask.phase,
+              priority: updatedTask.priority,
+              assignedAgent: updatedTask.assignedAgent,
+              title: updatedTask.title,
+              description: updatedTask.description,
+              deliverables: updatedTask.deliverables,
+            });
+          const escalated = recommendEscalatedModelForTask({
+            currentComplexity,
+            currentRecommendedModel: updatedTask.recommendedModel,
+            assignedAgent: updatedTask.assignedAgent,
+            phase: updatedTask.phase,
+            config: tokConfig,
+          });
+          updatedTask.complexity = escalated.complexity;
+          updatedTask.modelTierKey = escalated.modelTierKey;
+          updatedTask.recommendedModel = escalated.recommendedModel;
+          updatedTask.retryCount = Math.max(updatedTask.retryCount, 1);
+          updatedTask.updatedAt = now;
+          escalatedModelTier = escalated.recommendedModel;
+          tasksDirty = true;
+        }
+      } else {
+        circuitBreakerAction = 'hard_pause_human_escalation';
+        escalatedToUser = true;
+        if (updatedTask) {
+          updatedTask.status = 'blocked';
+          updatedTask.lastError = `Circuit Breaker PAUSE after ${rejectionCount} review rejections: ${input.summary}`;
+          updatedTask.updatedAt = now;
+          tasksDirty = true;
+        }
+        if (ownerId && project.agents[ownerId]) {
+          project.agents[ownerId].status = 'blocked';
+        }
+      }
+    }
+
+    if (tasksDirty) {
+      store.saveTasks(tasks);
+    }
+
     const review: PhaseReviewRecord = {
       phase: input.phase,
       verdict: effectiveVerdict,
@@ -637,6 +727,14 @@ export class OrchestratorService {
       findingsCount,
       edgeCasesTested: (input.edgeCasesTested ?? []).slice(0, 6),
       summary: effectiveSummary,
+      circuitBreakerAction,
+      ...(escalatedModelTier ? { escalatedModelTier } : {}),
+      ...(input.runtimeCheckVerified !== undefined
+        ? { runtimeCheckVerified: input.runtimeCheckVerified }
+        : {}),
+      ...(input.runtimeCheckNotes !== undefined
+        ? { runtimeCheckNotes: input.runtimeCheckNotes }
+        : {}),
       updatedAt: now,
     };
     project.phaseReviews[String(input.phase)] = review;
@@ -647,13 +745,43 @@ export class OrchestratorService {
       project.agents[reviewerId].status = 'idle';
     }
 
-    const escalatedToUser = input.verdict === 'REJECT' && rejectionCount >= 3;
     store.saveProject(project);
-    this.globalIndex.upsertProject(project);
+
+    // On 3rd+ REJECT, create a pending approval gate to hard-pause project as `waiting_approval`
+    if (circuitBreakerAction === 'hard_pause_human_escalation') {
+      const approvalEngine = new ApprovalEngine(store);
+      const existingPending = approvalEngine
+        .listPending()
+        .find((a) => a.gateType === 'review_escalation' && a.phase === input.phase);
+      if (existingPending) {
+        escalationApproval = existingPending;
+        if (project.status !== 'waiting_approval') {
+          project.status = 'waiting_approval';
+          store.saveProject(project);
+        }
+      } else {
+        escalationApproval = approvalEngine.requestApproval({
+          gateType: 'review_escalation',
+          phase: input.phase,
+          requestedBy: reviewerId,
+          action: `Resolve Phase ${input.phase} review deadlock (${rejectionCount} consecutive REJECT verdicts${ownerId ? ` on ${ownerId}` : ''})`,
+          rationale: `Circuit breaker triggered after ${rejectionCount} rejections to prevent infinite token burn. Latest finding: ${effectiveSummary}`,
+          expectedImpact:
+            'Human direction, Contract Change Request (CCR), or Architect design revisit required before continuing.',
+          affectedTargets: [
+            ...(updatedTask ? [updatedTask.id, ...(updatedTask.ownedFiles ?? [])] : []),
+            `phase-${input.phase}`,
+          ],
+        });
+      }
+    }
+
+    const latestProject = store.getProject() ?? project;
+    this.globalIndex.upsertProject(latestProject);
     store.appendAudit({
       category: effectiveVerdict === 'REJECT' ? 'error' : 'lifecycle',
       agentId: reviewerId,
-      summary: `Phase ${input.phase} Code Review [${effectiveVerdict}] (attempt #${attempts}, rejections=${rejectionCount}${ownerId ? `, owner=${ownerId}` : ''}): ${effectiveSummary.slice(0, 140)}`,
+      summary: `Phase ${input.phase} Code Review [${effectiveVerdict}] (attempt #${attempts}, rejections=${rejectionCount}, cb=${circuitBreakerAction}${ownerId ? `, owner=${ownerId}` : ''}): ${effectiveSummary.slice(0, 140)}`,
       details: {
         phase: input.phase,
         verdict: effectiveVerdict,
@@ -662,13 +790,224 @@ export class OrchestratorService {
         rejectionCount,
         findingsCount,
         ownerAgent: ownerId,
-        taskId: input.taskId ?? null,
+        taskId: updatedTask?.id ?? input.taskId ?? null,
         unresolvedRejectedTaskIds: unresolvedRejectedTasks.map((t) => t.id),
         edgeCasesTested: review.edgeCasesTested,
+        circuitBreakerAction,
+        escalatedModelTier,
+        escalationApprovalId: escalationApproval?.id ?? null,
+        runtimeCheckVerified: input.runtimeCheckVerified ?? null,
+        runtimeCheckNotes: input.runtimeCheckNotes ?? null,
         escalatedToUser,
       },
     });
-    return { review, task: updatedTask, escalatedToUser };
+    return {
+      review,
+      task: updatedTask,
+      escalatedToUser,
+      circuitBreakerAction,
+      escalatedModelTier,
+      escalationApproval,
+    };
+  }
+
+  requestContractChange(input: {
+    workspacePath?: string;
+    taskId: string;
+    requestedBy: string;
+    contractTarget: string;
+    currentContract: string;
+    proposedContract: string;
+    reason: string;
+  }): { ccr: ContractChangeRequest; task: CrewTask; nextSteps: string } {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const tasks = store.getTasks();
+    const task = tasks.find((t) => t.id === input.taskId);
+    if (!task) throw new Error(`Task not found: ${input.taskId}`);
+
+    const requestedBy = resolveAgentId(input.requestedBy);
+    const now = new Date().toISOString();
+    const ccr: ContractChangeRequest = {
+      id: `ccr-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      taskId: task.id,
+      phase: task.phase,
+      requestedBy,
+      contractTarget: input.contractTarget.trim(),
+      currentContract: input.currentContract.trim(),
+      proposedContract: input.proposedContract.trim(),
+      reason: input.reason.trim(),
+      status: 'pending',
+      architectNotes: null,
+      testerNotes: null,
+      redRunVerified: false,
+      createdAt: now,
+      updatedAt: now,
+      resolvedAt: null,
+    };
+
+    const changes = store.getContractChanges();
+    changes.push(ccr);
+    store.saveContractChanges(changes);
+
+    task.status = 'blocked';
+    task.lastError = `Blocked pending Contract Change Request ${ccr.id} (${ccr.contractTarget}): ${ccr.reason}`;
+    task.updatedAt = now;
+    store.saveTasks(tasks);
+
+    if (project.agents[requestedBy]) {
+      project.agents[requestedBy].status = 'blocked';
+      project.agents[requestedBy].lastActiveAt = now;
+    }
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+
+    const bus = new MessageBus(store);
+    bus.post({
+      fromAgent: requestedBy,
+      toAgent: 'crew-atlas',
+      taskId: task.id,
+      subject: `CCR ${ccr.id}: ${ccr.contractTarget}`,
+      body: `Current: ${ccr.currentContract}\nProposed: ${ccr.proposedContract}\nReason: ${ccr.reason}`,
+      kind: 'blocker',
+    });
+
+    store.appendAudit({
+      category: 'lifecycle',
+      agentId: requestedBy,
+      summary: `Requested Contract Change ${ccr.id} for ${ccr.contractTarget} (task ${task.id} blocked)`,
+      details: {
+        ccrId: ccr.id,
+        taskId: task.id,
+        phase: task.phase,
+        contractTarget: ccr.contractTarget,
+      },
+    });
+
+    return {
+      ccr,
+      task,
+      nextSteps:
+        'Route CCR to crew-architect to amend the locked contract doc and call crew_resolve_contract_change(status="approved"), then route to crew-tester to update tests + prove True Red and call crew_resolve_contract_change(status="applied", redRunVerified=true) to unblock the coder task.',
+    };
+  }
+
+  resolveContractChange(input: {
+    workspacePath?: string;
+    ccrId: string;
+    status: Exclude<ContractChangeStatus, 'pending'>;
+    resolvedBy?: string;
+    architectNotes?: string;
+    testerNotes?: string;
+    redRunVerified?: boolean;
+  }): { ccr: ContractChangeRequest; task: CrewTask } {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const changes = store.getContractChanges();
+    const ccr = changes.find((c) => c.id === input.ccrId);
+    if (!ccr) throw new Error(`Contract Change Request not found: ${input.ccrId}`);
+
+    if (ccr.status === 'applied' || ccr.status === 'rejected') {
+      throw new Error(
+        `Contract Change Request ${ccr.id} is already finalized (${ccr.status}) and cannot be modified.`,
+      );
+    }
+
+    if (input.status === 'applied' && input.redRunVerified !== true) {
+      throw new Error(
+        'Cannot mark Contract Change Request as "applied" without redRunVerified=true (crew-tester must update tests and verify True Red first).',
+      );
+    }
+
+    const tasks = store.getTasks();
+    const task = tasks.find((t) => t.id === ccr.taskId);
+    if (!task) throw new Error(`Originating task not found for CCR ${ccr.id}: ${ccr.taskId}`);
+
+    const resolver = resolveAgentId(input.resolvedBy ?? 'crew-atlas');
+    const now = new Date().toISOString();
+    ccr.status = input.status;
+    if (input.architectNotes !== undefined) ccr.architectNotes = input.architectNotes;
+    if (input.testerNotes !== undefined) ccr.testerNotes = input.testerNotes;
+    if (input.redRunVerified !== undefined) ccr.redRunVerified = input.redRunVerified;
+    ccr.updatedAt = now;
+
+    const bus = new MessageBus(store);
+    if (input.status === 'approved') {
+      store.appendDecision(
+        `Contract Change Approved (${ccr.id}): ${ccr.contractTarget}`,
+        resolver,
+        ccr.reason,
+        input.architectNotes ?? `Amended contract from "${ccr.currentContract}" to "${ccr.proposedContract}".`,
+      );
+      bus.post({
+        fromAgent: resolver,
+        toAgent: 'crew-tester',
+        taskId: task.id,
+        subject: `Update Test-First suite for approved CCR ${ccr.id}`,
+        body: `Target: ${ccr.contractTarget}\nNew Contract: ${ccr.proposedContract}\nArchitect Notes: ${ccr.architectNotes ?? 'Updated locked contract.'}`,
+        kind: 'handoff',
+      });
+    } else if (input.status === 'applied') {
+      ccr.resolvedAt = now;
+      task.status = 'pending';
+      task.lastError = null;
+      task.updatedAt = now;
+      if (project.agents[task.assignedAgent]?.status === 'blocked') {
+        project.agents[task.assignedAgent].status = 'idle';
+      }
+      store.appendDecision(
+        `Contract Change Applied (${ccr.id}): ${ccr.contractTarget}`,
+        resolver,
+        `True Red tests verified by crew-tester (${ccr.testerNotes ?? 'updated tests verified'}).`,
+        `Unblocked task ${task.id} (${task.assignedAgent}) with amended contract: ${ccr.proposedContract}`,
+      );
+      bus.post({
+        fromAgent: resolver,
+        toAgent: task.assignedAgent,
+        taskId: task.id,
+        subject: `CCR ${ccr.id} applied — task unblocked`,
+        body: `Contract amended and True Red tests updated. Implement against: ${ccr.proposedContract}`,
+        kind: 'resolution',
+      });
+    } else if (input.status === 'rejected') {
+      ccr.resolvedAt = now;
+      task.status = 'pending';
+      task.lastError = `CCR ${ccr.id} rejected: conform to locked contract (${ccr.currentContract}). ${input.architectNotes ?? ''}`.trim();
+      task.updatedAt = now;
+      if (project.agents[task.assignedAgent]?.status === 'blocked') {
+        project.agents[task.assignedAgent].status = 'idle';
+      }
+      bus.post({
+        fromAgent: resolver,
+        toAgent: task.assignedAgent,
+        taskId: task.id,
+        subject: `CCR ${ccr.id} rejected — keep locked contract`,
+        body: `Locked contract stands: ${ccr.currentContract}. Notes: ${input.architectNotes ?? 'No change approved.'}`,
+        kind: 'resolution',
+      });
+    }
+
+    store.saveContractChanges(changes);
+    store.saveTasks(tasks);
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendAudit({
+      category: 'lifecycle',
+      agentId: resolver,
+      summary: `Contract Change ${ccr.id} -> ${ccr.status.toUpperCase()} (task ${task.id} status=${task.status})`,
+      details: {
+        ccrId: ccr.id,
+        taskId: task.id,
+        status: ccr.status,
+        redRunVerified: ccr.redRunVerified,
+      },
+    });
+
+    return { ccr, task };
   }
 
   createTask(input: {
@@ -682,6 +1021,7 @@ export class OrchestratorService {
     dependsOn?: string[];
     acceptanceCriteria?: string[];
     deliverables?: string[];
+    ownedFiles?: string[];
   }): { task: CrewTask; deduplicated: boolean } {
     const store = this.getStore(input.workspacePath);
     const project = store.getProject();
@@ -703,6 +1043,10 @@ export class OrchestratorService {
     if (detectDependencyCycle(tasks, id, dependsOn)) {
       throw new Error(`Dependency cycle detected when creating task "${input.title}".`);
     }
+
+    const normalizedOwnedFiles = (input.ownedFiles ?? [])
+      .map((f) => normalizeOwnedFilePath(f, store.workspacePath))
+      .filter((f, idx, arr) => f.length > 0 && arr.indexOf(f) === idx);
 
     const tokConfig = this.preferences.loadTokenOptimization();
     const complexity = classifyTaskComplexity({
@@ -737,6 +1081,7 @@ export class OrchestratorService {
       dependsOn,
       acceptanceCriteria: input.acceptanceCriteria ?? [],
       deliverables: input.deliverables ?? [],
+      ...(normalizedOwnedFiles.length > 0 ? { ownedFiles: normalizedOwnedFiles } : {}),
       progressPercent: 0,
       retryCount: 0,
       maxRetries: 2,
@@ -884,7 +1229,7 @@ export class OrchestratorService {
     task.reassignedFrom.push(previousAgent);
     task.assignedAgent = resolvedNewAgent;
     const tokConfig = this.preferences.loadTokenOptimization();
-    const complexity =
+    const baseComplexity =
       task.complexity ??
       classifyTaskComplexity({
         phase: task.phase,
@@ -894,13 +1239,22 @@ export class OrchestratorService {
         description: task.description,
         deliverables: task.deliverables,
       });
-    const modelRec = recommendModelForTask({
-      complexity,
-      assignedAgent: resolvedNewAgent,
-      phase: task.phase,
-      config: tokConfig,
-    });
-    task.complexity = complexity;
+    const modelRec =
+      task.retryCount >= 2 && !escalatedToUser
+        ? recommendEscalatedModelForTask({
+            currentComplexity: baseComplexity,
+            currentRecommendedModel: task.recommendedModel,
+            assignedAgent: resolvedNewAgent,
+            phase: task.phase,
+            config: tokConfig,
+          })
+        : recommendModelForTask({
+            complexity: baseComplexity,
+            assignedAgent: resolvedNewAgent,
+            phase: task.phase,
+            config: tokConfig,
+          });
+    task.complexity = modelRec.complexity;
     task.modelTierKey = modelRec.modelTierKey;
     task.recommendedModel = modelRec.recommendedModel;
     task.status = escalatedToUser ? 'blocked' : 'pending';
@@ -935,14 +1289,17 @@ export class OrchestratorService {
 
   getReadyTasks(workspacePath?: string, phaseFilter?: number): {
     readyTasks: CrewTask[];
+    deferredByFileLock: FileLockDeferral[];
     parallelBatches: CrewTask[][];
     overallProgressPercent: number;
   } {
     const store = this.getStore(workspacePath);
     const tasks = store.getTasks();
+    const partitioned = partitionReadyTasksByFileLocks(tasks, phaseFilter, store.workspacePath);
     return {
-      readyTasks: getReadyTasks(tasks, phaseFilter),
-      parallelBatches: computeParallelBatches(tasks),
+      readyTasks: partitioned.readyTasks,
+      deferredByFileLock: partitioned.deferredByFileLock,
+      parallelBatches: computeParallelBatches(tasks, store.workspacePath),
       overallProgressPercent: calculateOverallProgress(tasks),
     };
   }
@@ -1757,6 +2114,7 @@ export class OrchestratorService {
         projectUsage,
         tasks: [],
         approvals: [],
+        contractChanges: [],
         messages: [],
         auditLog: [],
         checkpoints: [],
@@ -1837,6 +2195,7 @@ export class OrchestratorService {
       projectUsage,
       tasks,
       approvals: store.getApprovals(),
+      contractChanges: store.getContractChanges(),
       messages,
       auditLog,
       checkpoints: store.getCheckpoints(),

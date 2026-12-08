@@ -1,10 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  doOwnedFilePatternsOverlap,
   evaluateCommandSafety,
   detectSecretsInText,
   detectTestWeakeningPatterns,
+  findFileLockOwner,
+  findOwnedFileConflicts,
   isSensitiveFilePath,
+  normalizeOwnedFilePath,
 } from '../index.js';
 
 describe('safety regression tests (H7, H9)', () => {
@@ -177,6 +181,49 @@ describe('safety regression tests (H7, H9)', () => {
     // Deep Windows project directory remains allowed
     assert.equal(
       evaluateCommandSafety('Remove-Item -Recurse -Force C:\\Users\\dev\\dist'),
+      null,
+    );
+  });
+
+  it('normalizes owned file paths and detects file ownership lock overlaps across exact paths, globs, and directories', () => {
+    assert.equal(
+      normalizeOwnedFilePath('.\\src\\api\\auth.ts'),
+      'src/api/auth.ts',
+    );
+    assert.equal(
+      normalizeOwnedFilePath('C:\\repo\\src\\api\\auth.ts', 'C:\\repo'),
+      'src/api/auth.ts',
+    );
+    assert.equal(doOwnedFilePatternsOverlap('package.json', './package.json'), true);
+    assert.equal(doOwnedFilePatternsOverlap('src/api/*', 'src/api/users.ts'), true);
+    assert.equal(doOwnedFilePatternsOverlap('src/api/**', 'src/api/v1/billing.ts'), true);
+    assert.equal(doOwnedFilePatternsOverlap('src/api/', 'src/api/index.ts'), true);
+    assert.equal(doOwnedFilePatternsOverlap('src/api/*', 'src/ui/App.tsx'), false);
+    assert.equal(doOwnedFilePatternsOverlap('src/api', 'src/api-client/index.ts'), false);
+
+    const conflicts = findOwnedFileConflicts(
+      ['package.json', 'src/api/*'],
+      ['./src/api/auth.ts', 'src/ui/Login.tsx'],
+    );
+    assert.deepEqual(conflicts, ['src/api/auth.ts']);
+
+    const owner = findFileLockOwner(
+      'C:\\repo\\src\\api\\billing.ts',
+      [
+        { taskId: 'task-001', assignedAgent: 'crew-api', ownedFiles: ['src/api/*', 'package.json'] },
+        { taskId: 'task-002', assignedAgent: 'crew-frontend', ownedFiles: ['src/ui/*'] },
+      ],
+      'C:\\repo',
+    );
+    assert.equal(owner?.taskId, 'task-001');
+    assert.equal(owner?.assignedAgent, 'crew-api');
+
+    assert.equal(
+      findFileLockOwner(
+        'C:\\repo\\README.md',
+        [{ taskId: 'task-001', assignedAgent: 'crew-api', ownedFiles: ['src/api/*'] }],
+        'C:\\repo',
+      ),
       null,
     );
   });
