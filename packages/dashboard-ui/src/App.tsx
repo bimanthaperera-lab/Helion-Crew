@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   App,
-  applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 import { z } from 'zod';
@@ -104,6 +103,32 @@ function formatTokenCount(tokens: number): string {
   return String(tokens);
 }
 
+function extractToolError(
+  res: { content?: unknown; isError?: boolean },
+  fallback: string,
+): string {
+  if (Array.isArray(res.content)) {
+    const texts = res.content
+      .filter(
+        (block): block is { type: 'text'; text: string } =>
+          typeof block === 'object' &&
+          block !== null &&
+          (block as { type?: unknown }).type === 'text' &&
+          typeof (block as { text?: unknown }).text === 'string' &&
+          (block as { text: string }).text.trim().length > 0,
+      )
+      .map((block) => block.text.trim());
+    if (texts.length > 0) {
+      return texts.join('\n');
+    }
+  }
+  return fallback;
+}
+
+function formatErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export const AppRoot: React.FC = () => {
   const appRef = useRef<App | null>(null);
   const inFlightRef = useRef(false);
@@ -128,6 +153,7 @@ export const AppRoot: React.FC = () => {
   const seenFailedTaskIdsRef = useRef<Set<string>>(new Set());
   const lastQuotaStatusRef = useRef<string | null>(null);
   const lastContextLevelRef = useRef<string | null>(null);
+  const [hostTheme, setHostTheme] = useState<'dark' | 'light'>('dark');
   const [theme, setTheme] = useState<DashboardTheme>(() => {
     try {
       const saved = window.localStorage.getItem('helion-crew-theme');
@@ -147,12 +173,13 @@ export const AppRoot: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.style.colorScheme = theme === 'host' ? hostTheme : '';
     try {
       window.localStorage.setItem('helion-crew-theme', theme);
     } catch {
       // ignore storage errors
     }
-  }, [theme]);
+  }, [theme, hostTheme]);
 
   useEffect(() => {
     if (data?.dashboardTheme) {
@@ -223,46 +250,65 @@ export const AppRoot: React.FC = () => {
     };
   }, []);
 
+  const callUiTool = useCallback(
+    async <T = Record<string, unknown>>(
+      name: string,
+      args?: Record<string, unknown>,
+      options?: { timeout?: number },
+    ): Promise<T> => {
+      const app = appRef.current;
+      if (!app) {
+        throw new Error('Dashboard is not connected to Helion Crew server.');
+      }
+      const res = await app.callServerTool({ name, arguments: args ?? {} }, options);
+      if (res.isError) {
+        throw new Error(extractToolError(res, `Tool ${name} failed`));
+      }
+      return (res.structuredContent ?? {}) as T;
+    },
+    [],
+  );
+
   const handleThemeChange = async (nextTheme: DashboardTheme) => {
     setTheme(nextTheme);
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_set_theme',
-        arguments: { workspacePath: selectedWorkspace || undefined, theme: nextTheme },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_set_theme', {
+        workspacePath: selectedWorkspace || undefined,
+        theme: nextTheme,
       });
-      const body = res.structuredContent as
-        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch {
       // Keep local theme applied silently even if backend persistence fails transiently
     }
   };
 
-  const refreshSnapshot = useCallback(async (ws?: string) => {
-    const app = appRef.current;
-    if (!app || inFlightRef.current) return;
-    inFlightRef.current = true;
-    try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_get_snapshot',
-        arguments: ws ? { workspacePath: ws } : {},
-      });
-      const structured = res.structuredContent as unknown as DashboardPayload | undefined;
-      if (structured) {
-        setData(structured);
-        if (structured.project?.workspacePath && !ws) {
-          setSelectedWorkspace(structured.project.workspacePath);
+  const refreshSnapshot = useCallback(
+    async (ws?: string) => {
+      if (!appRef.current || inFlightRef.current) return;
+      inFlightRef.current = true;
+      try {
+        const structured = await callUiTool<DashboardPayload>(
+          'crew_ui_get_snapshot',
+          ws ? { workspacePath: ws } : {},
+        );
+        if (structured && Object.keys(structured).length > 0) {
+          setData(structured);
+          if (structured.project?.workspacePath && !ws) {
+            setSelectedWorkspace(structured.project.workspacePath);
+          }
         }
+      } catch {
+        // Ignore transient poll errors while view unmounts
+      } finally {
+        inFlightRef.current = false;
       }
-    } catch {
-      // Ignore transient poll errors while view unmounts
-    } finally {
-      inFlightRef.current = false;
-    }
-  }, []);
+    },
+    [callUiTool],
+  );
 
   useEffect(() => {
     const app = new App({ name: 'Helion Crew Dashboard', version: '1.0.0' }, {});
@@ -270,6 +316,7 @@ export const AppRoot: React.FC = () => {
 
     // Register handlers BEFORE connect() per MCP Apps spec
     app.ontoolresult = (result) => {
+      if (result.isError) return;
       const structured = result.structuredContent as unknown as DashboardPayload | undefined;
       if (structured) {
         setData(structured);
@@ -286,7 +333,9 @@ export const AppRoot: React.FC = () => {
     };
 
     app.onhostcontextchanged = (ctx) => {
-      if (ctx.theme) applyDocumentTheme(ctx.theme);
+      if (ctx.theme === 'light' || ctx.theme === 'dark') {
+        setHostTheme(ctx.theme);
+      }
       if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
     };
 
@@ -295,7 +344,9 @@ export const AppRoot: React.FC = () => {
       .then(() => {
         setConnected(true);
         const ctx = app.getHostContext();
-        if (ctx?.theme) applyDocumentTheme(ctx.theme);
+        if (ctx?.theme === 'light' || ctx?.theme === 'dark') {
+          setHostTheme(ctx.theme);
+        }
         if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 
         const caps = app.getHostCapabilities() as Record<string, unknown> | undefined;
@@ -327,34 +378,59 @@ export const AppRoot: React.FC = () => {
     if (!app) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_resolve_approval',
-        arguments: {
-          workspacePath: selectedWorkspace || undefined,
-          approvalId,
-          decision,
-          userComment: userComment || undefined,
-        },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_resolve_approval', {
+        workspacePath: selectedWorkspace || undefined,
+        approvalId,
+        decision,
+        userComment: userComment || undefined,
       });
-      const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
-      if (body?.snapshot) {
+      if (body.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
       if (canMessage) {
-        await app.sendMessage({
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: `[Crew Dashboard] Approval ${approvalId} ${decision.toUpperCase()}${userComment ? ` — Note: ${userComment}` : ''}. Please proceed accordingly.`,
-            },
-          ],
-        });
-        pushNotification({
-          tone: decision === 'approved' ? 'success' : 'warning',
-          title: decision === 'approved' ? 'Approval granted' : 'Approval rejected',
-          message: 'Decision recorded and Atlas was notified in chat.',
-        });
+        let chatNotified = false;
+        let chatError: string | null = null;
+        try {
+          const msgRes = await app.sendMessage({
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `[Crew Dashboard] Approval ${approvalId} ${decision.toUpperCase()}${userComment ? ` — Note: ${userComment}` : ''}. Please proceed accordingly.`,
+              },
+            ],
+          });
+          if (msgRes?.isError) {
+            chatError = extractToolError(
+              msgRes as { content?: unknown; isError?: boolean },
+              'Host rejected the chat notification.',
+            );
+          } else {
+            chatNotified = true;
+          }
+        } catch (sendErr) {
+          chatError = formatErrorMessage(sendErr);
+        }
+
+        if (chatNotified) {
+          pushNotification({
+            tone: decision === 'approved' ? 'success' : 'warning',
+            title: decision === 'approved' ? 'Approval granted' : 'Approval rejected',
+            message: 'Decision recorded and Atlas was notified in chat.',
+          });
+        } else {
+          pushNotification({
+            tone: 'warning',
+            title:
+              decision === 'approved'
+                ? 'Approval saved (chat not notified)'
+                : 'Rejection saved (chat not notified)',
+            message: `Decision was saved on disk, but the chat notification could not be sent${chatError ? ` (${chatError})` : ''}. Return to your project chat to resume Atlas.`,
+          });
+        }
       } else {
         pushNotification({
           tone: decision === 'approved' ? 'success' : 'warning',
@@ -366,7 +442,7 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Approval update failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -378,19 +454,17 @@ export const AppRoot: React.FC = () => {
     softWarningMinutes?: number;
     hardStopMinutes?: number;
   }) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_update_quota',
-        arguments: {
-          workspacePath: selectedWorkspace || undefined,
-          ...patch,
-        },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_update_quota', {
+        workspacePath: selectedWorkspace || undefined,
+        ...patch,
       });
-      const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
-      if (body?.snapshot) {
+      if (body.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
       if (patch.resetWindowNow) {
@@ -404,7 +478,7 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Quota update failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -412,23 +486,24 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleRolloverChange = async (mode: ContextRolloverMode) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_set_rollover_mode',
-        arguments: { workspacePath: selectedWorkspace || undefined, mode },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_set_rollover_mode', {
+        workspacePath: selectedWorkspace || undefined,
+        mode,
       });
-      const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
-      if (body?.snapshot) {
+      if (body.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Rollover update failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -436,16 +511,17 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleCreateCheckpoint = async (note: string) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_create_checkpoint',
-        arguments: { workspacePath: selectedWorkspace || undefined, note },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_create_checkpoint', {
+        workspacePath: selectedWorkspace || undefined,
+        note,
       });
-      const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
-      if (body?.snapshot) {
+      if (body.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
       pushNotification({
@@ -457,7 +533,7 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Checkpoint failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -465,34 +541,31 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleImportGitHubSkills = async (repoUrl: string, skillPaths?: string[]) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_skill_import_github',
-        arguments: {
-          workspacePath: selectedWorkspace || undefined,
-          repoUrl,
-          skillPaths,
-        },
+      const body = await callUiTool<{
+        outcome?: { imported?: unknown[]; duplicates?: unknown[] };
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_skill_import_github', {
+        workspacePath: selectedWorkspace || undefined,
+        repoUrl,
+        skillPaths,
       });
-      const body = res.structuredContent as
-        | { outcome?: { imported?: unknown[]; duplicates?: unknown[] }; snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) {
+      if (body.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
       pushNotification({
         tone: 'success',
         title: 'GitHub skills imported',
-        message: `Imported ${body?.outcome?.imported?.length ?? 0} skill(s) from ${repoUrl} (${body?.outcome?.duplicates?.length ?? 0} duplicate(s) skipped).`,
+        message: `Imported ${body.outcome?.imported?.length ?? 0} skill(s) from ${repoUrl} (${body.outcome?.duplicates?.length ?? 0} duplicate(s) skipped).`,
       });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'GitHub import failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -500,21 +573,23 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleToggleSkill = async (skillId: string, enabled: boolean) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_skill_toggle',
-        arguments: { workspacePath: selectedWorkspace || undefined, skillId, enabled },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_skill_toggle', {
+        workspacePath: selectedWorkspace || undefined,
+        skillId,
+        enabled,
       });
-      const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Skill toggle failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -522,21 +597,23 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleAssignSkill = async (skillId: string, agentIds: string[]) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_skill_assign',
-        arguments: { workspacePath: selectedWorkspace || undefined, skillId, agentIds },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_skill_assign', {
+        workspacePath: selectedWorkspace || undefined,
+        skillId,
+        agentIds,
       });
-      const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Skill assignment failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -544,21 +621,22 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleUpdateSkill = async (skillId: string) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_skill_update',
-        arguments: { workspacePath: selectedWorkspace || undefined, skillId },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_skill_update', {
+        workspacePath: selectedWorkspace || undefined,
+        skillId,
       });
-      const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Skill update failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -566,16 +644,17 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleRemoveSkill = async (skillId: string) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_skill_remove',
-        arguments: { workspacePath: selectedWorkspace || undefined, skillId },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_skill_remove', {
+        workspacePath: selectedWorkspace || undefined,
+        skillId,
       });
-      const body = res.structuredContent as { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload } | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       pushNotification({
         tone: 'warning',
         title: 'Skill removed',
@@ -585,7 +664,7 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Remove skill failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -595,23 +674,23 @@ export const AppRoot: React.FC = () => {
   const handleUpdatePermissions = async (
     patch: Partial<PermissionPreferences> & { profile?: PermissionProfile },
   ) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_set_permissions',
-        arguments: { workspacePath: selectedWorkspace || undefined, ...patch },
+      const body = await callUiTool<{
+        permissionPreferences?: PermissionPreferences;
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_set_permissions', {
+        workspacePath: selectedWorkspace || undefined,
+        ...patch,
       });
-      const body = res.structuredContent as
-        | { permissionPreferences?: PermissionPreferences; snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Permission update failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -628,23 +707,22 @@ export const AppRoot: React.FC = () => {
     mergeLightweightPhases?: boolean;
     maxSubagentSummaryWords?: number;
   }) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_set_token_settings',
-        arguments: { workspacePath: selectedWorkspace || undefined, ...patch },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_set_token_settings', {
+        workspacePath: selectedWorkspace || undefined,
+        ...patch,
       });
-      const body = res.structuredContent as
-        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Token settings failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -652,23 +730,22 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleUpdateWorkflowProfile = async (workflowProfile: WorkflowProfile) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_set_workflow_profile',
-        arguments: { workspacePath: selectedWorkspace || undefined, workflowProfile },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_set_workflow_profile', {
+        workspacePath: selectedWorkspace || undefined,
+        workflowProfile,
       });
-      const body = res.structuredContent as
-        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Workflow update failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -676,23 +753,23 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleSlimSkills = async (skillId?: string, restoreFull?: boolean) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_skill_slim',
-        arguments: { workspacePath: selectedWorkspace || undefined, skillId, restoreFull },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_skill_slim', {
+        workspacePath: selectedWorkspace || undefined,
+        skillId,
+        restoreFull,
       });
-      const body = res.structuredContent as
-        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Skill slimming failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -700,23 +777,22 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleSyncProjectSkills = async (restoreAll?: boolean) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_sync_project_skills',
-        arguments: { workspacePath: selectedWorkspace || undefined, restoreAll },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_sync_project_skills', {
+        workspacePath: selectedWorkspace || undefined,
+        restoreAll,
       });
-      const body = res.structuredContent as
-        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Stack skill sync failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -724,29 +800,29 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleCreateAgent = async (payload: NewAgentPayload) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_agent_create',
-        arguments: { workspacePath: selectedWorkspace || undefined, ...payload },
+      const body = await callUiTool<{
+        agent?: { id: string; name: string };
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_agent_create', {
+        workspacePath: selectedWorkspace || undefined,
+        ...payload,
       });
-      const body = res.structuredContent as
-        | { agent?: { id: string; name: string }; snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       setShowCreateAgent(false);
       pushNotification({
         tone: 'success',
         title: 'Custom agent created',
-        message: `${body?.agent?.name ?? payload.name} (${body?.agent?.id ?? ''}) added to the roster.`,
+        message: `${body.agent?.name ?? payload.name} (${body.agent?.id ?? ''}) added to the roster.`,
       });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Failed to create agent',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -760,23 +836,22 @@ export const AppRoot: React.FC = () => {
     summary: string;
     customInstructions?: string;
   }) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_agent_rename',
-        arguments: { workspacePath: selectedWorkspace || undefined, ...patch },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_agent_rename', {
+        workspacePath: selectedWorkspace || undefined,
+        ...patch,
       });
-      const body = res.structuredContent as
-        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Agent rename failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -784,18 +859,17 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleDeleteAgent = async (agentId: string) => {
-    const app = appRef.current;
-    if (!app) return;
+    if (!appRef.current) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_agent_delete',
-        arguments: { workspacePath: selectedWorkspace || undefined, agentId },
+      const body = await callUiTool<{
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_agent_delete', {
+        workspacePath: selectedWorkspace || undefined,
+        agentId,
       });
-      const body = res.structuredContent as
-        | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       pushNotification({
         tone: 'warning',
         title: 'Custom agent deleted',
@@ -805,7 +879,7 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Delete agent failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -817,42 +891,49 @@ export const AppRoot: React.FC = () => {
     if (!app) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_compact_agent_context',
-        arguments: { workspacePath: selectedWorkspace || undefined, agentId },
+      const body = await callUiTool<{
+        outcome?: {
+          agentName: string;
+          isCoordinator: boolean;
+          previousTokens: number;
+          compactedTokens: number;
+          checkpointId: string | null;
+        };
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_compact_agent_context', {
+        workspacePath: selectedWorkspace || undefined,
+        agentId,
       });
-      const body = res.structuredContent as
-        | {
-            outcome?: {
-              agentName: string;
-              isCoordinator: boolean;
-              previousTokens: number;
-              compactedTokens: number;
-              checkpointId: string | null;
-            };
-            snapshot?: DashboardPayload;
-            quotaSummary?: QuotaSummaryPayload;
-          }
-        | undefined;
-      if (body?.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
 
-      const out = body?.outcome;
+      const out = body.outcome;
       if (out?.isCoordinator) {
+        let chatNotifyFailed = false;
         if (canMessage) {
-          await app.sendMessage({
-            role: 'user',
-            content: [
-              {
-                type: 'text',
-                text: `[Crew Dashboard] Saved compaction checkpoint ${out.checkpointId ?? ''} & compact handoff brief for Atlas. Ready to run /compact or resume in a fresh chat.`,
-              },
-            ],
-          });
+          try {
+            const msgRes = await app.sendMessage({
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: `[Crew Dashboard] Saved compaction checkpoint ${out.checkpointId ?? ''} & compact handoff brief for Atlas. Ready to run /compact or resume in a fresh chat.`,
+                },
+              ],
+            });
+            if (msgRes?.isError) {
+              chatNotifyFailed = true;
+            }
+          } catch {
+            chatNotifyFailed = true;
+          }
         }
         pushNotification({
-          tone: 'info',
+          tone: chatNotifyFailed ? 'warning' : 'info',
           title: `Atlas handoff compacted (${out.checkpointId ?? 'saved'})`,
-          message: `Brief shrunk to ~${formatTokenCount(out.compactedTokens)} tok. Run /compact in chat (or open a new chat) to compact Atlas's live conversation.`,
+          message: chatNotifyFailed
+            ? `Brief shrunk to ~${formatTokenCount(out.compactedTokens)} tok and saved on disk, but the chat notification could not be sent. Run /compact in chat (or open a new chat) to compact Atlas's live conversation.`
+            : `Brief shrunk to ~${formatTokenCount(out.compactedTokens)} tok. Run /compact in chat (or open a new chat) to compact Atlas's live conversation.`,
           durationMs: 6500,
         });
       } else {
@@ -866,7 +947,7 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Context compact failed',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -874,22 +955,20 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleBrowseWorkspaceFolder = async (initialPath?: string): Promise<string | null> => {
-    const app = appRef.current;
-    if (!app) return null;
+    if (!appRef.current) return null;
     try {
-      const res = await app.callServerTool(
+      const body = await callUiTool<{
+        selectedPath?: string | null;
+        cancelled?: boolean;
+        error?: string;
+      }>(
+        'crew_ui_pick_workspace_folder',
         {
-          name: 'crew_ui_pick_workspace_folder',
-          arguments: {
-            initialPath: initialPath || selectedWorkspace || data?.defaultProjectsRoot || undefined,
-          },
+          initialPath: initialPath || selectedWorkspace || data?.defaultProjectsRoot || undefined,
         },
         { timeout: 120_000 },
       );
-      const body = res.structuredContent as
-        | { selectedPath?: string | null; cancelled?: boolean; error?: string }
-        | undefined;
-      if (body?.error) {
+      if (body.error) {
         pushNotification({
           tone: 'warning',
           title: 'Folder picker unavailable',
@@ -897,12 +976,12 @@ export const AppRoot: React.FC = () => {
         });
         return null;
       }
-      return body?.selectedPath ?? null;
+      return body.selectedPath ?? null;
     } catch (err) {
       pushNotification({
         tone: 'error',
         title: 'Could not open folder picker',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
       return null;
     }
@@ -913,35 +992,28 @@ export const AppRoot: React.FC = () => {
     if (!app) return;
     setBusy(true);
     try {
-      const res = await app.callServerTool({
-        name: 'crew_ui_start_new_project',
-        arguments: {
-          ...payload,
-          launchViaLanguageServer: !canMessage,
-        },
+      const body = await callUiTool<{
+        launch?: NewProjectLaunchResult;
+        snapshot?: DashboardPayload;
+        quotaSummary?: QuotaSummaryPayload;
+      }>('crew_ui_start_new_project', {
+        ...payload,
+        launchViaLanguageServer: !canMessage,
       });
-      const body = res.structuredContent as
-        | {
-            launch?: NewProjectLaunchResult;
-            snapshot?: DashboardPayload;
-            quotaSummary?: QuotaSummaryPayload;
-          }
-        | undefined;
 
-      const launch = body?.launch;
-      if (launch?.workspacePath) {
+      const launch = body.launch;
+      if (!launch) {
+        throw new Error('Server did not return project launch details.');
+      }
+
+      if (launch.workspacePath) {
         setSelectedWorkspace(launch.workspacePath);
       }
-      if (body?.snapshot) {
+      if (body.snapshot) {
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
       setShowSettings(false);
       setActiveTab('overview');
-
-      if (!launch) {
-        setShowNewProject(false);
-        return;
-      }
 
       const tierBadge =
         WORKFLOW_PROFILES[launch.project.workflowProfile ?? 'standard'].shortBadge;
@@ -962,17 +1034,14 @@ export const AppRoot: React.FC = () => {
               msgRes?._meta?.['com.google.antigravity/message']?.conversationId ?? null;
             if (convId) {
               try {
-                const linkRes = await app.callServerTool({
-                  name: 'crew_ui_link_project_conversation',
-                  arguments: {
-                    workspacePath: launch.workspacePath,
-                    conversationId: convId,
-                  },
+                const linkBody = await callUiTool<{
+                  snapshot?: DashboardPayload;
+                  quotaSummary?: QuotaSummaryPayload;
+                }>('crew_ui_link_project_conversation', {
+                  workspacePath: launch.workspacePath,
+                  conversationId: convId,
                 });
-                const linkBody = linkRes.structuredContent as
-                  | { snapshot?: DashboardPayload; quotaSummary?: QuotaSummaryPayload }
-                  | undefined;
-                if (linkBody?.snapshot) {
+                if (linkBody.snapshot) {
                   setData({ ...linkBody.snapshot, quotaSummary: linkBody.quotaSummary });
                 }
               } catch {
@@ -1020,7 +1089,7 @@ export const AppRoot: React.FC = () => {
       pushNotification({
         tone: 'error',
         title: 'Failed to start new project',
-        message: String(err),
+        message: formatErrorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -1034,13 +1103,20 @@ export const AppRoot: React.FC = () => {
     try {
       const uri = toFileUri(ws, relativePath);
       // Antigravity extension method not in upstream SDK union type
-      await (app.request as (req: unknown, schema: unknown) => Promise<unknown>)(
+      const result = (await (app.request as (req: unknown, schema: unknown) => Promise<unknown>)(
         {
           method: 'com.google.antigravity/toggle-aux-pane',
           params: { tabType: 'fileView', uri },
         },
         z.object({ isError: z.boolean().optional() }).passthrough(),
-      );
+      )) as { isError?: boolean } | undefined;
+      if (result?.isError) {
+        pushNotification({
+          tone: 'info',
+          title: 'File location',
+          message: `${ws}/${relativePath}`,
+        });
+      }
     } catch {
       pushNotification({
         tone: 'info',

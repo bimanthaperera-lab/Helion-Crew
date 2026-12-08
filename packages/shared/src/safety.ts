@@ -174,5 +174,5 @@ export function detectTestWeakeningPatterns(content: string): { ruleId: string; 
 }
 
 export function isImportedSkillScriptCommand(commandLine: string): boolean {
-  return /(skills-registry[\\/]|skills[\\/]ext-[a-z0-9-]+[\\/]scripts[\\/])/i.test(commandLine);
+  return /(skills-registry|skills[\\/]ext-[a-z0-9_-]+)/i.test(commandLine);
 }

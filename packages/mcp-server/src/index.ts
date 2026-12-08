@@ -840,7 +840,7 @@ server.registerTool(
         kind === 'script_execution'
           ? `Executes imported script "${target}" on your local environment.`
           : `Installs external dependencies (${target}) into the project environment.`,
-      affectedTargets: [target, skill.paths.adaptedDir],
+      affectedTargets: [skillId, target, skill.paths.adaptedDir],
     });
     return jsonResult(
       `Created mandatory approval ${approval.id} [${gateType}] for skill "${skillId}". Pause until user approves.`,

@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { OrchestratorService } from '../tools/orchestrator-service.js';
+import { ApprovalEngine } from '../engine/approval-engine.js';
+import { WorkspaceStore } from '../store/workspace-store.js';
 import {
   buildFolderPickerSpec,
   resolveInitialPickerDirectory,
@@ -684,5 +686,262 @@ describe('OrchestratorService integration', () => {
     const linuxSpec = buildFolderPickerSpec('linux', '/tmp/test', 'Pick Folder');
     assert.equal(linuxSpec.command, 'zenity');
     assert.ok(linuxSpec.args.includes('--directory'));
+  });
+
+  it('evaluates latest gate decision in hasApprovedGate and filters checkApproval pending strictly by phase (C1)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'ApprovalLatestApp',
+      idea: 'Verify latest approval gate status and phase-filtered pending queries',
+      projectType: 'backend-api',
+    });
+
+    const engine = new ApprovalEngine(new WorkspaceStore(workspaceDir));
+
+    const first = service.requestApproval({
+      workspacePath: workspaceDir,
+      gateType: 'production_deployment',
+      phase: 8,
+      requestedBy: 'crew-devops',
+      action: 'Deploy release v1',
+      rationale: 'QA passed',
+      expectedImpact: 'Updates production deployment',
+    });
+    service.resolveApproval({
+      workspacePath: workspaceDir,
+      approvalId: first.id,
+      decision: 'approved',
+    });
+
+    assert.equal(engine.hasApprovedGate('production_deployment', 8), true);
+    assert.equal(service.checkApproval(workspaceDir, 'production_deployment', 8).approved, true);
+
+    // Newer pending request of the same gateType invalidates stale approval
+    const newerPending = service.requestApproval({
+      workspacePath: workspaceDir,
+      gateType: 'production_deployment',
+      phase: 8,
+      requestedBy: 'crew-devops',
+      action: 'Deploy release v2',
+      rationale: 'Hotfix rollout',
+      expectedImpact: 'Replaces production release',
+    });
+    assert.equal(engine.hasApprovedGate('production_deployment', 8), false);
+    assert.equal(service.checkApproval(workspaceDir, 'production_deployment', 8).approved, false);
+
+    // Rejecting the newer request keeps hasApprovedGate === false
+    service.resolveApproval({
+      workspacePath: workspaceDir,
+      approvalId: newerPending.id,
+      decision: 'rejected',
+      userComment: 'Wait for load test',
+    });
+    assert.equal(engine.hasApprovedGate('production_deployment', 8), false);
+    assert.equal(service.checkApproval(workspaceDir, 'production_deployment', 8).approved, false);
+
+    // checkApproval filters pending strictly by phase
+    const pendingP6 = service.requestApproval({
+      workspacePath: workspaceDir,
+      gateType: 'production_deployment',
+      phase: 6,
+      requestedBy: 'crew-devops',
+      action: 'Staging preview',
+      rationale: 'Phase 6 preview',
+      expectedImpact: 'Preview deploy',
+    });
+    const pendingP8 = service.requestApproval({
+      workspacePath: workspaceDir,
+      gateType: 'production_deployment',
+      phase: 8,
+      requestedBy: 'crew-devops',
+      action: 'Prod release v3',
+      rationale: 'Phase 8 release',
+      expectedImpact: 'Production deploy',
+    });
+
+    const checkP6 = service.checkApproval(workspaceDir, 'production_deployment', 6);
+    assert.deepEqual(
+      checkP6.pending.map((p) => p.id),
+      [pendingP6.id],
+    );
+
+    const checkP8 = service.checkApproval(workspaceDir, 'production_deployment', 8);
+    assert.deepEqual(
+      checkP8.pending.map((p) => p.id),
+      [pendingP8.id],
+    );
+
+    const checkP3 = service.checkApproval(workspaceDir, 'production_deployment', 3);
+    assert.equal(checkP3.pending.length, 0);
+  });
+
+  it('enforces reviewer skipPhases guards, rejects coder self-approval, tracks multi-batch rejections, and resets rolled-back phases (C2)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'ReviewHardeningApp',
+      idea: 'Verify review gate bypass guards, multi-batch rejection accounting, and phase rollback',
+      projectType: 'backend-api',
+      workflowProfile: 'standard',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-api', 'crew-tester', 'crew-security'],
+    });
+
+    // Advance to Phase 6 (standard workflow: P2 completed, P6 in_progress; reviewerPhases includes 6 and 7)
+    const atP6 = service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+    assert.equal(atP6.currentPhase, 6);
+    assert.equal(atP6.phaseStatus['2'], 'completed');
+
+    // Cannot skip required reviewer Phase 6 without bypassReviewGate
+    assert.throws(
+      () => service.setPhase({ workspacePath: workspaceDir, phase: 7, skipPhases: [6] }),
+      /Cannot skip required reviewer Phase 6/,
+    );
+
+    // Cannot skip target input.phase
+    assert.throws(
+      () => service.setPhase({ workspacePath: workspaceDir, phase: 7, skipPhases: [7] }),
+      /cannot skip target Phase 7/,
+    );
+
+    // Cannot skip an already completed phase
+    assert.throws(
+      () => service.setPhase({ workspacePath: workspaceDir, phase: 6, skipPhases: [2] }),
+      /Phase 2 is already completed and cannot be skipped/,
+    );
+
+    // Self-approval from a coder agent is rejected
+    assert.throws(
+      () =>
+        service.recordReviewVerdict({
+          workspacePath: workspaceDir,
+          phase: 6,
+          verdict: 'PASS',
+          reviewerAgent: 'crew-api',
+          summary: 'Self-approved by coder',
+        }),
+      /Unauthorized reviewer.*only crew-security/,
+    );
+
+    // Multi-batch Phase 6: Batch 1 PASS + Batch 2 PASS + Batch 3 REJECT + Batch 4 PASS
+    const b1 = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Batch 1 auth models',
+      description: 'Auth schema and models',
+      assignedAgent: 'crew-api',
+    });
+    const b2 = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Batch 2 auth routes',
+      description: 'Login and token endpoints',
+      assignedAgent: 'crew-api',
+    });
+    const b3 = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Batch 3 billing webhook',
+      description: 'Stripe webhook handler',
+      assignedAgent: 'crew-api',
+    });
+    const b4 = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Batch 4 audit export',
+      description: 'Audit CSV endpoint',
+      assignedAgent: 'crew-api',
+    });
+
+    // Mark Batch 3 completed prior to review so we can verify REJECT reverts it to in_progress
+    service.updateTask({
+      workspacePath: workspaceDir,
+      taskId: b3.task.id,
+      status: 'completed',
+      progressPercent: 100,
+      resultSummary: 'Implemented webhook handler',
+    });
+
+    service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: b1.task.id,
+      verdict: 'PASS',
+      ownerAgent: 'crew-api',
+      summary: 'Batch 1 clean',
+    });
+    service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: b2.task.id,
+      verdict: 'PASS',
+      ownerAgent: 'crew-api',
+      summary: 'Batch 2 clean',
+    });
+
+    const rejB3 = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: b3.task.id,
+      verdict: 'REJECT',
+      ownerAgent: 'crew-api',
+      findingsCount: 1,
+      summary: 'Missing webhook signature verification',
+    });
+    assert.equal(rejB3.review.attempts, 3);
+    assert.equal(rejB3.review.rejectionCount, 1);
+    assert.equal(rejB3.escalatedToUser, false);
+    assert.equal(rejB3.task?.status, 'in_progress');
+    assert.equal(rejB3.task?.reviewVerdict, 'REJECT');
+
+    // Even if Batch 4 gets PASS, Phase 7 stays blocked while Batch 3 still has reviewVerdict === 'REJECT'
+    const passB4 = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: b4.task.id,
+      verdict: 'PASS',
+      ownerAgent: 'crew-api',
+      summary: 'Batch 4 clean',
+    });
+    assert.equal(passB4.review.verdict, 'REJECT');
+    assert.throws(
+      () => service.setPhase({ workspacePath: workspaceDir, phase: 7 }),
+      /REJECT/,
+    );
+
+    // Resolving Batch 3 with PASS unlocks Phase 7
+    const passB3 = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: b3.task.id,
+      verdict: 'PASS',
+      ownerAgent: 'crew-api',
+      summary: 'Webhook signature verification fixed',
+    });
+    assert.equal(passB3.review.verdict, 'PASS');
+
+    const atP7 = service.setPhase({ workspacePath: workspaceDir, phase: 7 });
+    assert.equal(atP7.currentPhase, 7);
+    assert.equal(atP7.phaseStatus['7'], 'in_progress');
+
+    // Backward phase rollback resets rolled-back 'in_progress' phase to 'pending'
+    const rolledBack = service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+    assert.equal(rolledBack.currentPhase, 6);
+    assert.equal(rolledBack.phaseStatus['6'], 'in_progress');
+    assert.equal(rolledBack.phaseStatus['7'], 'pending');
+
+    // Cross-phase task verdict tamper must be rejected
+    assert.throws(
+      () =>
+        service.recordReviewVerdict({
+          workspacePath: workspaceDir,
+          phase: 7,
+          taskId: b3.task.id,
+          verdict: 'PASS',
+          summary: 'Attempting to pass Phase 7 using Phase 6 task',
+        }),
+      /belongs to Phase 6, not Phase 7/,
+    );
   });
 });

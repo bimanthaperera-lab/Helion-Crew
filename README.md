@@ -20,7 +20,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![MCP Tools](https://img.shields.io/badge/MCP_Tools-64_Verified-087BFF?style=flat-square)
 ![Core Agents](https://img.shields.io/badge/Core_Agents-10_Isolated-8B5CF6?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-37%2F37_Passing-10B981?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-46%2F46_Passing-10B981?style=flat-square)
 
 <p>
   <a href="#-screenshots">Screenshots</a> •
@@ -274,7 +274,7 @@ npm run import:skills
 ```bash
 npm run build                    # Build shared, MCP server, single-file Dashboard UI & root bundle
 npm run typecheck                # Strict TypeScript check across all 3 workspaces
-npm run test                     # Run all 37 unit & integration tests (5 shared + 32 mcp-server)
+npm run test                     # Run all 46 unit & integration tests (5 shared + 41 mcp-server)
 npm run validate:plugin          # Validate manifest, hooks, rules, 10 agents, 6 skills & root bundle
 node scripts/smoke-test-mcp.mjs  # Verify Stdio MCP server (64 tools) & dashboard HTML resource
 npm run install:plugin           # Deploy built bundle to ~/.gemini/config/plugins/ai-dev-crew

@@ -162,6 +162,7 @@ export const PhaseReviewRecordSchema = z.object({
   reviewerAgent: z.string().default('crew-security'),
   ownerAgent: z.string().nullable().default(null),
   attempts: z.number().int().min(1).default(1),
+  rejectionCount: z.number().int().min(0).optional(),
   findingsCount: z.number().int().min(0).default(0),
   edgeCasesTested: z.array(z.string()).default([]),
   summary: z.string(),

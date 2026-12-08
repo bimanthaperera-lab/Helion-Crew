@@ -15,6 +15,7 @@ import { ApprovalEngine } from '../engine/approval-engine.js';
 import { estimateContextHealth, ContextCheckpointManager } from '../engine/context-monitor.js';
 import { QuotaGuard } from '../engine/quota-guard.js';
 import { PreferencesStore } from '../engine/preferences-store.js';
+import { SkillManager } from '../skills/skill-manager.js';
 
 export interface HookPayload {
   hookEventName?: string;
@@ -53,6 +54,32 @@ function getDataDir(): string {
     process.env.PLUGIN_DATA ||
     path.join(os.homedir(), '.gemini', 'config', 'plugins', 'ai-dev-crew', 'data')
   );
+}
+
+function safeAppendAudit(
+  store: WorkspaceStore | null,
+  event: Parameters<WorkspaceStore['appendAudit']>[0],
+): void {
+  if (!store) return;
+  try {
+    store.appendAudit(event);
+  } catch {
+    /* telemetry must never abort security decisions */
+  }
+}
+
+function extractImportedSkillIds(commandLine: string): string[] {
+  const ids = new Set<string>();
+  const patterns = [
+    /skills[\\/]ext-([a-z0-9][a-z0-9_-]*)/gi,
+    /skills-registry[\\/](?:originals|adapted)[\\/]([a-z0-9][a-z0-9_-]*)/gi,
+  ];
+  for (const re of patterns) {
+    for (const m of commandLine.matchAll(re)) {
+      if (m[1]) ids.add(m[1].toLowerCase());
+    }
+  }
+  return [...ids];
 }
 
 function safeGetQuotaSummary(quotaGuard: QuotaGuard) {
@@ -136,7 +163,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
       (toolName === 'invoke_subagent' || toolName === 'run_workflow')
     ) {
       if (store && hasProject) {
-        store.appendAudit({
+        safeAppendAudit(store, {
           category: 'quota',
           agentId: 'crew-atlas',
           summary: `Blocked ${toolName} due to 5-hour quota safe-stop (${quota.elapsedMinutes}m elapsed)`,
@@ -152,15 +179,59 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
     if (toolName === 'run_command') {
       const cmd = String(args.CommandLine || args.commandLine || '');
 
-      // 2a. User approval before executing any imported skill script (honors preference)
-      if (prefs.confirmImportedSkillScripts && isImportedSkillScriptCommand(cmd)) {
-        let approved = false;
+      // 2a. Hard-deny catastrophic commands FIRST before any force_ask gate
+      // (prevents e.g. `python skills/ext-foo/scripts/a.py && rm -rf /` from downgrading to force_ask)
+      const match = evaluateCommandSafety(cmd);
+      if (match && match.severity === 'deny') {
         if (store && hasProject) {
-          approved = new ApprovalEngine(store).hasApprovedGate('skill_script_execution');
+          safeAppendAudit(store, {
+            category: 'hook_safety',
+            agentId: null,
+            summary: `DENIED dangerous command [${match.ruleId}]: ${cmd.slice(0, 120)}`,
+          });
         }
+        return {
+          decision: 'deny',
+          reason: `AI Dev Crew Safety Guard (${match.ruleId}): ${match.reason}`,
+        };
+      }
+
+      // 2b. User approval before executing any imported skill script (honors preference & per-skill registry approval)
+      if (prefs.confirmImportedSkillScripts && isImportedSkillScriptCommand(cmd)) {
+        const targetSkillIds = extractImportedSkillIds(cmd);
+        let approved = false;
+
+        if (targetSkillIds.length > 0) {
+          const skillManager = new SkillManager(dataDir);
+          approved = targetSkillIds.every((skillId) => {
+            const skill = skillManager.getSkill(skillId);
+            if (skill) {
+              return (
+                skill.compatibility !== 'incompatible' &&
+                skill.approvals.scriptExecutionApproved === true
+              );
+            }
+            return Boolean(
+              store &&
+                hasProject &&
+                new ApprovalEngine(store).hasApprovedGate(
+                  'skill_script_execution',
+                  undefined,
+                  skillId,
+                ),
+            );
+          });
+        } else if (store && hasProject) {
+          approved = new ApprovalEngine(store).hasApprovedGate(
+            'skill_script_execution',
+            undefined,
+            cmd,
+          );
+        }
+
         if (!approved) {
           if (store && hasProject) {
-            store.appendAudit({
+            safeAppendAudit(store, {
               category: 'hook_safety',
               agentId: null,
               summary: `FORCE_ASK [skill-script-gate]: ${cmd.slice(0, 120)}`,
@@ -174,22 +245,8 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
         }
       }
 
-      const match = evaluateCommandSafety(cmd);
+      // 2c. Gated force_ask commands (production deploy, destructive git, risky global install)
       if (match) {
-        if (match.severity === 'deny') {
-          if (store && hasProject) {
-            store.appendAudit({
-              category: 'hook_safety',
-              agentId: null,
-              summary: `DENIED dangerous command [${match.ruleId}]: ${cmd.slice(0, 120)}`,
-            });
-          }
-          return {
-            decision: 'deny',
-            reason: `AI Dev Crew Safety Guard (${match.ruleId}): ${match.reason}`,
-          };
-        }
-
         // Check whether user's permission preference requires asking for this gate category
         const shouldPromptForGate =
           (match.requiredGateType === 'production_deployment' && prefs.confirmProductionDeploy) ||
@@ -203,7 +260,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
           }
           if (!gateApproved) {
             if (store && hasProject) {
-              store.appendAudit({
+              safeAppendAudit(store, {
                 category: 'hook_safety',
                 agentId: null,
                 summary: `FORCE_ASK [${match.ruleId}]: ${cmd.slice(0, 120)}`,
@@ -230,7 +287,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
       const secretHit = detectSecretsInText(content);
       if (secretHit) {
         if (store && hasProject) {
-          store.appendAudit({
+          safeAppendAudit(store, {
             category: 'hook_safety',
             agentId: null,
             summary: `DENIED secret write (${secretHit.label}) to ${targetPath}`,
@@ -254,7 +311,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
         const weakHit = detectTestWeakeningPatterns(content);
         if (weakHit) {
           if (store && hasProject) {
-            store.appendAudit({
+            safeAppendAudit(store, {
               category: 'hook_safety',
               agentId: null,
               summary: `DENIED test weakening (${weakHit.label}) in ${path.basename(targetPath)}`,
@@ -276,7 +333,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
               ),
           );
           if (anyCoderWorking && testerState?.status !== 'working') {
-            store.appendAudit({
+            safeAppendAudit(store, {
               category: 'hook_safety',
               agentId: null,
               summary: `TEST_TAMPER_GUARD: Attempted edit to existing test file ${path.basename(targetPath)} while crew-tester is not working`,
@@ -325,7 +382,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
       const name = payload.toolCall.name;
       // Avoid noisy self-logging for read-only dashboard polls
       if (name !== 'crew_ui_get_snapshot') {
-        store.appendAudit({
+        safeAppendAudit(store, {
           category: payload.error ? 'error' : 'lifecycle',
           agentId: null,
           summary: `Tool ${name} ${payload.error ? `failed: ${payload.error.slice(0, 120)}` : 'completed'}`,
@@ -513,13 +570,26 @@ if (isDirectRun) {
     raw += chunk;
   });
   process.stdin.on('end', () => {
+    let parsedEventName = '';
     try {
       const payload = raw.trim() ? (JSON.parse(raw) as HookPayload) : {};
+      parsedEventName = typeof payload.hookEventName === 'string' ? payload.hookEventName : '';
       const result = handleHookPayload(payload);
       process.stdout.write(JSON.stringify(result));
     } catch {
-      // Fail-open cleanly on malformed stdin so hook errors never wedge the IDE
-      process.stdout.write('{}');
+      if (parsedEventName === 'PreToolUse') {
+        // Fail-closed for PreToolUse so internal hook errors never silently allow risky tool calls
+        process.stdout.write(
+          JSON.stringify({
+            decision: 'force_ask',
+            reason:
+              'Helion Crew PreToolUse safety hook encountered an internal error; manual confirmation required.',
+          }),
+        );
+      } else {
+        // Fail-open cleanly on malformed stdin or non-blocking hooks so IDE is never wedged
+        process.stdout.write('{}');
+      }
     }
   });
 }
