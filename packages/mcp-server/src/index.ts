@@ -81,7 +81,7 @@ const service = new OrchestratorService(dataDir, pluginRoot);
 const server = new McpServer(
   {
     name: 'helion-crew',
-    version: '2.5.0',
+    version: '2.5.1',
   },
   {
     capabilities: {
