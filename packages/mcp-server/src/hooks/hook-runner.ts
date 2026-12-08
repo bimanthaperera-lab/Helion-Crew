@@ -20,6 +20,7 @@ import { SkillManager } from '../skills/skill-manager.js';
 export interface HookPayload {
   hookEventName?: string;
   conversationId?: string;
+  agentId?: string;
   workspacePaths?: string[];
   cwd?: string;
   transcriptPath?: string;
@@ -34,6 +35,41 @@ export interface HookPayload {
     name?: string;
     args?: Record<string, unknown>;
   };
+}
+
+const FILE_MUTATION_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'write_to_file',
+  'replace_file_content',
+  'multi_replace_file_content',
+]);
+
+function isUsablePathArg(value: string | undefined): value is string {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  // Ignore unexpanded shell/template placeholders such as "${PLUGIN_DATA}"
+  if (/\$\{[^}]*\}/.test(trimmed)) return false;
+  return true;
+}
+
+function parseDataDirArg(argv: readonly string[] = process.argv): string | undefined {
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--data-dir=')) {
+      const val = arg.slice('--data-dir='.length).trim();
+      return isUsablePathArg(val) ? val : undefined;
+    }
+    if (arg === '--data-dir') {
+      const next = argv[i + 1]?.trim();
+      if (next && !next.startsWith('--') && isUsablePathArg(next)) {
+        return next;
+      }
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 function resolveWorkspace(payload: HookPayload): string | null {
@@ -51,9 +87,96 @@ function resolveWorkspace(payload: HookPayload): string | null {
 
 function getDataDir(): string {
   return (
-    process.env.PLUGIN_DATA ||
-    path.join(os.homedir(), '.gemini', 'config', 'plugins', 'ai-dev-crew', 'data')
+    parseDataDirArg() ||
+    (isUsablePathArg(process.env.PLUGIN_DATA) ? process.env.PLUGIN_DATA.trim() : undefined) ||
+    path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'ai-dev-crew')
   );
+}
+
+function extractCommandLine(args: Record<string, unknown>): string {
+  const candidates = [
+    args.CommandLine,
+    args.commandLine,
+    args.command_line,
+    args.command,
+    args.Command,
+    args.cmd,
+    args.Cmd,
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim().length > 0) {
+      return c;
+    }
+  }
+  return '';
+}
+
+function extractTargetFilePath(args: Record<string, unknown>): string {
+  const candidates = [
+    args.Path,
+    args.path,
+    args.TargetFile,
+    args.targetFile,
+    args.target_file,
+    args.filePath,
+    args.FilePath,
+    args.file_path,
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim().length > 0) {
+      return c.trim();
+    }
+  }
+  return '';
+}
+
+function extractWriteContent(args: Record<string, unknown>): string {
+  const parts: string[] = [];
+  const directKeys = [
+    'Content',
+    'content',
+    'CodeContent',
+    'codeContent',
+    'Replacement',
+    'replacement',
+    'ReplacementContent',
+    'replacementContent',
+    'new_string',
+    'newString',
+  ];
+  for (const key of directKeys) {
+    const val = args[key];
+    if (typeof val === 'string' && val.length > 0) {
+      parts.push(val);
+    }
+  }
+
+  const arrayKeys = ['Edits', 'edits', 'ReplacementChunks', 'replacementChunks'];
+  for (const key of arrayKeys) {
+    const arr = args[key];
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      for (const field of [
+        'Replacement',
+        'replacement',
+        'ReplacementContent',
+        'replacementContent',
+        'new_string',
+        'newString',
+        'content',
+        'Content',
+      ]) {
+        const val = rec[field];
+        if (typeof val === 'string' && val.length > 0) {
+          parts.push(val);
+        }
+      }
+    }
+  }
+
+  return parts.join('\n');
 }
 
 function safeAppendAudit(
@@ -177,7 +300,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
 
     // 2. Terminal command safety checks
     if (toolName === 'run_command') {
-      const cmd = String(args.CommandLine || args.commandLine || '');
+      const cmd = extractCommandLine(args);
 
       // 2a. Hard-deny catastrophic commands FIRST before any force_ask gate
       // (prevents e.g. `python skills/ext-foo/scripts/a.py && rm -rf /` from downgrading to force_ask)
@@ -276,14 +399,13 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
     }
 
     // 3. File write/edit secret leak & sensitive file checks
-    if (toolName === 'write_file' || toolName === 'edit_file') {
-      const targetPath = String(args.Path || args.path || '');
-      const editsText = Array.isArray(args.Edits)
-        ? (args.Edits as Array<Record<string, unknown>>)
-            .map((e) => String(e?.Replacement ?? ''))
-            .join('\n')
-        : '';
-      const content = [args.Content, args.Replacement, editsText].filter(Boolean).join('\n');
+    if (FILE_MUTATION_TOOLS.has(toolName)) {
+      const rawTargetPath = extractTargetFilePath(args);
+      const targetPath =
+        rawTargetPath && workspace && !path.isAbsolute(rawTargetPath)
+          ? path.resolve(workspace, rawTargetPath)
+          : rawTargetPath;
+      const content = extractWriteContent(args);
       const secretHit = detectSecretsInText(content);
       if (secretHit) {
         if (store && hasProject) {
@@ -306,14 +428,14 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
         };
       }
 
-      // 3b. Test Integrity Guard: hard-block skipped/tautological test weakening, and flag Coder edits to existing test files
+      // 3b. Test Integrity Guard: hard-block skipped/focused/todo/tautological test weakening, and flag non-tester edits to existing test files
       if (targetPath && isTestFilePath(targetPath)) {
         const weakHit = detectTestWeakeningPatterns(content);
         if (weakHit) {
           if (store && hasProject) {
             safeAppendAudit(store, {
               category: 'hook_safety',
-              agentId: null,
+              agentId: typeof payload.agentId === 'string' ? payload.agentId : null,
               summary: `DENIED test weakening (${weakHit.label}) in ${path.basename(targetPath)}`,
             });
           }
@@ -323,34 +445,70 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
           };
         }
 
-        if (store && hasProject && fs.existsSync(targetPath)) {
-          const proj = store.getProject();
-          const testerState = proj?.agents['crew-tester'];
-          const anyCoderWorking = Boolean(
-            proj &&
-              ['crew-data', 'crew-api', 'crew-frontend', 'crew-devops'].some(
-                (id) => proj.agents[id]?.status === 'working',
-              ),
-          );
-          if (anyCoderWorking && testerState?.status !== 'working') {
-            safeAppendAudit(store, {
-              category: 'hook_safety',
-              agentId: null,
-              summary: `TEST_TAMPER_GUARD: Attempted edit to existing test file ${path.basename(targetPath)} while crew-tester is not working`,
-            });
-            return {
-              decision: 'force_ask',
-              reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval.`,
-            };
+        if (fs.existsSync(targetPath)) {
+          const explicitAgentId =
+            typeof payload.agentId === 'string' ? payload.agentId.trim() : '';
+
+          if (explicitAgentId) {
+            if (explicitAgentId !== 'crew-tester') {
+              if (store && hasProject) {
+                safeAppendAudit(store, {
+                  category: 'hook_safety',
+                  agentId: explicitAgentId,
+                  summary: `TEST_TAMPER_GUARD: Non-tester agent (${explicitAgentId}) attempted edit to existing test file ${path.basename(targetPath)}`,
+                });
+              }
+              return {
+                decision: 'force_ask',
+                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path.basename(targetPath)}) is owned by crew-tester. Agent "${explicitAgentId}" must fix production code rather than modifying existing tests without explicit approval.`,
+              };
+            }
+          } else if (store && hasProject) {
+            const proj = store.getProject();
+            const convId = payload.conversationId ?? null;
+            const matchedConvAgent =
+              proj && convId
+                ? Object.values(proj.agents).find((a) => a.lastConversationId === convId)
+                : undefined;
+
+            const allowedByConvAgent = matchedConvAgent?.id === 'crew-tester';
+            const blockedByConvAgent =
+              matchedConvAgent !== undefined &&
+              matchedConvAgent.id !== 'crew-tester' &&
+              matchedConvAgent.id !== 'crew-atlas';
+
+            const testerState = proj?.agents['crew-tester'];
+            const anyNonTesterWorking = Boolean(
+              proj &&
+                Object.entries(proj.agents).some(
+                  ([id, state]) => id !== 'crew-tester' && state?.status === 'working',
+                ),
+            );
+
+            if (
+              !allowedByConvAgent &&
+              (blockedByConvAgent || (anyNonTesterWorking && testerState?.status !== 'working'))
+            ) {
+              safeAppendAudit(store, {
+                category: 'hook_safety',
+                agentId: matchedConvAgent?.id ?? null,
+                summary: `TEST_TAMPER_GUARD: Attempted edit to existing test file ${path.basename(targetPath)} while crew-tester is not working`,
+              });
+              return {
+                decision: 'force_ask',
+                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval.`,
+              };
+            }
           }
         }
       }
 
       // Guard existing-file overwrites ONLY when user explicitly enabled confirmFileOverwrites (Strict mode)
+      const isOverwrite = args.Overwrite === true || args.overwrite === true;
       if (
         prefs.confirmFileOverwrites &&
-        toolName === 'write_file' &&
-        args.Overwrite === true &&
+        (toolName === 'write_file' || toolName === 'write_to_file') &&
+        isOverwrite &&
         targetPath &&
         fs.existsSync(targetPath) &&
         !targetPath.includes('.ai-dev-crew') &&
@@ -374,19 +532,20 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
 
   if (event === 'PostToolUse') {
     quotaGuard.recordToolCall();
-    if (payload.error && isRateLimitError(payload.error)) {
-      quotaGuard.recordRateLimitSignal(payload.error);
-    }
 
     if (store && hasProject && payload.toolCall?.name) {
       const name = payload.toolCall.name;
       // Avoid noisy self-logging for read-only dashboard polls
       if (name !== 'crew_ui_get_snapshot') {
+        const toolRateLimitObserved = Boolean(payload.error && isRateLimitError(payload.error));
         safeAppendAudit(store, {
           category: payload.error ? 'error' : 'lifecycle',
           agentId: null,
           summary: `Tool ${name} ${payload.error ? `failed: ${payload.error.slice(0, 120)}` : 'completed'}`,
-          details: { stepIdx: payload.stepIdx ?? null },
+          details: {
+            stepIdx: payload.stepIdx ?? null,
+            ...(toolRateLimitObserved ? { toolRateLimitObserved: true } : {}),
+          },
         });
       }
     }

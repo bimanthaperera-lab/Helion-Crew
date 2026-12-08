@@ -33,7 +33,22 @@ for (const required of [serverBundle, hookBundle, uiBundle]) {
 
 // 1. Sync top-level plugin manifest & config files to repo root
 for (const file of ['plugin.json', 'mcp_config.json', 'hooks.json']) {
-  fs.copyFileSync(path.join(assetsRoot, file), path.join(repoRoot, file));
+  const srcFile = path.join(assetsRoot, file);
+  if (!fs.existsSync(srcFile)) {
+    console.error(`Missing plugin asset file: ${srcFile}`);
+    process.exit(1);
+  }
+  fs.copyFileSync(srcFile, path.join(repoRoot, file));
+}
+
+// 1b. Sync or verify LICENSE at repo root for Marketplace packaging
+const assetsLicense = path.join(assetsRoot, 'LICENSE');
+const rootLicense = path.join(repoRoot, 'LICENSE');
+if (fs.existsSync(assetsLicense)) {
+  fs.copyFileSync(assetsLicense, rootLicense);
+} else if (!fs.existsSync(rootLicense)) {
+  console.error(`Missing required LICENSE file at repository root: ${rootLicense}`);
+  process.exit(1);
 }
 
 // 2. Sync customization directories to repo root (keeping root README.md untouched)

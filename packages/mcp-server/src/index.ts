@@ -27,20 +27,48 @@ import { pickWorkspaceFolderNative } from './engine/folder-picker.js';
 
 const APP_URI = 'ui://ai-dev-crew/dashboard.html';
 
+function isUnexpandedPlaceholder(value: string | undefined): boolean {
+  if (!value) return true;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  return (
+    (trimmed.startsWith('${') && trimmed.endsWith('}')) ||
+    trimmed.includes('${PLUGIN_')
+  );
+}
+
 function parseArg(flag: string): string | undefined {
   const prefix = `${flag}=`;
-  const hit = process.argv.find((a) => a.startsWith(prefix));
-  return hit ? hit.slice(prefix.length) : undefined;
+  for (let i = 2; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg.startsWith(prefix)) {
+      const value = arg.slice(prefix.length);
+      if (!isUnexpandedPlaceholder(value)) return value;
+    } else if (arg === flag) {
+      const next = process.argv[i + 1];
+      if (next && !next.startsWith('--') && !isUnexpandedPlaceholder(next)) {
+        return next;
+      }
+    }
+  }
+  return undefined;
 }
+
+const envPluginData = !isUnexpandedPlaceholder(process.env.PLUGIN_DATA)
+  ? process.env.PLUGIN_DATA
+  : undefined;
+const envPluginRoot = !isUnexpandedPlaceholder(process.env.PLUGIN_ROOT)
+  ? process.env.PLUGIN_ROOT
+  : undefined;
 
 const dataDir =
   parseArg('--data-dir') ||
-  process.env.PLUGIN_DATA ||
-  path.join(os.homedir(), '.gemini', 'config', 'plugins', 'ai-dev-crew', 'data');
+  envPluginData ||
+  path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'ai-dev-crew');
 
 const pluginRoot =
   parseArg('--plugin-root') ||
-  process.env.PLUGIN_ROOT ||
+  envPluginRoot ||
   null;
 
 const dashboardHtmlPath =

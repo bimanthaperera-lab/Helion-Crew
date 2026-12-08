@@ -29,29 +29,75 @@ export interface ImportOutcome {
   report: SkillManagerReport;
 }
 
+function isPathStrictlyInside(realParent: string, realChild: string): boolean {
+  const rel = path.relative(realParent, realChild);
+  if (!rel || path.isAbsolute(rel)) return false;
+  const firstSegment = rel.split(/[\\/]/)[0];
+  return firstSegment !== '..';
+}
+
 function writeFilesSafe(baseDir: string, files: RawSkillFile[]): void {
   const resolvedBase = path.resolve(baseDir);
+  const baseWithSep = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
   fs.mkdirSync(resolvedBase, { recursive: true });
   for (const file of files) {
-    const cleanRel = file.relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (cleanRel.includes('..')) continue; // Prevent path traversal
+    const raw = file.relPath;
+    if (!raw || raw.includes('\0')) continue;
+    // Reject absolute paths (POSIX, UNC/backslash, or Windows drive-prefixed paths)
+    if (
+      path.isAbsolute(raw) ||
+      raw.startsWith('/') ||
+      raw.startsWith('\\') ||
+      /^[A-Za-z]:/.test(raw)
+    ) {
+      continue;
+    }
+    const segments = raw.split(/[\\/]/);
+    // Reject traversal segments ('.' / '..') or empty segments while permitting valid filenames like "v1..v2.md"
+    if (segments.length === 0 || segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+      continue;
+    }
+    const cleanRel = segments.join('/');
     const target = path.resolve(resolvedBase, cleanRel);
-    if (!target.startsWith(resolvedBase + path.sep)) continue;
+    if (!target.startsWith(baseWithSep)) continue;
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, file.content, 'utf8');
   }
 }
 
-function readLocalDirRecursive(rootDir: string, currentDir = rootDir): RawSkillFile[] {
+function readLocalDirRecursive(
+  rootDir: string,
+  currentDir = rootDir,
+  realRoot = fs.realpathSync(rootDir),
+): RawSkillFile[] {
   const results: RawSkillFile[] = [];
   for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
     if (entry.name === '.git' || entry.name === 'node_modules') continue;
     const full = path.join(currentDir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...readLocalDirRecursive(rootDir, full));
-    } else {
-      const stat = fs.statSync(full);
-      if (stat.size > 300_000) continue;
+    let lstat: fs.Stats;
+    try {
+      lstat = fs.lstatSync(full);
+    } catch {
+      continue;
+    }
+    // Strictly skip symlinks before following them (prevents exfiltration and broken/circular symlink crashes)
+    if (entry.isSymbolicLink() || lstat.isSymbolicLink()) {
+      continue;
+    }
+    // Defense-in-depth: confirm canonical path remains strictly inside canonical sourceRoot
+    let realFull: string;
+    try {
+      realFull = fs.realpathSync(full);
+    } catch {
+      continue;
+    }
+    if (!isPathStrictlyInside(realRoot, realFull)) {
+      continue;
+    }
+    if (lstat.isDirectory()) {
+      results.push(...readLocalDirRecursive(rootDir, full, realRoot));
+    } else if (lstat.isFile()) {
+      if (lstat.size > 300_000) continue;
       const relPath = path.relative(rootDir, full).replace(/\\/g, '/');
       results.push({ relPath, content: fs.readFileSync(full, 'utf8') });
     }
@@ -67,8 +113,15 @@ function copyDirClean(src: string, dest: string): void {
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
     const s = path.join(src, entry.name);
     const d = path.join(dest, entry.name);
-    if (entry.isDirectory()) copyDirClean(s, d);
-    else fs.copyFileSync(s, d);
+    let lstat: fs.Stats;
+    try {
+      lstat = fs.lstatSync(s);
+    } catch {
+      continue;
+    }
+    if (entry.isSymbolicLink() || lstat.isSymbolicLink()) continue;
+    if (lstat.isDirectory()) copyDirClean(s, d);
+    else if (lstat.isFile()) fs.copyFileSync(s, d);
   }
 }
 
@@ -718,10 +771,19 @@ export class SkillManager {
       throw new Error(`Skill "${skillId}" is not a GitHub-sourced skill.`);
     }
 
+    const rawPath = existing.source.pathInRepo?.trim();
+    const isExplicitRoot =
+      rawPath === '' || rawPath === '.' || rawPath === './' || rawPath === '/';
+    const skillPaths = isExplicitRoot
+      ? ['']
+      : rawPath
+        ? [rawPath]
+        : ['', existing.originalName];
+
     const res = await this.importFromGitHub({
       repoUrl: existing.source.repo,
       ref: existing.source.ref ?? undefined,
-      skillPaths: existing.source.pathInRepo ? [existing.source.pathInRepo] : [existing.originalName],
+      skillPaths,
       assignToAgents: existing.assignedAgents,
       enableByDefault: existing.enabled,
       overwriteExisting: true,
