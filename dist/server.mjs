@@ -22166,9 +22166,30 @@ var SECRET_PATTERNS = [
     pattern: /-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/
   }
 ];
+var PLACEHOLDER_SECRET_WORDS = /(?:your[-_]|[-_]your\b|example|placeholder|dummy|change[-_]?me|replace[-_]?me|insert[-_]?here|sample|fake[-_]?key|test[-_]?key|redacted|todo|xxxx)/i;
+function isPlaceholderSecretToken(token, content, matchIndex) {
+  if (PLACEHOLDER_SECRET_WORDS.test(token))
+    return true;
+  if (/([A-Za-z0-9])\1{7,}/.test(token))
+    return true;
+  const before = matchIndex > 0 ? content[matchIndex - 1] : "";
+  const after = content[matchIndex + token.length] ?? "";
+  if (before === "<" && after === ">")
+    return true;
+  return false;
+}
 function detectSecretsInText(content) {
+  if (!content)
+    return null;
   for (const rule of SECRET_PATTERNS) {
-    if (rule.pattern.test(content)) {
+    const flags = rule.pattern.flags.includes("g") ? rule.pattern.flags : `${rule.pattern.flags}g`;
+    const globalRe = new RegExp(rule.pattern.source, flags);
+    for (const match of content.matchAll(globalRe)) {
+      const token = match[0];
+      const idx = match.index ?? 0;
+      if (rule.ruleId !== "secret-private-key" && isPlaceholderSecretToken(token, content, idx)) {
+        continue;
+      }
       return { ruleId: rule.ruleId, label: rule.label };
     }
   }
@@ -23167,14 +23188,38 @@ var SECURITY_SCAN_RULES = [
   {
     ruleId: "sec-pipe-to-shell",
     severity: "critical",
-    pattern: /\b(curl|wget)\b[^\n|]*\|\s*(sh|bash|zsh|pwsh|powershell|iex)\b/i,
-    summary: "Remote script piped directly into a shell interpreter (RCE risk)."
+    pattern: /\b(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)?\b(?:(?!&&)[^\n|;])*\|\s*(?:&\s*)?(?:(?:sudo(?:\s+(?:-[uUgCp]\s+\S+|-[a-zA-Z]+))*|env(?:\s+-\S+)*)\s+)?['"]?(?:(?:[A-Za-z]:)?(?:[^|\n;&"']*[\\/]))?(?:sh|bash|zsh|dash|ash|ksh|fish|pwsh|powershell|iex|Invoke-Expression|python[23]?|node|perl|ruby|php)(?:\.exe)?['"]?(?=$|[\s|;&)])/i,
+    summary: "Remote script piped directly into a shell or interpreter (RCE risk)."
+  },
+  {
+    ruleId: "sec-pipe-to-shell",
+    severity: "critical",
+    pattern: /\b(iex|Invoke-Expression)(?:\s+-[a-zA-Z]+)*\s*\(\s*(?:(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b|\(?New-Object\s+['"]?(?:System\.)?Net\.WebClient['"]?\)?\.Download(?:String|File|Data)\b)/i,
+    summary: "Remote script downloaded and invoked directly via PowerShell expression (RCE risk)."
   },
   {
     ruleId: "sec-catastrophic-delete",
     severity: "critical",
-    pattern: /\b(rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(\/|\*|~|\$HOME)|shutil\.rmtree\s*\(\s*['"]\/)/i,
+    pattern: /\brm(?=(?:[^\n;|&]*\s)(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(?=$|[\s;|&]))(?=(?:[^\n;|&]*\s)(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?=$|[\s;|&]))(?:[^\n;|&]*\s)['"]?(?:\/\*?|~(?:\/\*?)?|\$HOME(?:\/\*?)?|\$\{HOME\}(?:\/\*?)?|\*|[A-Za-z]:(?:\\+|\/)\*?)['"]?(?=$|[\s;|&)])/i,
     summary: "Catastrophic recursive filesystem deletion pattern detected."
+  },
+  {
+    ruleId: "sec-catastrophic-delete",
+    severity: "critical",
+    pattern: /\bRemove-Item(?=(?:[^\n;|&]*\s)-Recurse(?=$|[\s;|&]))(?=(?:[^\n;|&]*\s)-Force(?=$|[\s;|&]))(?:[^\n;|&]*(?:\s|-(?:Literal)?Path:))['"]?(?:[A-Za-z]:(?:\\+|\/)\*?|\/\*?|~(?:[\\\/]\*?)?|\$HOME(?:[\\\/]\*?)?|\$env:(?:USERPROFILE|SystemDrive|SystemRoot)(?:[\\\/]\*?)?|\*)['"]?(?=$|[\s;|&)])/i,
+    summary: "Catastrophic recursive PowerShell Remove-Item deletion pattern detected."
+  },
+  {
+    ruleId: "sec-catastrophic-delete",
+    severity: "critical",
+    pattern: /\bshutil\.rmtree\s*\(\s*['"](?:\/\*?|[A-Za-z]:(?:\\+|\/)\*?|~(?:\/\*?)?)['"]\s*[,)]/i,
+    summary: "Catastrophic recursive filesystem deletion pattern detected."
+  },
+  {
+    ruleId: "sec-git-force-push",
+    severity: "high",
+    pattern: /\bgit(?:\s+-C\s+\S+)?\s+push(?:[^\n;|&]*\s)(?:--force(?:-(?:with-lease|if-includes))?(?:=[^\s;|&]*)?|-[quvn]*f[quvn]*|\+[^\s;|&]+)(?=$|[\s;|&])/i,
+    summary: "Force-push git command detected (risk of overwriting remote history)."
   },
   {
     ruleId: "sec-dynamic-eval",
@@ -23996,58 +24041,199 @@ ${footer}`;
 import path5 from "node:path";
 var MAX_FILES_PER_SKILL = 40;
 var MAX_FILE_BYTES = 3e5;
-function parseGitHubRepoSpec(input) {
-  const trimmed = input.trim().replace(/\.git$/i, "").replace(/\/+$/, "");
-  const urlMatch = trimmed.match(
-    /^https?:\/\/github\.com\/([^/\s]+)\/([^/\s]+)(?:\/(?:tree|blob)\/([^/\s]+)(?:\/(.+))?)?$/i
-  );
-  if (urlMatch) {
-    let subpath = urlMatch[4]?.replace(/\/SKILL\.md$/i, "");
-    if (subpath === "SKILL.md") subpath = "";
-    return {
-      owner: urlMatch[1],
-      repo: urlMatch[2],
-      ref: urlMatch[3],
-      subpath: subpath || void 0
-    };
+var DEFAULT_FETCH_TIMEOUT_MS = 15e3;
+var GITHUB_NAME_RE = /^[A-Za-z0-9_.-]+$/;
+var IGNORED_PATH_SEGMENTS = /* @__PURE__ */ new Set([".git", "node_modules"]);
+function validateGitHubName(value, label) {
+  if (!value || !GITHUB_NAME_RE.test(value) || value === "." || value === ".." || value.includes("..")) {
+    throw new Error(`Invalid GitHub ${label} "${value}".`);
   }
-  const shortMatch = trimmed.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:@([^:\s]+))?(?::(.+))?$/);
-  if (shortMatch) {
-    return {
-      owner: shortMatch[1],
-      repo: shortMatch[2],
-      ref: shortMatch[3],
-      subpath: shortMatch[4]?.replace(/^\/+|\/+$/g, "")
-    };
+  return value;
+}
+function validateGitHubRef(ref) {
+  if (!ref || /[\s\0\\?#%@:]/.test(ref) || ref.startsWith("/") || ref.endsWith("/") || ref.startsWith("-") || ref.includes("..") || ref.includes("//")) {
+    throw new Error(`Invalid GitHub ref "${ref}".`);
+  }
+  return ref;
+}
+function validateSubpath(raw) {
+  if (!raw) return void 0;
+  if (/[\0\\?#%]/.test(raw)) {
+    throw new Error(`Invalid GitHub subpath "${raw}".`);
+  }
+  const trimmed = raw.replace(/^\/+|\/+$/g, "");
+  if (!trimmed) return void 0;
+  const segments = trimmed.split("/");
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") {
+      throw new Error(`Invalid GitHub subpath "${raw}": path traversal segments are not allowed.`);
+    }
+  }
+  return segments.join("/");
+}
+function isIgnoredBlobPath(blobPath) {
+  const segments = blobPath.split("/");
+  return segments.some(
+    (seg) => !seg || seg === "." || seg === ".." || IGNORED_PATH_SEGMENTS.has(seg)
+  );
+}
+function parseGitHubRepoSpec(input) {
+  const trimmed = input.trim();
+  if (!trimmed || /[\0\\]/.test(trimmed)) {
+    throw new Error(
+      `Invalid GitHub repository specifier "${input}". Use "owner/repo" or "https://github.com/owner/repo(/tree/branch/skills/name)".`
+    );
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    const rawPathMatch = trimmed.match(/^https?:\/\/[^/?#]+(\/[^?#]*)?/i);
+    const rawPath = rawPathMatch?.[1] ?? "";
+    if (rawPath.includes("%")) {
+      throw new Error(`Invalid GitHub repository URL "${input}": percent-encoded paths are not allowed.`);
+    }
+    const rawSegments = rawPath.split("/").filter((s) => s.length > 0);
+    if (rawSegments.some((s) => s === "." || s === "..")) {
+      throw new Error(
+        `Invalid GitHub repository URL "${input}": path traversal segments are not allowed.`
+      );
+    }
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(trimmed);
+    } catch {
+      throw new Error(`Invalid GitHub repository URL "${input}".`);
+    }
+    const host = parsedUrl.hostname.toLowerCase();
+    if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:" || host !== "github.com" && host !== "www.github.com" || parsedUrl.port !== "" || parsedUrl.username !== "" || parsedUrl.password !== "") {
+      throw new Error(
+        `Invalid GitHub repository URL "${input}". Only github.com URLs without credentials are supported.`
+      );
+    }
+    if (parsedUrl.search || parsedUrl.hash) {
+      throw new Error(
+        `Invalid GitHub repository URL "${input}": query strings and fragments are not allowed.`
+      );
+    }
+    const segments = parsedUrl.pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+    if (segments.length < 2) {
+      throw new Error(
+        `Invalid GitHub repository URL "${input}". Expected https://github.com/owner/repo.`
+      );
+    }
+    const owner = validateGitHubName(segments[0], "owner");
+    const rawRepo = segments.length === 2 ? segments[1].replace(/\.git$/i, "") : segments[1];
+    const repo = validateGitHubName(rawRepo, "repo");
+    if (segments.length === 2) {
+      return { owner, repo, ref: void 0, subpath: void 0 };
+    }
+    const mode = segments[2].toLowerCase();
+    if ((mode === "tree" || mode === "blob") && segments.length >= 4) {
+      const ref = validateGitHubRef(segments[3]);
+      const rest = segments.slice(4);
+      if (rest.length > 0 && rest[rest.length - 1].toLowerCase() === "skill.md") {
+        rest.pop();
+      }
+      const subpath = rest.length > 0 ? validateSubpath(rest.join("/")) : void 0;
+      return { owner, repo, ref, subpath };
+    }
+    throw new Error(
+      `Invalid GitHub repository specifier "${input}". Use "owner/repo" or "https://github.com/owner/repo(/tree/branch/skills/name)".`
+    );
+  }
+  if (!trimmed.includes("://") && !/[?#%]/.test(trimmed)) {
+    const withoutTrailingSlash = trimmed.replace(/\/+$/, "");
+    const shortMatch = withoutTrailingSlash.match(
+      /^([^/\s@:]+)\/([^/\s@:]+)(?:@([^:\s]+))?(?::(.+))?$/
+    );
+    if (shortMatch) {
+      const owner = validateGitHubName(shortMatch[1], "owner");
+      const repo = validateGitHubName(shortMatch[2].replace(/\.git$/i, ""), "repo");
+      const ref = shortMatch[3] ? validateGitHubRef(shortMatch[3]) : void 0;
+      let rawSubpath = shortMatch[4];
+      if (rawSubpath) {
+        const stripped = rawSubpath.replace(/^\/+|\/+$/g, "");
+        if (stripped.toLowerCase() === "skill.md") {
+          rawSubpath = "";
+        } else if (stripped.toLowerCase().endsWith("/skill.md")) {
+          rawSubpath = stripped.slice(0, -"/skill.md".length);
+        }
+      }
+      const subpath = rawSubpath ? validateSubpath(rawSubpath) : void 0;
+      return { owner, repo, ref, subpath };
+    }
   }
   throw new Error(
     `Invalid GitHub repository specifier "${input}". Use "owner/repo" or "https://github.com/owner/repo(/tree/branch/skills/name)".`
   );
 }
-function githubHeaders() {
+function getGitHubToken() {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  return token && token.trim() ? token.trim() : null;
+}
+function githubHeaders(accept = "application/vnd.github+json") {
   const headers = {
-    Accept: "application/vnd.github+json",
+    Accept: accept,
     "User-Agent": "ai-dev-crew-skill-manager/1.0"
   };
-  if (process.env.GITHUB_TOKEN) {
-    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const token = getGitHubToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
   return headers;
 }
-async function fetchJson(url) {
-  const res = await fetch(url, { headers: githubHeaders() });
+function githubRawHeaders() {
+  const headers = {
+    "User-Agent": "ai-dev-crew-skill-manager/1.0"
+  };
+  const token = getGitHubToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+async function fetchJson(url, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+  const res = await fetch(url, {
+    headers: githubHeaders(),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
   if (!res.ok) {
     throw new Error(`GitHub API request failed (${res.status} ${res.statusText}): ${url}`);
   }
   return await res.json();
 }
-async function getGitHubHeadInfo(spec) {
+async function fetchRawFileContent(owner, repo, commitSha, blobPath, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+  const encodedPath = blobPath.split("/").map(encodeURIComponent).join("/");
+  const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(commitSha)}/${encodedPath}`;
+  const rawRes = await fetch(rawUrl, {
+    headers: githubRawHeaders(),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  if (rawRes.ok) {
+    return await rawRes.text();
+  }
+  if (getGitHubToken() && (rawRes.status === 401 || rawRes.status === 403 || rawRes.status === 404)) {
+    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(commitSha)}`;
+    const apiRes = await fetch(apiUrl, {
+      headers: githubHeaders("application/vnd.github.raw+json"),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (apiRes.ok) {
+      return await apiRes.text();
+    }
+  }
+  return null;
+}
+async function getGitHubHeadInfo(spec, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+  const owner = validateGitHubName(spec.owner, "owner");
+  const repo = validateGitHubName(spec.repo, "repo");
+  const requestedRef = spec.ref ? validateGitHubRef(spec.ref) : void 0;
   const info = await fetchJson(
-    `https://api.github.com/repos/${spec.owner}/${spec.repo}`
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+    timeoutMs
   );
-  const ref = spec.ref || info.default_branch || "main";
+  const ref = requestedRef || info.default_branch || "main";
   const commit = await fetchJson(
-    `https://api.github.com/repos/${spec.owner}/${spec.repo}/commits/${encodeURIComponent(ref)}`
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(ref)}`,
+    timeoutMs
   );
   return {
     repoFullName: info.full_name,
@@ -24059,29 +24245,45 @@ async function getGitHubHeadInfo(spec) {
 }
 async function fetchGitHubSkills(repoUrl, options) {
   const spec = parseGitHubRepoSpec(repoUrl);
-  if (options?.ref) spec.ref = options.ref;
-  const head = await getGitHubHeadInfo(spec);
+  if (options?.ref) spec.ref = validateGitHubRef(options.ref);
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+  const head = await getGitHubHeadInfo(spec, timeoutMs);
   const treeRes = await fetchJson(
-    `https://api.github.com/repos/${spec.owner}/${spec.repo}/git/trees/${head.commitSha}?recursive=1`
+    `https://api.github.com/repos/${encodeURIComponent(spec.owner)}/${encodeURIComponent(spec.repo)}/git/trees/${encodeURIComponent(head.commitSha)}?recursive=1`,
+    timeoutMs
   );
-  const blobs = (treeRes.tree || []).filter((e) => e.type === "blob");
-  let skillDirs = blobs.filter((b) => path5.posix.basename(b.path).toLowerCase() === "skill.md").map((b) => {
-    const dir = path5.posix.dirname(b.path);
-    return dir === "." ? "" : dir;
-  });
+  const blobs = (treeRes.tree || []).filter(
+    (e) => e.type === "blob" && !isIgnoredBlobPath(e.path)
+  );
+  const allSkillDirs = [
+    ...new Set(
+      blobs.filter((b) => path5.posix.basename(b.path).toLowerCase() === "skill.md").map((b) => {
+        const dir = path5.posix.dirname(b.path);
+        return dir === "." ? "" : dir;
+      })
+    )
+  ];
+  let skillDirs = [...allSkillDirs];
   if (spec.subpath) {
     const prefix = spec.subpath.replace(/^\/+|\/+$/g, "");
     skillDirs = skillDirs.filter((d) => d === prefix || d.startsWith(`${prefix}/`));
   }
   if (options?.skillPaths && options.skillPaths.length > 0) {
-    const wanted = new Set(options.skillPaths.map((s) => s.toLowerCase().replace(/^\/+|\/+$/g, "")));
+    const wanted = new Set(
+      options.skillPaths.map((s) => {
+        const cleaned = s.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+        return cleaned === "." || cleaned === "./" ? "" : cleaned;
+      })
+    );
     skillDirs = skillDirs.filter((d) => {
+      const normalizedDir = d.toLowerCase();
+      if (wanted.has(normalizedDir)) return true;
       const folder = path5.posix.basename(d || spec.repo).toLowerCase();
-      return wanted.has(d.toLowerCase()) || wanted.has(folder);
+      return wanted.has(folder);
     });
   }
   const limit = options?.maxSkills ?? 15;
-  skillDirs = [...new Set(skillDirs)].slice(0, limit);
+  skillDirs = skillDirs.slice(0, limit);
   if (skillDirs.length === 0) {
     throw new Error(
       `No SKILL.md files found in ${head.repoFullName}@${head.ref}${spec.subpath ? ` under "${spec.subpath}"` : ""}.`
@@ -24090,13 +24292,31 @@ async function fetchGitHubSkills(repoUrl, options) {
   const results = [];
   for (const dir of skillDirs) {
     const prefix = dir ? `${dir}/` : "";
-    const matchingBlobs = blobs.filter((b) => dir === "" ? !b.path.includes("/") : b.path.startsWith(prefix)).filter((b) => (b.size ?? 0) <= MAX_FILE_BYTES).slice(0, MAX_FILES_PER_SKILL);
+    const nestedSkillPrefixes = allSkillDirs.filter((other) => {
+      if (other === dir || other === "") return false;
+      return dir === "" ? true : other.startsWith(prefix);
+    }).map((other) => `${other}/`);
+    const matchingBlobs = blobs.filter((b) => {
+      if (dir !== "" && !b.path.startsWith(prefix)) return false;
+      if (nestedSkillPrefixes.some((nested) => b.path.startsWith(nested))) return false;
+      return (b.size ?? 0) <= MAX_FILE_BYTES;
+    }).sort((a, b) => {
+      const aRel = (dir ? a.path.slice(prefix.length) : a.path).toLowerCase();
+      const bRel = (dir ? b.path.slice(prefix.length) : b.path).toLowerCase();
+      if (aRel === "skill.md" && bRel !== "skill.md") return -1;
+      if (bRel === "skill.md" && aRel !== "skill.md") return 1;
+      return aRel.localeCompare(bRel);
+    }).slice(0, MAX_FILES_PER_SKILL);
     const files = [];
     for (const blob of matchingBlobs) {
-      const rawUrl = `https://raw.githubusercontent.com/${spec.owner}/${spec.repo}/${head.commitSha}/${blob.path.split("/").map(encodeURIComponent).join("/")}`;
-      const res = await fetch(rawUrl, { headers: { "User-Agent": "ai-dev-crew-skill-manager/1.0" } });
-      if (!res.ok) continue;
-      const content = await res.text();
+      const content = await fetchRawFileContent(
+        spec.owner,
+        spec.repo,
+        head.commitSha,
+        blob.path,
+        timeoutMs
+      );
+      if (content === null) continue;
       const relPath = dir ? blob.path.slice(prefix.length) : blob.path;
       files.push({ relPath, content });
     }
@@ -24117,28 +24337,60 @@ async function fetchGitHubSkills(repoUrl, options) {
 }
 
 // src/skills/skill-manager.ts
+function isPathStrictlyInside(realParent, realChild) {
+  const rel = path6.relative(realParent, realChild);
+  if (!rel || path6.isAbsolute(rel)) return false;
+  const firstSegment = rel.split(/[\\/]/)[0];
+  return firstSegment !== "..";
+}
 function writeFilesSafe(baseDir, files) {
   const resolvedBase = path6.resolve(baseDir);
+  const baseWithSep = resolvedBase.endsWith(path6.sep) ? resolvedBase : resolvedBase + path6.sep;
   fs4.mkdirSync(resolvedBase, { recursive: true });
   for (const file of files) {
-    const cleanRel = file.relPath.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (cleanRel.includes("..")) continue;
+    const raw = file.relPath;
+    if (!raw || raw.includes("\0")) continue;
+    if (path6.isAbsolute(raw) || raw.startsWith("/") || raw.startsWith("\\") || /^[A-Za-z]:/.test(raw)) {
+      continue;
+    }
+    const segments = raw.split(/[\\/]/);
+    if (segments.length === 0 || segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+      continue;
+    }
+    const cleanRel = segments.join("/");
     const target = path6.resolve(resolvedBase, cleanRel);
-    if (!target.startsWith(resolvedBase + path6.sep)) continue;
+    if (!target.startsWith(baseWithSep)) continue;
     fs4.mkdirSync(path6.dirname(target), { recursive: true });
     fs4.writeFileSync(target, file.content, "utf8");
   }
 }
-function readLocalDirRecursive(rootDir, currentDir = rootDir) {
+function readLocalDirRecursive(rootDir, currentDir = rootDir, realRoot = fs4.realpathSync(rootDir)) {
   const results = [];
   for (const entry of fs4.readdirSync(currentDir, { withFileTypes: true })) {
     if (entry.name === ".git" || entry.name === "node_modules") continue;
     const full = path6.join(currentDir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...readLocalDirRecursive(rootDir, full));
-    } else {
-      const stat = fs4.statSync(full);
-      if (stat.size > 3e5) continue;
+    let lstat;
+    try {
+      lstat = fs4.lstatSync(full);
+    } catch {
+      continue;
+    }
+    if (entry.isSymbolicLink() || lstat.isSymbolicLink()) {
+      continue;
+    }
+    let realFull;
+    try {
+      realFull = fs4.realpathSync(full);
+    } catch {
+      continue;
+    }
+    if (!isPathStrictlyInside(realRoot, realFull)) {
+      continue;
+    }
+    if (lstat.isDirectory()) {
+      results.push(...readLocalDirRecursive(rootDir, full, realRoot));
+    } else if (lstat.isFile()) {
+      if (lstat.size > 3e5) continue;
       const relPath = path6.relative(rootDir, full).replace(/\\/g, "/");
       results.push({ relPath, content: fs4.readFileSync(full, "utf8") });
     }
@@ -24153,8 +24405,15 @@ function copyDirClean(src, dest) {
   for (const entry of fs4.readdirSync(src, { withFileTypes: true })) {
     const s = path6.join(src, entry.name);
     const d = path6.join(dest, entry.name);
-    if (entry.isDirectory()) copyDirClean(s, d);
-    else fs4.copyFileSync(s, d);
+    let lstat;
+    try {
+      lstat = fs4.lstatSync(s);
+    } catch {
+      continue;
+    }
+    if (entry.isSymbolicLink() || lstat.isSymbolicLink()) continue;
+    if (lstat.isDirectory()) copyDirClean(s, d);
+    else if (lstat.isFile()) fs4.copyFileSync(s, d);
   }
 }
 var SkillManager = class {
@@ -24657,10 +24916,13 @@ var SkillManager = class {
     if (existing.source.type !== "github" || !existing.source.repo) {
       throw new Error(`Skill "${skillId}" is not a GitHub-sourced skill.`);
     }
+    const rawPath = existing.source.pathInRepo?.trim();
+    const isExplicitRoot = rawPath === "" || rawPath === "." || rawPath === "./" || rawPath === "/";
+    const skillPaths = isExplicitRoot ? [""] : rawPath ? [rawPath] : ["", existing.originalName];
     const res = await this.importFromGitHub({
       repoUrl: existing.source.repo,
       ref: existing.source.ref ?? void 0,
-      skillPaths: existing.source.pathInRepo ? [existing.source.pathInRepo] : [existing.originalName],
+      skillPaths,
       assignToAgents: existing.assignedAgents,
       enableByDefault: existing.enabled,
       overwriteExisting: true,
@@ -27239,19 +27501,38 @@ async function pickWorkspaceFolderNative(options) {
 
 // src/index.ts
 var APP_URI = "ui://ai-dev-crew/dashboard.html";
+function isUnexpandedPlaceholder(value) {
+  if (!value) return true;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  return trimmed.startsWith("${") && trimmed.endsWith("}") || trimmed.includes("${PLUGIN_");
+}
 function parseArg(flag) {
   const prefix = `${flag}=`;
-  const hit = process.argv.find((a) => a.startsWith(prefix));
-  return hit ? hit.slice(prefix.length) : void 0;
+  for (let i = 2; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg.startsWith(prefix)) {
+      const value = arg.slice(prefix.length);
+      if (!isUnexpandedPlaceholder(value)) return value;
+    } else if (arg === flag) {
+      const next = process.argv[i + 1];
+      if (next && !next.startsWith("--") && !isUnexpandedPlaceholder(next)) {
+        return next;
+      }
+    }
+  }
+  return void 0;
 }
-var dataDir = parseArg("--data-dir") || process.env.PLUGIN_DATA || path12.join(os4.homedir(), ".gemini", "config", "plugins", "ai-dev-crew", "data");
-var pluginRoot = parseArg("--plugin-root") || process.env.PLUGIN_ROOT || null;
+var envPluginData = !isUnexpandedPlaceholder(process.env.PLUGIN_DATA) ? process.env.PLUGIN_DATA : void 0;
+var envPluginRoot = !isUnexpandedPlaceholder(process.env.PLUGIN_ROOT) ? process.env.PLUGIN_ROOT : void 0;
+var dataDir = parseArg("--data-dir") || envPluginData || path12.join(os4.homedir(), ".gemini", "antigravity", "plugin_data", "ai-dev-crew");
+var pluginRoot = parseArg("--plugin-root") || envPluginRoot || null;
 var dashboardHtmlPath = parseArg("--dashboard-html") || process.env.AI_DEV_CREW_DASHBOARD_HTML || path12.join(path12.dirname(process.argv[1] || "."), "dashboard.html");
 var service = new OrchestratorService(dataDir, pluginRoot);
 var server = new McpServer(
   {
     name: "helion-crew",
-    version: "2.5.0"
+    version: "2.5.1"
   },
   {
     capabilities: {

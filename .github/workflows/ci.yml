@@ -86,6 +86,23 @@ jobs:
       - name: Build packages & Marketplace bundle
         run: npm run build
 
+      - name: Verify committed root Marketplace bundle is up to date
+        shell: bash
+        run: |
+          BUNDLE_PATHS=(plugin.json mcp_config.json hooks.json assets agents skills rules dist)
+          if ! git diff --ignore-cr-at-eol --exit-code -- "${BUNDLE_PATHS[@]}"; then
+            echo "ERROR: Committed root Marketplace bundle is stale/out-of-sync with plugin-assets/ or packages/. Run 'npm run build' and commit the updated root bundle."
+            git diff --ignore-cr-at-eol --stat -- "${BUNDLE_PATHS[@]}"
+            exit 1
+          fi
+          untracked=$(git ls-files --others --exclude-standard -- "${BUNDLE_PATHS[@]}")
+          if [ -n "$untracked" ]; then
+            echo "ERROR: Untracked files detected in root Marketplace bundle. Run 'npm run build' and commit them:"
+            echo "$untracked"
+            exit 1
+          fi
+          echo "Root Marketplace bundle is in sync."
+
       - name: Strict TypeScript typecheck
         run: npm run typecheck
 
@@ -95,18 +112,28 @@ jobs:
       - name: Run MCP server stdio smoke test (56 tools & Dashboard UI)
         run: node scripts/smoke-test-mcp.mjs
 
-      - name: Verify lifecycle hook runner (SessionStart)
+      - name: Verify lifecycle hook runner (PreToolUse deny & SessionStart)
         shell: bash
         run: |
-          out=$(printf '{"hook_event_name":"SessionStart","cwd":"."}' | node dist/hook-runner.mjs)
-          node -e 'JSON.parse(process.argv[1]); console.log("Hook runner verified OK");' "$out"
+          export PLUGIN_DATA="${RUNNER_TEMP}/helion-crew-hook-smoke-data"
+          deny_out=$(printf '{"hookEventName":"PreToolUse","cwd":".","toolCall":{"name":"run_command","args":{"CommandLine":"rm -rf /"}}}' | node dist/hook-runner.mjs)
+          node -e '
+            const res = JSON.parse(process.argv[1]);
+            if (res.decision !== "deny") {
+              console.error("Expected PreToolUse dangerous command decision === \"deny\", got:", res);
+              process.exit(1);
+            }
+            console.log("Hook runner PreToolUse deny verified OK:", res.reason);
+          ' "$deny_out"
+          start_out=$(printf '{"hookEventName":"SessionStart","cwd":"."}' | node dist/hook-runner.mjs)
+          node -e 'JSON.parse(process.argv[1]); console.log("Hook runner SessionStart verified OK");' "$start_out"
 
       - name: Verify clean plugin install to isolated target directory
         shell: bash
         run: |
           export AGY_PLUGIN_TARGET="${RUNNER_TEMP}/helion-crew-install-check"
           npm run install:plugin
-          for f in plugin.json mcp_config.json hooks.json assets/logo.svg rules/AGENTS.md dist/server.mjs dist/hook-runner.mjs dist/dashboard.html; do
+          for f in plugin.json mcp_config.json hooks.json LICENSE assets/logo.svg rules/AGENTS.md dist/server.mjs dist/hook-runner.mjs dist/dashboard.html; do
             test -f "${AGY_PLUGIN_TARGET}/${f}" || { echo "Missing installed file: ${f}"; exit 1; }
           done
           AGY_SMOKE_DIR="${AGY_PLUGIN_TARGET}" node scripts/smoke-test-mcp.mjs

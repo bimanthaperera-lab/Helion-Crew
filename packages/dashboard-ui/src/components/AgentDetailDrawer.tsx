@@ -8,10 +8,11 @@ import {
   type CrewTask,
 } from '@ai-dev-crew/shared';
 import { Pagination } from './Pagination.js';
-import { IconMinimize } from './Icons.js';
+import { IconChevronRight, IconMinimize } from './Icons.js';
 
 interface Props {
   agentDef: AgentDefinition;
+  agentCatalog?: readonly AgentDefinition[];
   agentState: AgentState;
   tasks: CrewTask[];
   messages: AgentMessage[];
@@ -32,6 +33,7 @@ interface Props {
 
 export const AgentDetailDrawer: React.FC<Props> = ({
   agentDef,
+  agentCatalog,
   agentState,
   tasks,
   messages,
@@ -53,6 +55,7 @@ export const AgentDetailDrawer: React.FC<Props> = ({
   const [tasksPage, setTasksPage] = useState(1);
   const [msgsPage, setMsgsPage] = useState(1);
   const [eventsPage, setEventsPage] = useState(1);
+  const [expandedMsgIds, setExpandedMsgIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setNameInput(agentDef.name);
@@ -64,7 +67,19 @@ export const AgentDetailDrawer: React.FC<Props> = ({
     setTasksPage(1);
     setMsgsPage(1);
     setEventsPage(1);
+    setExpandedMsgIds({});
   }, [agentDef.id, agentDef.name, agentDef.role, agentDef.summary, agentDef.customInstructions]);
+
+  const formatAgentName = (id: string): string => {
+    if (id === 'broadcast' || id === 'all') return 'All Crew';
+    if (id === agentDef.id) return agentDef.name;
+    const match = agentCatalog?.find((a) => a.id === id);
+    return match ? match.name : id;
+  };
+
+  const toggleMessageExpanded = (id: string) => {
+    setExpandedMsgIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const handleLoadMd = async (file: File | undefined) => {
     if (!file) return;
@@ -385,24 +400,72 @@ export const AgentDetailDrawer: React.FC<Props> = ({
         </div>
 
         <div className="card">
-          <h3 className="team-heading">Messages ({agentMsgs.length})</h3>
+          <div className="msg-section-head">
+            <h3 className="team-heading" style={{ margin: 0 }}>
+              Internal Messages ({agentMsgs.length})
+            </h3>
+            {agentMsgs.length > 0 && (
+              <span className="brand-sub">Click a message for details</span>
+            )}
+          </div>
           {agentMsgs.length === 0 ? (
             <div className="brand-sub">No messages exchanged yet.</div>
           ) : (
             <>
               <div className="log-list">
-                {paginatedMsgs.map((m) => (
-                  <div key={m.id} className="log-item">
-                    <div>
-                      <strong>
-                        {m.fromAgent} → {m.toAgent}
-                      </strong>{' '}
-                      <span className="badge">{m.kind}</span>
-                      <div>{m.subject}</div>
-                      <div className="brand-sub">{m.body}</div>
+                {paginatedMsgs.map((m) => {
+                  const hasBody = Boolean(m.body && m.body.trim().length > 0);
+                  const isExpanded = Boolean(expandedMsgIds[m.id]);
+                  const kindBadgeClass =
+                    m.kind === 'blocker'
+                      ? 'badge error'
+                      : m.kind === 'review'
+                        ? 'badge waiting_approval'
+                        : m.kind === 'resolution'
+                          ? 'badge completed'
+                          : 'badge';
+                  const parsedTime = m.createdAt ? new Date(m.createdAt) : null;
+                  const timeLabel =
+                    parsedTime && !Number.isNaN(parsedTime.getTime())
+                      ? parsedTime.toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : '';
+
+                  return (
+                    <div key={m.id} className={`msg-card${isExpanded ? ' expanded' : ''}`}>
+                      <button
+                        type="button"
+                        className="msg-card-toggle"
+                        aria-expanded={hasBody ? isExpanded : undefined}
+                        disabled={!hasBody}
+                        onClick={() => hasBody && toggleMessageExpanded(m.id)}
+                      >
+                        <div className="msg-card-main">
+                          <div className="msg-card-meta">
+                            <strong>
+                              {formatAgentName(m.fromAgent)} → {formatAgentName(m.toAgent)}
+                            </strong>
+                            <span className={kindBadgeClass}>{m.kind}</span>
+                            {timeLabel && <span className="msg-card-time">{timeLabel}</span>}
+                          </div>
+                          <div className={`msg-card-subject${isExpanded ? ' expanded' : ''}`}>
+                            {m.subject}
+                          </div>
+                        </div>
+                        {hasBody && (
+                          <span className="msg-card-chevron" aria-hidden="true">
+                            <IconChevronRight size={14} />
+                          </span>
+                        )}
+                      </button>
+                      {hasBody && isExpanded && (
+                        <div className="msg-card-body">{m.body}</div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               <Pagination
                 totalItems={agentMsgs.length}

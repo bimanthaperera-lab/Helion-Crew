@@ -140,14 +140,43 @@ const SECURITY_SCAN_RULES: readonly SecurityPattern[] = [
   {
     ruleId: 'sec-pipe-to-shell',
     severity: 'critical',
-    pattern: /\b(curl|wget)\b[^\n|]*\|\s*(sh|bash|zsh|pwsh|powershell|iex)\b/i,
-    summary: 'Remote script piped directly into a shell interpreter (RCE risk).',
+    pattern:
+      /\b(?:curl|wget|irm|iwr|Invoke-RestMethod|Invoke-WebRequest)(?:\.exe)?\b(?:(?!&&)[^\n|;])*\|\s*(?:&\s*)?(?:(?:sudo(?:\s+(?:-[uUgCp]\s+\S+|-[a-zA-Z]+))*|env(?:\s+-\S+)*)\s+)?['"]?(?:(?:[A-Za-z]:)?(?:[^|\n;&"']*[\\/]))?(?:sh|bash|zsh|dash|ash|ksh|fish|pwsh|powershell|iex|Invoke-Expression|python[23]?|node|perl|ruby|php)(?:\.exe)?['"]?(?=$|[\s|;&)])/i,
+    summary: 'Remote script piped directly into a shell or interpreter (RCE risk).',
+  },
+  {
+    ruleId: 'sec-pipe-to-shell',
+    severity: 'critical',
+    pattern:
+      /\b(iex|Invoke-Expression)(?:\s+-[a-zA-Z]+)*\s*\(\s*(?:(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b|\(?New-Object\s+['"]?(?:System\.)?Net\.WebClient['"]?\)?\.Download(?:String|File|Data)\b)/i,
+    summary: 'Remote script downloaded and invoked directly via PowerShell expression (RCE risk).',
   },
   {
     ruleId: 'sec-catastrophic-delete',
     severity: 'critical',
-    pattern: /\b(rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(\/|\*|~|\$HOME)|shutil\.rmtree\s*\(\s*['"]\/)/i,
+    pattern:
+      /\brm(?=(?:[^\n;|&]*\s)(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(?=$|[\s;|&]))(?=(?:[^\n;|&]*\s)(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?=$|[\s;|&]))(?:[^\n;|&]*\s)['"]?(?:\/\*?|~(?:\/\*?)?|\$HOME(?:\/\*?)?|\$\{HOME\}(?:\/\*?)?|\*|[A-Za-z]:(?:\\+|\/)\*?)['"]?(?=$|[\s;|&)])/i,
     summary: 'Catastrophic recursive filesystem deletion pattern detected.',
+  },
+  {
+    ruleId: 'sec-catastrophic-delete',
+    severity: 'critical',
+    pattern:
+      /\bRemove-Item(?=(?:[^\n;|&]*\s)-Recurse(?=$|[\s;|&]))(?=(?:[^\n;|&]*\s)-Force(?=$|[\s;|&]))(?:[^\n;|&]*(?:\s|-(?:Literal)?Path:))['"]?(?:[A-Za-z]:(?:\\+|\/)\*?|\/\*?|~(?:[\\\/]\*?)?|\$HOME(?:[\\\/]\*?)?|\$env:(?:USERPROFILE|SystemDrive|SystemRoot)(?:[\\\/]\*?)?|\*)['"]?(?=$|[\s;|&)])/i,
+    summary: 'Catastrophic recursive PowerShell Remove-Item deletion pattern detected.',
+  },
+  {
+    ruleId: 'sec-catastrophic-delete',
+    severity: 'critical',
+    pattern: /\bshutil\.rmtree\s*\(\s*['"](?:\/\*?|[A-Za-z]:(?:\\+|\/)\*?|~(?:\/\*?)?)['"]\s*[,)]/i,
+    summary: 'Catastrophic recursive filesystem deletion pattern detected.',
+  },
+  {
+    ruleId: 'sec-git-force-push',
+    severity: 'high',
+    pattern:
+      /\bgit(?:\s+-C\s+\S+)?\s+push(?:[^\n;|&]*\s)(?:--force(?:-(?:with-lease|if-includes))?(?:=[^\s;|&]*)?|-[quvn]*f[quvn]*|\+[^\s;|&]+)(?=$|[\s;|&])/i,
+    summary: 'Force-push git command detected (risk of overwriting remote history).',
   },
   {
     ruleId: 'sec-dynamic-eval',

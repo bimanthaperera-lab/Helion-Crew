@@ -1,0 +1,3 @@
+# Ensure deterministic LF line endings for built bundles and HTML entrypoints across Windows and Linux CI
+dist/** text eol=lf
+packages/dashboard-ui/dashboard.html text eol=lf

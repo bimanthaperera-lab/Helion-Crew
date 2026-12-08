@@ -24,8 +24,8 @@ Do **not** force small or express projects through all 9 phases. Follow `project
 - **Mandatory Gate**: `final_requirements` — call `crew_request_approval` and pause for user sign-off.
 
 ## Phase 3 — System Architecture
-- **Agents**: `crew-architect`, `crew-data` (if stateful), `crew-security` (threat model + phase gate).
-- **Deliverables**: `docs/03-architecture.md` (tech stack, system architecture, **Locked File-Path, Export & API Contract Table**, Mermaid architecture/sequence diagrams), `docs/03-db-schema.md` (schema + Mermaid ERD), `docs/03-security-model.md`.
+- **Agents**: `crew-architect`, `crew-data` (if stateful), `crew-security` (read-only threat model via `crew_save_note` + phase gate).
+- **Deliverables**: `docs/03-architecture.md` (tech stack, system architecture, **Locked File-Path, Export & API Contract Table**, Mermaid architecture/sequence diagrams), `docs/03-db-schema.md` (schema + Mermaid ERD), `docs/03-security-model.md` (Threat Model & Security Spec produced by read-only `crew-security` via `crew_save_note` & report, persisted to disk by `crew-architect` or `crew-atlas`).
 - **Phase Review Gate**: `crew-security` verifies zero missed SRS requirements, zero auth/data-leak design gaps, zero over-engineering, and tests 3 architectural edge cases (`PASS`/`REJECT` via `crew_record_review` → transfer to `crew-architect`/`crew-data`).
 - **Mandatory Gates**: `tech_stack`, `architecture`, and (if database used) `database_structure`. Log decisions via `crew_log_decision`.
 
