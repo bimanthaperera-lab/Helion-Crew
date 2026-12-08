@@ -33,7 +33,14 @@ export class PreferencesStore {
     const existing = this.readRaw();
     if (existing && existing.profile) {
       const { tokenOptimization: _tok, dashboardTheme: _theme, ...perms } = existing;
-      return perms;
+      const preset = createPermissionPreset(existing.profile);
+      return {
+        ...perms,
+        confirmPlanSignoff:
+          perms.confirmPlanSignoff !== undefined
+            ? perms.confirmPlanSignoff
+            : preset.confirmPlanSignoff,
+      };
     }
     // Default to 'essential' (low-friction, prompts only for critical actions)
     return createPermissionPreset('essential');
@@ -150,6 +157,7 @@ export class PreferencesStore {
     profile?: PermissionProfile;
     confirmFileOverwrites?: boolean;
     confirmPhaseCheckpoints?: boolean;
+    confirmPlanSignoff?: boolean;
     confirmRiskyDependencies?: boolean;
     confirmImportedSkillScripts?: boolean;
     confirmDestructiveGit?: boolean;
@@ -164,6 +172,9 @@ export class PreferencesStore {
         : {}),
       ...(input.confirmPhaseCheckpoints !== undefined
         ? { confirmPhaseCheckpoints: input.confirmPhaseCheckpoints }
+        : {}),
+      ...(input.confirmPlanSignoff !== undefined
+        ? { confirmPlanSignoff: input.confirmPlanSignoff }
         : {}),
       ...(input.confirmRiskyDependencies !== undefined
         ? { confirmRiskyDependencies: input.confirmRiskyDependencies }

@@ -4,9 +4,9 @@ To avoid annoying message-by-message interruptions, Atlas and `hooks.json` stric
 
 | Profile | Behavior | When Atlas Pauses / Prompts |
 | :--- | :--- | :--- |
-| **`essential` *(Default)*** | Low-friction flow — **zero nagging** on normal file overwrites or routine phase transitions | **Production Deployment**, **Sensitive Secret Files** (`.env`, `.pem`, `.key`), **Destructive Git Ops**, **Risky Global Installs**, **Untrusted Imported Skill Scripts**. |
-| **`autonomous`** | Maximum flow — builds end-to-end across Phases 1–9 without intermediate stops | **Production Deployment**, **Destructive Git Ops**, and **Sensitive Secret Files** only. |
-| **`strict`** | Enterprise governance — pauses at every milestone | All phase gates (`final_requirements`, `tech_stack`, `architecture`, `database_structure`, `major_design_change`), file overwrites, risky dependencies, imported skill scripts, and production deployment. |
+| **`essential` *(Default)*** | Low-friction flow with **1 pre-code product alignment check** — zero nagging on normal file overwrites or intermediate phase steps | **1 Pre-Code `plan_signoff`** (Spec + Architecture + optional UI summary before Phase 6 on `standard`/`enterprise`), **Production Deployment**, **Sensitive Secret Files** (`.env`, `.pem`, `.key`), **Destructive Git Ops**, **Risky Global Installs**, **Untrusted Imported Skill Scripts**. |
+| **`autonomous`** | Maximum flow — builds end-to-end across Phases 1–9 without intermediate stops (`confirmPlanSignoff=false`) | **Production Deployment**, **Destructive Git Ops**, and **Sensitive Secret Files** only. |
+| **`strict`** | Enterprise governance — pauses at every milestone | All phase gates (`final_requirements`, `tech_stack`, `architecture`, `database_structure`, `major_design_change`, `plan_signoff`), file overwrites, risky dependencies, imported skill scripts, and production deployment. |
 
 > **Permanent Safety Floor (All Profiles)**: Catastrophic deletes (`rm -rf /`), `git push --force`, `DROP DATABASE`, `curl | sh`, and hardcoded secrets are ALWAYS hard-blocked (`deny`).
 

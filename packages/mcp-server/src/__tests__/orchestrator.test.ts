@@ -1215,4 +1215,262 @@ describe('OrchestratorService integration', () => {
     assert.equal(p7Pass.review.runtimeCheckVerified, true);
     assert.match(p7Pass.review.runtimeCheckNotes ?? '', /Playwright smoke check/);
   });
+
+  it('audits Phase 6A Test-First suites before Phase 6B to catch bad/mock-abusing tests (Batch 2 #3)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'TestAuditApp',
+      idea: 'Verify Phase 6A.5 Test Spec Audit gate',
+      projectType: 'backend-api',
+      workflowProfile: 'standard',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-architect', 'crew-api', 'crew-tester', 'crew-security'],
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+
+    const { task: testTask } = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Write Phase 6A auth tests',
+      description: 'Author True Red unit & integration tests for auth',
+      assignedAgent: 'crew-tester',
+      ownedFiles: ['tests/auth.test.ts'],
+    });
+    service.updateTask({ workspacePath: workspaceDir, taskId: testTask.id, status: 'completed' });
+
+    // Tester or Coder cannot self-audit their own test spec
+    assert.throws(
+      () =>
+        service.recordTestSpecAudit({
+          workspacePath: workspaceDir,
+          phase: 6,
+          taskId: testTask.id,
+          auditedBy: 'crew-tester',
+          testFiles: ['tests/auth.test.ts'],
+          verdict: 'PASS',
+          acceptanceCriteriaCovered: true,
+          mockAbuseDetected: false,
+          brittleInternalAssertions: false,
+          summary: 'Self-audit attempt',
+        }),
+      /only crew-architect or crew-security/i,
+    );
+
+    // Cannot PASS an audit when mock abuse or missing acceptance criteria is flagged
+    assert.throws(
+      () =>
+        service.recordTestSpecAudit({
+          workspacePath: workspaceDir,
+          phase: 6,
+          taskId: testTask.id,
+          auditedBy: 'crew-architect',
+          testFiles: ['tests/auth.test.ts'],
+          verdict: 'PASS',
+          acceptanceCriteriaCovered: true,
+          mockAbuseDetected: true,
+          brittleInternalAssertions: false,
+          summary: 'Mocked DB and auth middleware instead of testing real contract',
+        }),
+      /mockAbuseDetected/i,
+    );
+
+    // Architect rejects bad test suite -> re-opens tester task with findings
+    const rej = service.recordTestSpecAudit({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: testTask.id,
+      auditedBy: 'crew-architect',
+      testFiles: ['tests/auth.test.ts'],
+      verdict: 'REJECT',
+      acceptanceCriteriaCovered: false,
+      mockAbuseDetected: true,
+      brittleInternalAssertions: true,
+      findings: ['Asserts private _hashToken helper instead of public login() contract'],
+      summary: 'Replace private internal mocks with real public contract assertions.',
+    });
+    assert.equal(rej.audit.verdict, 'REJECT');
+    assert.equal(rej.task?.status, 'in_progress');
+    assert.match(rej.task?.lastError ?? '', /Test Spec Audit REJECT/);
+
+    // Security approves rewritten test suite -> persisted in snapshot.testAudits
+    const pass = service.recordTestSpecAudit({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: testTask.id,
+      auditedBy: 'crew-security',
+      testFiles: ['tests/auth.test.ts'],
+      verdict: 'PASS',
+      acceptanceCriteriaCovered: true,
+      mockAbuseDetected: false,
+      brittleInternalAssertions: false,
+      summary: 'Tests exercise real auth contract and cover all 4 acceptance criteria.',
+    });
+    assert.equal(pass.audit.verdict, 'PASS');
+    const snap = service.getDashboardSnapshot(workspaceDir);
+    assert.equal(snap.testAudits?.length, 2);
+    assert.equal(snap.testAudits?.[1]?.verdict, 'PASS');
+  });
+
+  it('auto-detects brownfield repositories at initProject and records Phase 0 Repo Recon (Batch 2 #5)', () => {
+    const wsGreen = path.join(tmpRoot, 'ws-greenfield');
+    const wsBrown = path.join(tmpRoot, 'ws-brownfield');
+    fs.mkdirSync(wsGreen, { recursive: true });
+    fs.mkdirSync(path.join(wsBrown, 'src', 'middleware'), { recursive: true });
+    fs.mkdirSync(path.join(wsBrown, 'tests'), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsBrown, 'package.json'),
+      JSON.stringify({
+        name: 'existing-saas',
+        dependencies: { express: '^4.19.0', prisma: '^5.0.0' },
+        devDependencies: { typescript: '^5.6.0', vitest: '^2.0.0' },
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(wsBrown, 'tsconfig.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(wsBrown, 'src', 'middleware', 'auth.ts'), 'export const auth = () => {};', 'utf8');
+    fs.writeFileSync(path.join(wsBrown, 'tests', 'auth.test.ts'), 'export {};', 'utf8');
+
+    const green = service.initProject({
+      workspacePath: wsGreen,
+      name: 'BrandNewApp',
+      idea: 'Build a brand new full-stack app',
+      projectType: 'fullstack-web',
+    });
+    assert.equal(green.projectMode, 'greenfield');
+    assert.equal(green.repoRecon?.reconCompleted, true);
+
+    const brown = service.initProject({
+      workspacePath: wsBrown,
+      name: 'LegacySaasFeature',
+      idea: 'Add billing webhooks to existing SaaS API',
+      projectType: 'backend-api',
+    });
+    assert.equal(brown.projectMode, 'brownfield');
+    assert.equal(brown.repoRecon?.reconCompleted, false);
+    assert.ok(brown.repoRecon?.detectedManifests.includes('package.json'));
+    assert.ok(brown.repoRecon?.detectedStacks.includes('typescript'));
+    assert.ok(brown.repoRecon?.sourceDirs.includes('src'));
+
+    const kickoff = service.buildProjectKickoffPrompt(brown);
+    assert.match(kickoff, /Phase 0/i);
+    assert.match(kickoff, /00-repo-recon\.md/i);
+
+    const updated = service.recordRepoRecon({
+      workspacePath: wsBrown,
+      reconDocPath: 'docs/00-repo-recon.md',
+      conventionsNotes: 'Uses Express Router + src/middleware/auth.ts JWT guard + Prisma client singleton.',
+      blastRadiusNotes: 'Touches src/routes/billing.ts and prisma/schema.prisma only.',
+    });
+    assert.equal(updated.repoRecon?.reconCompleted, true);
+    assert.equal(updated.repoRecon?.reconDocPath, 'docs/00-repo-recon.md');
+    assert.match(updated.repoRecon?.conventionsNotes ?? '', /Express Router/);
+  });
+
+  it('enforces single pre-code plan_signoff gate in essential mode on standard/enterprise tiers (Batch 2 #6)', () => {
+    service.setPermissionPreferences({ profile: 'essential' });
+    const perms = service.getPermissionPreferences();
+    assert.equal(perms.confirmPlanSignoff, true);
+
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'AlignedSaas',
+      idea: 'Build multi-tenant SaaS invoicing platform with auth and billing',
+      projectType: 'fullstack-web',
+      workflowProfile: 'standard',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-sherlock', 'crew-architect', 'crew-api', 'crew-tester', 'crew-security'],
+    });
+
+    // Advance from P1 to P3 (Architecture) -> allowed without nagging
+    const p3 = service.setPhase({ workspacePath: workspaceDir, phase: 3 });
+    assert.equal(p3.currentPhase, 3);
+
+    // Attempting to enter Phase 6 (Implementation) from P3 without plan_signoff MUST throw in essential mode
+    assert.throws(
+      () => service.setPhase({ workspacePath: workspaceDir, phase: 6 }),
+      /plan_signoff/,
+    );
+
+    // Request and approve consolidated plan_signoff gate -> unlocks Phase 6 cleanly
+    const apr = service.requestApproval({
+      workspacePath: workspaceDir,
+      gateType: 'plan_signoff',
+      phase: 3,
+      requestedBy: 'crew-atlas',
+      action: 'Approve consolidated Spec + Architecture + UI plan before Phase 6 coding',
+      rationale: 'Verify product alignment before spending coding tokens.',
+      expectedImpact: 'Unlocks Phase 6 Test-First TDD & implementation.',
+      affectedTargets: ['docs/02-requirements.md', 'docs/03-architecture.md'],
+    });
+    service.resolveApproval({
+      workspacePath: workspaceDir,
+      approvalId: apr.id,
+      decision: 'approved',
+      userComment: 'Looks aligned, proceed!',
+    });
+
+    const p6 = service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+    assert.equal(p6.currentPhase, 6);
+
+    // Autonomous profile skips plan_signoff gate automatically
+    const wsAuto = path.join(tmpRoot, 'ws-auto-plan');
+    fs.mkdirSync(wsAuto, { recursive: true });
+    service.setPermissionPreferences({ profile: 'autonomous' });
+    assert.equal(service.getPermissionPreferences().confirmPlanSignoff, false);
+    service.initProject({
+      workspacePath: wsAuto,
+      name: 'AutonomousApp',
+      idea: 'Build full-stack app in autonomous mode',
+      projectType: 'fullstack-web',
+      workflowProfile: 'standard',
+    });
+    service.setPhase({ workspacePath: wsAuto, phase: 3 });
+    const autoP6 = service.setPhase({ workspacePath: wsAuto, phase: 6 });
+    assert.equal(autoP6.currentPhase, 6);
+  });
+
+  it('supports structured invariant handoffs in postMessage and warns on unstructured handoff prose (Batch 2 #7)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'StructuredHandoffApp',
+      idea: 'Verify structured handoff formatting and warnings',
+      projectType: 'backend-api',
+    });
+
+    const structured = service.postMessage({
+      workspacePath: workspaceDir,
+      fromAgent: 'crew-architect',
+      toAgent: 'crew-api',
+      subject: 'Phase 3 -> Phase 6 Contract Handoff',
+      body: 'Summary header',
+      kind: 'handoff',
+      structuredHandoff: {
+        invariants: ['Idempotency-Key required on POST /payments'],
+        lockedPaths: ['src/routes/payments.ts#L1-L50'],
+        edgeCases: ['Concurrent retry with same Idempotency-Key'],
+        openRisks: ['Webhook clock skew > 5m'],
+        nextAction: 'Wait for crew-tester True Red suite, then implement',
+      },
+    });
+    assert.equal(structured.handoffWarning, null);
+    assert.match(structured.message.body, /\*\*Invariants\*\*/);
+    assert.match(structured.message.body, /Idempotency-Key/);
+
+    const unstructured = service.postMessage({
+      workspacePath: workspaceDir,
+      fromAgent: 'crew-api',
+      toAgent: 'crew-frontend',
+      subject: 'API done',
+      body: 'Everything is done, go ahead and build the UI.',
+      kind: 'handoff',
+    });
+    assert.ok(unstructured.handoffWarning);
+    assert.match(unstructured.handoffWarning ?? '', /Invariants/);
+    assert.match(unstructured.handoffWarning ?? '', /Locked Paths/);
+    assert.match(unstructured.handoffWarning ?? '', /Edge Cases/);
+  });
 });

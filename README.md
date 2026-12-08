@@ -6,7 +6,7 @@
 
 **A Token-Lean, 10-Agent AI Software Development Crew Plugin for Google Antigravity**
 
-[![Version](https://img.shields.io/badge/version-2.5.2-087BFF?style=for-the-badge)](https://github.com/bimanthaperera-lab/Helion-Crew/blob/main/plugin.json)
+[![Version](https://img.shields.io/badge/version-2.5.3-087BFF?style=for-the-badge)](https://github.com/bimanthaperera-lab/Helion-Crew/blob/main/plugin.json)
 [![CI](https://img.shields.io/github/actions/workflow/status/bimanthaperera-lab/Helion-Crew/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/bimanthaperera-lab/Helion-Crew/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/Google_Antigravity-Plugin-00D9FF?style=for-the-badge&logo=google&logoColor=white)](https://antigravity.google/docs/plugins)
 [![License: MIT](https://img.shields.io/github/license/bimanthaperera-lab/Helion-Crew?style=for-the-badge&color=10B981)](LICENSE)

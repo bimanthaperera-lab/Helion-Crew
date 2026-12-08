@@ -1344,3 +1344,59 @@ export function findFileLockOwner(
   }
   return null;
 }
+
+export interface StructuredHandoffInput {
+  invariants: readonly string[];
+  lockedPaths: readonly string[];
+  edgeCases: readonly string[];
+  openRisks?: readonly string[];
+  nextAction?: string;
+}
+
+/**
+ * Formats a compact, constraint-preserving structured handoff checklist so subtle
+ * business rules and edge cases are never lost in narrative compression.
+ */
+export function formatStructuredHandoff(handoff: StructuredHandoffInput): string {
+  const clean = (items?: readonly string[]): string[] =>
+    (items ?? []).map((s) => s.trim()).filter((s) => s.length > 0);
+  const invariants = clean(handoff.invariants);
+  const lockedPaths = clean(handoff.lockedPaths);
+  const edgeCases = clean(handoff.edgeCases);
+  const openRisks = clean(handoff.openRisks);
+  const lines: string[] = [
+    `- **Invariants**: ${invariants.length > 0 ? invariants.join('; ') : 'None declared'}`,
+    `- **Locked Paths**: ${lockedPaths.length > 0 ? lockedPaths.join(', ') : 'None declared'}`,
+    `- **Edge Cases**: ${edgeCases.length > 0 ? edgeCases.join('; ') : 'None declared'}`,
+  ];
+  if (openRisks.length > 0) {
+    lines.push(`- **Open Risks**: ${openRisks.join('; ')}`);
+  }
+  if (handoff.nextAction && handoff.nextAction.trim().length > 0) {
+    lines.push(`- **Next Action**: ${handoff.nextAction.trim()}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Checks whether a handoff message contains the required structured sections
+ * (`Invariants`, `Locked Paths`, `Edge Cases`).
+ */
+export function validateStructuredHandoffText(body: string): {
+  isStructured: boolean;
+  missingSections: string[];
+} {
+  const text = body ?? '';
+  const checks: readonly { label: string; pattern: RegExp }[] = [
+    { label: 'Invariants', pattern: /(?:^|\n)\s*[-*]?\s*(?:\*\*)?invariants(?:\*\*)?\s*:/i },
+    { label: 'Locked Paths', pattern: /(?:^|\n)\s*[-*]?\s*(?:\*\*)?locked\s+paths(?:\*\*)?\s*:/i },
+    { label: 'Edge Cases', pattern: /(?:^|\n)\s*[-*]?\s*(?:\*\*)?edge\s+cases(?:\*\*)?\s*:/i },
+  ];
+  const missingSections = checks
+    .filter((c) => !c.pattern.test(text))
+    .map((c) => c.label);
+  return {
+    isStructured: missingSections.length === 0,
+    missingSections,
+  };
+}

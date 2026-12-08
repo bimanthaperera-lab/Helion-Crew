@@ -3258,8 +3258,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path13) {
-      let input = path13;
+    function removeDotSegments(path14) {
+      let input = path14;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3333,11 +3333,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path13) {
-      if (path13 === "" || path13[0] === "/") {
-        return removeDotSegments(path13);
+    function removeDotSegmentsRelative(path14) {
+      if (path14 === "" || path14[0] === "/") {
+        return removeDotSegments(path14);
       }
-      const segments = path13.split("/");
+      const segments = path14.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3700,8 +3700,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path13 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path13 && path13 !== "/" ? path13 : void 0;
+        const path14 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path14 && path14 !== "/" ? path14 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7238,12 +7238,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs11, exportName) {
+    function addFormats(ajv, list, fs12, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs11[f]);
+        ajv.addFormat(f, fs12[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7252,9 +7252,9 @@ var require_dist = __commonJS({
 });
 
 // src/index.ts
-import fs10 from "node:fs";
+import fs11 from "node:fs";
 import os4 from "node:os";
-import path12 from "node:path";
+import path13 from "node:path";
 
 // ../../node_modules/zod/v3/external.js
 var external_exports = {};
@@ -7734,8 +7734,8 @@ function getErrorMap() {
 
 // ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path13, errorMaps, issueData } = params;
-  const fullPath = [...path13, ...issueData.path || []];
+  const { data, path: path14, errorMaps, issueData } = params;
+  const fullPath = [...path14, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7851,11 +7851,11 @@ var errorUtil;
 
 // ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path13, key) {
+  constructor(parent, value, path14, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path13;
+    this._path = path14;
     this._key = key;
   }
   get path() {
@@ -11493,10 +11493,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path13) {
-  if (!path13)
+function getElementAtPath(obj, path14) {
+  if (!path14)
     return obj;
-  return path13.reduce((acc, key) => acc?.[key], obj);
+  return path14.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -11816,11 +11816,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path13, issues) {
+function prefixIssues(path14, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path13);
+    iss.path.unshift(path14);
     return iss;
   });
 }
@@ -15233,11 +15233,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path13) {
-  if (path13.length === 0) {
+function getDotPath(path14) {
+  if (path14.length === 0) {
     return "object root";
   }
-  return path13.reduce((acc, seg, index) => {
+  return path14.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -21927,6 +21927,7 @@ var ApprovalGateTypeSchema = external_exports.enum([
   "architecture",
   "database_structure",
   "major_design_change",
+  "plan_signoff",
   "destructive_file_op",
   "risky_dependency_install",
   "skill_script_execution",
@@ -21934,6 +21935,42 @@ var ApprovalGateTypeSchema = external_exports.enum([
   "review_escalation",
   "custom"
 ]);
+var ProjectModeSchema = external_exports.enum(["greenfield", "brownfield"]);
+var RepoReconSummarySchema = external_exports.object({
+  projectMode: ProjectModeSchema,
+  detectedManifests: external_exports.array(external_exports.string()),
+  detectedStacks: external_exports.array(external_exports.string()),
+  sourceDirs: external_exports.array(external_exports.string()),
+  testSignals: external_exports.array(external_exports.string()),
+  existingFilesCount: external_exports.number().int().min(0),
+  reconDocPath: external_exports.string().nullable(),
+  reconCompleted: external_exports.boolean(),
+  conventionsNotes: external_exports.string().nullable(),
+  blastRadiusNotes: external_exports.string().nullable(),
+  scannedAt: external_exports.string()
+});
+var TestSpecAuditVerdictSchema = external_exports.enum(["PASS", "REJECT"]);
+var TestSpecAuditRecordSchema = external_exports.object({
+  id: external_exports.string(),
+  phase: PhaseNumberSchema,
+  taskId: external_exports.string().nullable(),
+  testFiles: external_exports.array(external_exports.string()),
+  auditedBy: external_exports.enum(["crew-architect", "crew-security"]),
+  verdict: TestSpecAuditVerdictSchema,
+  acceptanceCriteriaCovered: external_exports.boolean(),
+  mockAbuseDetected: external_exports.boolean(),
+  brittleInternalAssertions: external_exports.boolean(),
+  findings: external_exports.array(external_exports.string()),
+  summary: external_exports.string(),
+  updatedAt: external_exports.string()
+});
+var StructuredHandoffSchema = external_exports.object({
+  invariants: external_exports.array(external_exports.string()).default([]),
+  lockedPaths: external_exports.array(external_exports.string()).default([]),
+  edgeCases: external_exports.array(external_exports.string()).default([]),
+  openRisks: external_exports.array(external_exports.string()).optional(),
+  nextAction: external_exports.string().optional()
+});
 var ContractChangeStatusSchema = external_exports.enum([
   "pending",
   "approved",
@@ -22056,6 +22093,8 @@ var ProjectConfigSchema = external_exports.object({
   name: external_exports.string(),
   idea: external_exports.string(),
   projectType: external_exports.string(),
+  projectMode: ProjectModeSchema.optional(),
+  repoRecon: RepoReconSummarySchema.optional(),
   workflowProfile: WorkflowProfileSchema.optional(),
   workspacePath: external_exports.string(),
   currentPhase: PhaseNumberSchema,
@@ -22081,6 +22120,7 @@ var PermissionPreferencesSchema = external_exports.object({
   profile: PermissionProfileSchema,
   confirmFileOverwrites: external_exports.boolean(),
   confirmPhaseCheckpoints: external_exports.boolean(),
+  confirmPlanSignoff: external_exports.boolean().optional(),
   confirmRiskyDependencies: external_exports.boolean(),
   confirmImportedSkillScripts: external_exports.boolean(),
   confirmDestructiveGit: external_exports.boolean(),
@@ -22095,6 +22135,7 @@ function createPermissionPreset(profile) {
       profile: "autonomous",
       confirmFileOverwrites: false,
       confirmPhaseCheckpoints: false,
+      confirmPlanSignoff: false,
       confirmRiskyDependencies: false,
       confirmImportedSkillScripts: false,
       confirmDestructiveGit: true,
@@ -22108,6 +22149,7 @@ function createPermissionPreset(profile) {
       profile: "strict",
       confirmFileOverwrites: true,
       confirmPhaseCheckpoints: true,
+      confirmPlanSignoff: true,
       confirmRiskyDependencies: true,
       confirmImportedSkillScripts: true,
       confirmDestructiveGit: true,
@@ -22120,6 +22162,7 @@ function createPermissionPreset(profile) {
     profile: "essential",
     confirmFileOverwrites: false,
     confirmPhaseCheckpoints: false,
+    confirmPlanSignoff: true,
     confirmRiskyDependencies: true,
     confirmImportedSkillScripts: true,
     confirmDestructiveGit: true,
@@ -22300,6 +22343,38 @@ function findOwnedFileConflicts(filesA, filesB, workspacePath) {
   }
   return conflicts;
 }
+function formatStructuredHandoff(handoff) {
+  const clean = (items) => (items ?? []).map((s) => s.trim()).filter((s) => s.length > 0);
+  const invariants = clean(handoff.invariants);
+  const lockedPaths = clean(handoff.lockedPaths);
+  const edgeCases = clean(handoff.edgeCases);
+  const openRisks = clean(handoff.openRisks);
+  const lines = [
+    `- **Invariants**: ${invariants.length > 0 ? invariants.join("; ") : "None declared"}`,
+    `- **Locked Paths**: ${lockedPaths.length > 0 ? lockedPaths.join(", ") : "None declared"}`,
+    `- **Edge Cases**: ${edgeCases.length > 0 ? edgeCases.join("; ") : "None declared"}`
+  ];
+  if (openRisks.length > 0) {
+    lines.push(`- **Open Risks**: ${openRisks.join("; ")}`);
+  }
+  if (handoff.nextAction && handoff.nextAction.trim().length > 0) {
+    lines.push(`- **Next Action**: ${handoff.nextAction.trim()}`);
+  }
+  return lines.join("\n");
+}
+function validateStructuredHandoffText(body) {
+  const text = body ?? "";
+  const checks = [
+    { label: "Invariants", pattern: /(?:^|\n)\s*[-*]?\s*(?:\*\*)?invariants(?:\*\*)?\s*:/i },
+    { label: "Locked Paths", pattern: /(?:^|\n)\s*[-*]?\s*(?:\*\*)?locked\s+paths(?:\*\*)?\s*:/i },
+    { label: "Edge Cases", pattern: /(?:^|\n)\s*[-*]?\s*(?:\*\*)?edge\s+cases(?:\*\*)?\s*:/i }
+  ];
+  const missingSections = checks.filter((c) => !c.pattern.test(text)).map((c) => c.label);
+  return {
+    isStructured: missingSections.length === 0,
+    missingSections
+  };
+}
 
 // ../shared/dist/skills.js
 var SkillCompatibilityStatusSchema = external_exports.enum([
@@ -22472,9 +22547,9 @@ var CLAUDE_TO_ANTIGRAVITY_TOOL_MAP = {
 
 // src/tools/orchestrator-service.ts
 import crypto7 from "node:crypto";
-import fs8 from "node:fs";
+import fs9 from "node:fs";
 import os2 from "node:os";
-import path10 from "node:path";
+import path11 from "node:path";
 
 // src/store/workspace-store.ts
 import fs from "node:fs";
@@ -22587,6 +22662,13 @@ var WorkspaceStore = class {
   saveContractChanges(changes) {
     this.ensureDirs();
     atomicWriteJson(this.p("contract-changes.json"), changes);
+  }
+  getTestAudits() {
+    return readJsonSafe(this.p("test-audits.json"), []);
+  }
+  saveTestAudits(audits) {
+    this.ensureDirs();
+    atomicWriteJson(this.p("test-audits.json"), audits);
   }
   getMessages(limit = 300) {
     return readJsonl(this.p("messages.jsonl"), limit);
@@ -25199,7 +25281,11 @@ var PreferencesStore = class {
     const existing = this.readRaw();
     if (existing && existing.profile) {
       const { tokenOptimization: _tok, dashboardTheme: _theme, ...perms } = existing;
-      return perms;
+      const preset = createPermissionPreset(existing.profile);
+      return {
+        ...perms,
+        confirmPlanSignoff: perms.confirmPlanSignoff !== void 0 ? perms.confirmPlanSignoff : preset.confirmPlanSignoff
+      };
     }
     return createPermissionPreset("essential");
   }
@@ -25282,6 +25368,7 @@ var PreferencesStore = class {
       ...base,
       ...input.confirmFileOverwrites !== void 0 ? { confirmFileOverwrites: input.confirmFileOverwrites } : {},
       ...input.confirmPhaseCheckpoints !== void 0 ? { confirmPhaseCheckpoints: input.confirmPhaseCheckpoints } : {},
+      ...input.confirmPlanSignoff !== void 0 ? { confirmPlanSignoff: input.confirmPlanSignoff } : {},
       ...input.confirmRiskyDependencies !== void 0 ? { confirmRiskyDependencies: input.confirmRiskyDependencies } : {},
       ...input.confirmImportedSkillScripts !== void 0 ? { confirmImportedSkillScripts: input.confirmImportedSkillScripts } : {},
       ...input.confirmDestructiveGit !== void 0 ? { confirmDestructiveGit: input.confirmDestructiveGit } : {},
@@ -26140,6 +26227,202 @@ ${def.customInstructions.trim()}
   }
 };
 
+// src/engine/repo-recon.ts
+import fs8 from "node:fs";
+import path10 from "node:path";
+var IGNORED_DIRS = /* @__PURE__ */ new Set([
+  ".git",
+  ".ai-dev-crew",
+  "node_modules",
+  "dist",
+  "build",
+  ".next",
+  ".nuxt",
+  "coverage",
+  "__pycache__",
+  ".venv",
+  "venv",
+  "target",
+  ".turbo",
+  ".cache"
+]);
+var MANIFEST_FILES = /* @__PURE__ */ new Set([
+  "package.json",
+  "pyproject.toml",
+  "requirements.txt",
+  "go.mod",
+  "cargo.toml",
+  "pom.xml",
+  "build.gradle",
+  "composer.json",
+  "gemfile",
+  "tsconfig.json",
+  "dockerfile",
+  "docker-compose.yml",
+  "docker-compose.yaml"
+]);
+var KNOWN_SOURCE_DIRS = /* @__PURE__ */ new Set([
+  "src",
+  "app",
+  "lib",
+  "packages",
+  "server",
+  "client",
+  "api",
+  "backend",
+  "frontend",
+  "cmd",
+  "internal",
+  "pkg"
+]);
+var KNOWN_TEST_DIRS = /* @__PURE__ */ new Set(["tests", "test", "__tests__", "spec", "e2e"]);
+var CODE_FILE_EXTS = /* @__PURE__ */ new Set([
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".py",
+  ".go",
+  ".rs",
+  ".java",
+  ".kt",
+  ".cs",
+  ".rb",
+  ".php",
+  ".swift",
+  ".dart",
+  ".vue",
+  ".svelte"
+]);
+function readPackageJsonSignals(pkgPath, stacks, testSignals) {
+  try {
+    const parsed = JSON.parse(fs8.readFileSync(pkgPath, "utf8"));
+    const deps = new Set([
+      ...Object.keys(parsed.dependencies ?? {}),
+      ...Object.keys(parsed.devDependencies ?? {})
+    ].map((k) => k.toLowerCase()));
+    stacks.add("node");
+    if (deps.has("typescript")) stacks.add("typescript");
+    if (deps.has("react")) stacks.add("react");
+    if (deps.has("next")) stacks.add("nextjs");
+    if (deps.has("vue")) stacks.add("vue");
+    if (deps.has("express")) stacks.add("express");
+    if (deps.has("fastify")) stacks.add("fastify");
+    if (deps.has("@nestjs/core")) stacks.add("nestjs");
+    if (deps.has("prisma") || deps.has("@prisma/client")) stacks.add("prisma");
+    if (deps.has("drizzle-orm")) stacks.add("drizzle");
+    if (deps.has("tailwindcss")) stacks.add("tailwind");
+    if (deps.has("vite")) stacks.add("vite");
+    if (deps.has("vitest")) testSignals.add("vitest");
+    if (deps.has("jest")) testSignals.add("jest");
+    if (deps.has("@playwright/test") || deps.has("playwright")) testSignals.add("playwright");
+    if (deps.has("cypress")) testSignals.add("cypress");
+    if (parsed.scripts?.test && !/no test specified/i.test(parsed.scripts.test)) {
+      testSignals.add("npm-test-script");
+    }
+  } catch {
+  }
+}
+function scanWorkspaceForBrownfield(workspacePath) {
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const detectedManifests = /* @__PURE__ */ new Set();
+  const detectedStacks = /* @__PURE__ */ new Set();
+  const sourceDirs = /* @__PURE__ */ new Set();
+  const testSignals = /* @__PURE__ */ new Set();
+  let existingFilesCount = 0;
+  if (workspacePath && fs8.existsSync(workspacePath)) {
+    let topEntries = [];
+    try {
+      topEntries = fs8.readdirSync(workspacePath, { withFileTypes: true });
+    } catch {
+      topEntries = [];
+    }
+    for (const entry of topEntries) {
+      const name = entry.name;
+      const lower = name.toLowerCase();
+      if (IGNORED_DIRS.has(lower)) continue;
+      const fullPath = path10.join(workspacePath, name);
+      if (entry.isFile()) {
+        if (MANIFEST_FILES.has(lower)) {
+          detectedManifests.add(name);
+          if (lower === "package.json") {
+            readPackageJsonSignals(fullPath, detectedStacks, testSignals);
+          } else if (lower === "tsconfig.json") {
+            detectedStacks.add("typescript");
+          } else if (lower === "pyproject.toml" || lower === "requirements.txt") {
+            detectedStacks.add("python");
+          } else if (lower === "go.mod") {
+            detectedStacks.add("go");
+          } else if (lower === "cargo.toml") {
+            detectedStacks.add("rust");
+          } else if (lower === "dockerfile" || lower.startsWith("docker-compose")) {
+            detectedStacks.add("docker");
+          }
+        }
+        if (/^(vitest|jest|playwright|cypress)\.config\./i.test(lower) || lower === "pytest.ini") {
+          testSignals.add(name);
+        }
+        const ext = path10.extname(lower);
+        if (CODE_FILE_EXTS.has(ext) || MANIFEST_FILES.has(lower)) {
+          existingFilesCount += 1;
+        }
+      } else if (entry.isDirectory()) {
+        if (KNOWN_SOURCE_DIRS.has(lower)) {
+          sourceDirs.add(name);
+        }
+        if (KNOWN_TEST_DIRS.has(lower)) {
+          testSignals.add(name);
+        }
+        if (lower === "prisma" && fs8.existsSync(path10.join(fullPath, "schema.prisma"))) {
+          detectedManifests.add("prisma/schema.prisma");
+          detectedStacks.add("prisma");
+        }
+        try {
+          const children = fs8.readdirSync(fullPath, { withFileTypes: true });
+          for (const child of children) {
+            if (IGNORED_DIRS.has(child.name.toLowerCase())) continue;
+            if (child.isFile()) {
+              const ext = path10.extname(child.name.toLowerCase());
+              if (CODE_FILE_EXTS.has(ext)) existingFilesCount += 1;
+              if (/\.(test|spec)\./i.test(child.name)) testSignals.add(`${name}/${child.name}`);
+            } else if (child.isDirectory() && KNOWN_SOURCE_DIRS.has(lower)) {
+              try {
+                const grandChildren = fs8.readdirSync(path10.join(fullPath, child.name), {
+                  withFileTypes: true
+                });
+                for (const gc of grandChildren) {
+                  if (gc.isFile() && CODE_FILE_EXTS.has(path10.extname(gc.name.toLowerCase()))) {
+                    existingFilesCount += 1;
+                  }
+                }
+              } catch {
+              }
+            }
+          }
+        } catch {
+        }
+      }
+    }
+  }
+  const isBrownfield = detectedManifests.size > 0 || existingFilesCount >= 2;
+  const reconDocPath = isBrownfield && fs8.existsSync(path10.join(workspacePath, "docs", "00-repo-recon.md")) ? "docs/00-repo-recon.md" : null;
+  return {
+    projectMode: isBrownfield ? "brownfield" : "greenfield",
+    detectedManifests: [...detectedManifests].sort(),
+    detectedStacks: [...detectedStacks].sort(),
+    sourceDirs: [...sourceDirs].sort(),
+    testSignals: [...testSignals].sort().slice(0, 10),
+    existingFilesCount,
+    reconDocPath,
+    reconCompleted: !isBrownfield || Boolean(reconDocPath),
+    conventionsNotes: null,
+    blastRadiusNotes: null,
+    scannedAt: now
+  };
+}
+
 // src/tools/orchestrator-service.ts
 var OrchestratorService = class {
   constructor(dataDir2, pluginRoot2, brainDir) {
@@ -26163,7 +26446,7 @@ var OrchestratorService = class {
   agentRegistry;
   resolveWorkspace(workspacePath) {
     if (workspacePath && workspacePath.trim().length > 0) {
-      return path10.resolve(workspacePath);
+      return path11.resolve(workspacePath);
     }
     return this.globalIndex.getLatestWorkspace();
   }
@@ -26199,11 +26482,14 @@ var OrchestratorService = class {
         phaseStatus[String(p.number)] = "pending";
       }
     }
+    const repoRecon = scanWorkspaceForBrownfield(store.workspacePath);
     const project = {
       projectId: `proj-${Date.now()}-${crypto7.randomBytes(3).toString("hex")}`,
       name: input.name,
       idea: input.idea,
       projectType: input.projectType,
+      projectMode: repoRecon.projectMode,
+      repoRecon,
       workflowProfile: classification.workflowProfile,
       workspacePath: store.workspacePath,
       currentPhase: initialPhase,
@@ -26241,7 +26527,7 @@ var OrchestratorService = class {
     return project;
   }
   getDefaultProjectsRoot() {
-    return path10.join(os2.homedir(), ".gemini", "antigravity", "scratch");
+    return path11.join(os2.homedir(), ".gemini", "antigravity", "scratch");
   }
   slugifyProjectName(name) {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
@@ -26249,13 +26535,51 @@ var OrchestratorService = class {
   }
   buildProjectKickoffPrompt(project) {
     const profileInfo = WORKFLOW_PROFILES[project.workflowProfile ?? "standard"];
+    const brownfieldLine = project.projectMode === "brownfield" ? `Mode: Brownfield existing repo (${project.repoRecon?.detectedStacks.join(", ") || "existing files detected"}). Run **Phase 0: Repo Recon** first (map folder conventions, auth/DB patterns & blast radius into \`docs/00-repo-recon.md\` and call \`crew_record_repo_recon\`) before planning/coding.` : null;
     return [
       `Start a new Helion Crew project "${project.name}" (${project.projectType}, ${profileInfo.shortBadge} tier).`,
       `Workspace: ${project.workspacePath}`,
       `Goal: ${project.idea}`,
+      ...brownfieldLine ? [brownfieldLine] : [],
       "",
       `Load the \`atlas-orchestrator\` skill, open the already-initialized Helion Crew workspace at "${project.workspacePath}" (call \`crew_get_resume_state\` and \`crew_open_dashboard\`), select the leanest needed specialists via \`crew_select_team\`, and begin Phase ${project.currentPhase} following our Adaptive Workflow Tiers, Strict Test-First TDD, and Adversarial Review gates.`
     ].join("\n");
+  }
+  recordRepoRecon(input) {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error("Project not initialized in workspace.");
+    const baseRecon = project.repoRecon ?? scanWorkspaceForBrownfield(store.workspacePath);
+    const reconDocPath = input.reconDocPath?.trim() || "docs/00-repo-recon.md";
+    const recordedBy = resolveAgentId(input.recordedBy ?? "crew-architect");
+    project.projectMode = baseRecon.projectMode;
+    project.repoRecon = {
+      ...baseRecon,
+      reconDocPath,
+      reconCompleted: true,
+      conventionsNotes: input.conventionsNotes.trim(),
+      blastRadiusNotes: input.blastRadiusNotes.trim(),
+      scannedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendDecision(
+      `Phase 0 Repo Recon Completed (${reconDocPath})`,
+      recordedBy,
+      input.conventionsNotes.trim(),
+      `Blast radius: ${input.blastRadiusNotes.trim()}`
+    );
+    store.appendAudit({
+      category: "lifecycle",
+      agentId: recordedBy,
+      summary: `Completed Phase 0 Repo Recon (${reconDocPath}) for ${project.projectMode} workspace`,
+      details: {
+        projectMode: project.projectMode,
+        reconDocPath,
+        detectedStacks: project.repoRecon.detectedStacks
+      }
+    });
+    return project;
   }
   linkProjectConversation(workspacePath, conversationId) {
     const trimmed = conversationId.trim();
@@ -26290,17 +26614,17 @@ var OrchestratorService = class {
     if (!cleanIdea) throw new Error("Project idea / prompt is required.");
     let resolvedWorkspace;
     if (input.workspacePath && input.workspacePath.trim().length > 0) {
-      resolvedWorkspace = path10.resolve(input.workspacePath.trim());
+      resolvedWorkspace = path11.resolve(input.workspacePath.trim());
     } else {
       const root = this.getDefaultProjectsRoot();
       const baseSlug = this.slugifyProjectName(cleanName);
-      let candidate = path10.join(root, baseSlug);
+      let candidate = path11.join(root, baseSlug);
       if (new WorkspaceStore(candidate).exists()) {
-        candidate = path10.join(root, `${baseSlug}-${crypto7.randomBytes(2).toString("hex")}`);
+        candidate = path11.join(root, `${baseSlug}-${crypto7.randomBytes(2).toString("hex")}`);
       }
-      resolvedWorkspace = path10.resolve(candidate);
+      resolvedWorkspace = path11.resolve(candidate);
     }
-    fs8.mkdirSync(resolvedWorkspace, { recursive: true });
+    fs9.mkdirSync(resolvedWorkspace, { recursive: true });
     const project = this.initProject({
       workspacePath: resolvedWorkspace,
       name: cleanName,
@@ -26466,6 +26790,18 @@ var OrchestratorService = class {
     const store = this.getStore(input.workspacePath);
     const project = store.getProject();
     if (!project) throw new Error("Project not initialized in workspace.");
+    const prefs = this.preferences.load();
+    const isPlannedTier = project.workflowProfile === "standard" || project.workflowProfile === "enterprise";
+    if (prefs.confirmPlanSignoff && isPlannedTier && !input.bypassPlanGate && project.currentPhase < 6 && input.phase >= 6) {
+      const approvalEngine = new ApprovalEngine(store);
+      const hasPlanApproval = approvalEngine.hasApprovedGate("plan_signoff") || approvalEngine.hasApprovedGate("final_requirements") && approvalEngine.hasApprovedGate("architecture");
+      const hasPendingOrRejectedPlan = store.getApprovals().some((a) => a.gateType === "plan_signoff" && a.status !== "approved");
+      if (!hasPlanApproval && (project.currentPhase >= 2 || hasPendingOrRejectedPlan)) {
+        throw new Error(
+          `Cannot advance to Phase ${input.phase} (Implementation) on "${project.workflowProfile}" workflow without user product alignment sign-off (plan_signoff). Call crew_request_approval(gateType="plan_signoff", ...) summarizing Spec, Architecture, and UI flows and obtain explicit approval via crew_resolve_approval first (or disable confirmPlanSignoff / switch to autonomous profile).`
+        );
+      }
+    }
     const skipped = new Set(input.skipPhases ?? []);
     const activeAgentsCount = Object.values(project.agents).filter((a) => a.active).length;
     const fastTrack = getFastTrackPhasePlan({
@@ -26906,6 +27242,102 @@ Architect Notes: ${ccr.architectNotes ?? "Updated locked contract."}`,
     });
     return { ccr, task };
   }
+  recordTestSpecAudit(input) {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error("Project not initialized in workspace.");
+    const auditor = resolveAgentId(input.auditedBy);
+    if (auditor !== "crew-architect" && auditor !== "crew-security") {
+      throw new Error(
+        `Unauthorized test spec auditor "${input.auditedBy}": only crew-architect or crew-security may audit Phase 6A tests.`
+      );
+    }
+    if (input.verdict === "PASS") {
+      if (!input.acceptanceCriteriaCovered) {
+        throw new Error(
+          "Cannot record Test Spec Audit PASS when acceptanceCriteriaCovered=false."
+        );
+      }
+      if (input.mockAbuseDetected) {
+        throw new Error(
+          "Cannot record Test Spec Audit PASS when mockAbuseDetected=true \u2014 reject and have crew-tester test real behavior."
+        );
+      }
+      if (input.brittleInternalAssertions) {
+        throw new Error(
+          "Cannot record Test Spec Audit PASS when brittleInternalAssertions=true \u2014 reject and assert public contracts instead."
+        );
+      }
+    }
+    const phase = input.phase ?? project.currentPhase;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const tasks = store.getTasks();
+    let updatedTask = null;
+    if (input.taskId) {
+      const target = tasks.find((t) => t.id === input.taskId);
+      if (!target) throw new Error(`Task not found: ${input.taskId}`);
+      updatedTask = target;
+      if (input.verdict === "REJECT") {
+        target.status = "in_progress";
+        target.progressPercent = Math.min(target.progressPercent, 75);
+        target.lastError = `Test Spec Audit REJECT by ${auditor}: ${input.summary}`;
+        target.updatedAt = now;
+        store.saveTasks(tasks);
+      }
+    }
+    const audit = {
+      id: `taud-${Date.now()}-${crypto7.randomBytes(3).toString("hex")}`,
+      phase,
+      taskId: updatedTask?.id ?? input.taskId ?? null,
+      testFiles: input.testFiles.map((f) => normalizeOwnedFilePath(f, store.workspacePath)).filter(Boolean),
+      auditedBy: auditor,
+      verdict: input.verdict,
+      acceptanceCriteriaCovered: input.acceptanceCriteriaCovered,
+      mockAbuseDetected: input.mockAbuseDetected,
+      brittleInternalAssertions: input.brittleInternalAssertions,
+      findings: (input.findings ?? []).slice(0, 10),
+      summary: input.summary.trim(),
+      updatedAt: now
+    };
+    const audits = store.getTestAudits();
+    audits.push(audit);
+    store.saveTestAudits(audits);
+    const bus = new MessageBus(store);
+    if (input.verdict === "REJECT") {
+      bus.post({
+        fromAgent: auditor,
+        toAgent: "crew-tester",
+        taskId: audit.taskId,
+        subject: `Test Spec Audit REJECT (${audit.id})`,
+        body: `Summary: ${audit.summary}
+Findings: ${audit.findings.join("; ") || "Fix mock abuse / brittle assertions / missing acceptance criteria."}`,
+        kind: "review"
+      });
+    } else {
+      bus.post({
+        fromAgent: auditor,
+        toAgent: "crew-atlas",
+        taskId: audit.taskId,
+        subject: `Test Spec Audit PASS (${audit.id})`,
+        body: `Phase 6A test suite verified (${audit.testFiles.join(", ") || "suite"}). Ready for Phase 6B implementation.`,
+        kind: "resolution"
+      });
+    }
+    store.appendAudit({
+      category: input.verdict === "REJECT" ? "error" : "lifecycle",
+      agentId: auditor,
+      summary: `Phase ${phase} Test Spec Audit [${input.verdict}] (${audit.id}): ${audit.summary.slice(0, 140)}`,
+      details: {
+        auditId: audit.id,
+        taskId: audit.taskId,
+        testFiles: audit.testFiles,
+        acceptanceCriteriaCovered: audit.acceptanceCriteriaCovered,
+        mockAbuseDetected: audit.mockAbuseDetected,
+        brittleInternalAssertions: audit.brittleInternalAssertions
+      }
+    });
+    return { audit, task: updatedTask };
+  }
   createTask(input) {
     const store = this.getStore(input.workspacePath);
     const project = store.getProject();
@@ -27186,7 +27618,29 @@ Architect Notes: ${ccr.architectNotes ?? "Updated locked contract."}`,
   }
   postMessage(input) {
     const store = this.getStore(input.workspacePath);
-    return new MessageBus(store).post(input);
+    let finalBody = input.body;
+    if (input.structuredHandoff) {
+      const checklist = formatStructuredHandoff(input.structuredHandoff);
+      finalBody = input.body.trim().length > 0 ? `${input.body.trim()}
+
+${checklist}` : checklist;
+    }
+    let handoffWarning = null;
+    if (input.kind === "handoff") {
+      const check2 = validateStructuredHandoffText(finalBody);
+      if (!check2.isStructured) {
+        handoffWarning = `Unstructured handoff message is missing checklist section(s): ${check2.missingSections.join(", ")}. Include structured Invariants, Locked Paths, and Edge Cases to prevent multi-hop detail loss.`;
+      }
+    }
+    const message = new MessageBus(store).post({
+      fromAgent: input.fromAgent,
+      toAgent: input.toAgent,
+      subject: input.subject,
+      body: finalBody,
+      kind: input.kind,
+      taskId: input.taskId
+    });
+    return { message, handoffWarning };
   }
   readInbox(workspacePath, agentId, markRead = true) {
     const store = this.getStore(workspacePath);
@@ -27563,8 +28017,8 @@ Architect Notes: ${ccr.architectNotes ?? "Updated locked contract."}`,
     }
     let entries = [...indexedProjects];
     if (options?.workspacePath && options.workspacePath.trim().length > 0) {
-      const targetPath = path10.resolve(options.workspacePath);
-      const matching = entries.filter((e) => path10.resolve(e.workspacePath) === targetPath);
+      const targetPath = path11.resolve(options.workspacePath);
+      const matching = entries.filter((e) => path11.resolve(e.workspacePath) === targetPath);
       if (matching.length > 0) {
         entries = matching;
       } else {
@@ -27752,6 +28206,7 @@ Architect Notes: ${ccr.architectNotes ?? "Updated locked contract."}`,
         tasks: [],
         approvals: [],
         contractChanges: [],
+        testAudits: [],
         messages: [],
         auditLog: [],
         checkpoints: [],
@@ -27791,7 +28246,7 @@ Architect Notes: ${ccr.architectNotes ?? "Updated locked contract."}`,
       pluginRoot: this.pluginRoot
     });
     const currentProjUsage = projectUsage.find(
-      (p) => path10.resolve(p.workspacePath) === path10.resolve(resolved)
+      (p) => path11.resolve(p.workspacePath) === path11.resolve(resolved)
     );
     if (project && currentProjUsage) {
       const usageByAgent = new Map(currentProjUsage.agentUsage.map((u) => [u.agentId, u]));
@@ -27824,6 +28279,7 @@ Architect Notes: ${ccr.architectNotes ?? "Updated locked contract."}`,
       tasks,
       approvals: store.getApprovals(),
       contractChanges: store.getContractChanges(),
+      testAudits: store.getTestAudits(),
       messages,
       auditLog,
       checkpoints: store.getCheckpoints(),
@@ -27844,24 +28300,24 @@ Architect Notes: ${ccr.architectNotes ?? "Updated locked contract."}`,
 
 // src/engine/folder-picker.ts
 import { execFile } from "node:child_process";
-import fs9 from "node:fs";
+import fs10 from "node:fs";
 import os3 from "node:os";
-import path11 from "node:path";
+import path12 from "node:path";
 import { promisify } from "node:util";
 var execFileAsync = promisify(execFile);
 function resolveInitialPickerDirectory(initialPath) {
   const candidates = [];
   if (initialPath && initialPath.trim().length > 0) {
-    const resolved = path11.resolve(initialPath.trim());
-    candidates.push(resolved, path11.dirname(resolved));
+    const resolved = path12.resolve(initialPath.trim());
+    candidates.push(resolved, path12.dirname(resolved));
   }
   candidates.push(
-    path11.join(os3.homedir(), ".gemini", "antigravity", "scratch"),
+    path12.join(os3.homedir(), ".gemini", "antigravity", "scratch"),
     os3.homedir()
   );
   for (const dir of candidates) {
     try {
-      if (dir && fs9.existsSync(dir) && fs9.statSync(dir).isDirectory()) {
+      if (dir && fs10.existsSync(dir) && fs10.statSync(dir).isDirectory()) {
         return dir;
       }
     } catch {
@@ -27956,7 +28412,7 @@ async function pickWorkspaceFolderNative(options) {
       return { selectedPath: null, cancelled: true };
     }
     return {
-      selectedPath: path11.resolve(trimmed),
+      selectedPath: path12.resolve(trimmed),
       cancelled: false
     };
   } catch (err) {
@@ -27973,7 +28429,7 @@ async function pickWorkspaceFolderNative(options) {
         );
         const trimmed = String(stdout ?? "").trim();
         if (!trimmed) return { selectedPath: null, cancelled: true };
-        return { selectedPath: path11.resolve(trimmed), cancelled: false };
+        return { selectedPath: path12.resolve(trimmed), cancelled: false };
       } catch (kErr) {
         const ke = kErr;
         if (ke?.code === 1) return { selectedPath: null, cancelled: true };
@@ -28025,14 +28481,14 @@ function parseArg(flag) {
 }
 var envPluginData = !isUnexpandedPlaceholder(process.env.PLUGIN_DATA) ? process.env.PLUGIN_DATA : void 0;
 var envPluginRoot = !isUnexpandedPlaceholder(process.env.PLUGIN_ROOT) ? process.env.PLUGIN_ROOT : void 0;
-var dataDir = parseArg("--data-dir") || envPluginData || path12.join(os4.homedir(), ".gemini", "antigravity", "plugin_data", "ai-dev-crew");
+var dataDir = parseArg("--data-dir") || envPluginData || path13.join(os4.homedir(), ".gemini", "antigravity", "plugin_data", "ai-dev-crew");
 var pluginRoot = parseArg("--plugin-root") || envPluginRoot || null;
-var dashboardHtmlPath = parseArg("--dashboard-html") || process.env.AI_DEV_CREW_DASHBOARD_HTML || path12.join(path12.dirname(process.argv[1] || "."), "dashboard.html");
+var dashboardHtmlPath = parseArg("--dashboard-html") || process.env.AI_DEV_CREW_DASHBOARD_HTML || path13.join(path13.dirname(process.argv[1] || "."), "dashboard.html");
 var service = new OrchestratorService(dataDir, pluginRoot);
 var server = new McpServer(
   {
     name: "helion-crew",
-    version: "2.5.2"
+    version: "2.5.3"
   },
   {
     capabilities: {
@@ -28056,8 +28512,8 @@ server.registerResource(
   },
   async () => {
     let html = "<!doctype html><html><body><h2>Helion Crew Dashboard build not found.</h2></body></html>";
-    if (fs10.existsSync(dashboardHtmlPath)) {
-      html = fs10.readFileSync(dashboardHtmlPath, "utf8");
+    if (fs11.existsSync(dashboardHtmlPath)) {
+      html = fs11.readFileSync(dashboardHtmlPath, "utf8");
     }
     return {
       contents: [
@@ -28183,7 +28639,8 @@ server.registerTool(
       workspacePath: external_exports.string().optional(),
       phase: PhaseNumberSchema,
       skipPhases: external_exports.array(PhaseNumberSchema).optional(),
-      bypassReviewGate: external_exports.boolean().optional().describe("Explicitly bypass the crew-security PASS phase gate (only when instructed by user).")
+      bypassReviewGate: external_exports.boolean().optional().describe("Explicitly bypass the crew-security PASS phase gate (only when instructed by user)."),
+      bypassPlanGate: external_exports.boolean().optional().describe("Explicitly bypass the pre-code plan_signoff product alignment gate (only when instructed by user).")
     }
   },
   async (args) => {
@@ -28264,6 +28721,54 @@ server.registerTool(
     return jsonResult(
       `Contract Change ${res.ccr.id} marked ${res.ccr.status.toUpperCase()} (task ${res.task.id} is now ${res.task.status}).`,
       res
+    );
+  }
+);
+server.registerTool(
+  "crew_record_test_audit",
+  {
+    title: "Record Phase 6A.5 Test Spec Audit",
+    description: "Audit crew-tester Phase 6A Test-First suites before Phase 6B coding begins (callable only by crew-architect or crew-security) to catch mock abuse, brittle internal assertions, or missing acceptance criteria.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      phase: PhaseNumberSchema.optional(),
+      taskId: external_exports.string().optional(),
+      testFiles: external_exports.array(external_exports.string()),
+      auditedBy: external_exports.string(),
+      verdict: TestSpecAuditVerdictSchema,
+      acceptanceCriteriaCovered: external_exports.boolean(),
+      mockAbuseDetected: external_exports.boolean(),
+      brittleInternalAssertions: external_exports.boolean(),
+      findings: external_exports.array(external_exports.string()).optional(),
+      summary: external_exports.string().min(1)
+    }
+  },
+  async (args) => {
+    const res = service.recordTestSpecAudit(args);
+    return jsonResult(
+      `Test Spec Audit ${res.audit.id} [${res.audit.verdict}] by ${res.audit.auditedBy}: ${res.audit.summary}`,
+      res
+    );
+  }
+);
+server.registerTool(
+  "crew_record_repo_recon",
+  {
+    title: "Record Phase 0 Brownfield Repo Recon",
+    description: "Record Phase 0 codebase reconnaissance (existing conventions, auth/DB patterns, blast radius, and docs/00-repo-recon.md path) on brownfield repositories before planning or coding.",
+    inputSchema: {
+      workspacePath: external_exports.string().optional(),
+      reconDocPath: external_exports.string().optional(),
+      conventionsNotes: external_exports.string().min(1),
+      blastRadiusNotes: external_exports.string().min(1),
+      recordedBy: external_exports.string().optional()
+    }
+  },
+  async (args) => {
+    const project = service.recordRepoRecon(args);
+    return jsonResult(
+      `Recorded Phase 0 Repo Recon (${project.repoRecon?.reconDocPath ?? "docs/00-repo-recon.md"}) for ${project.projectMode} project "${project.name}".`,
+      { projectMode: project.projectMode, repoRecon: project.repoRecon }
     );
   }
 );
@@ -28413,7 +28918,7 @@ server.registerTool(
   async () => {
     const prefs = service.getPermissionPreferences();
     return jsonResult(
-      `Permission Profile: ${prefs.profile} (phaseCheckpoints=${prefs.confirmPhaseCheckpoints}, fileOverwrites=${prefs.confirmFileOverwrites}, riskyDeps=${prefs.confirmRiskyDependencies}, skillScripts=${prefs.confirmImportedSkillScripts}, prodDeploy=${prefs.confirmProductionDeploy}).`,
+      `Permission Profile: ${prefs.profile} (planSignoff=${prefs.confirmPlanSignoff ?? true}, phaseCheckpoints=${prefs.confirmPhaseCheckpoints}, fileOverwrites=${prefs.confirmFileOverwrites}, riskyDeps=${prefs.confirmRiskyDependencies}, skillScripts=${prefs.confirmImportedSkillScripts}, prodDeploy=${prefs.confirmProductionDeploy}).`,
       { permissionPreferences: prefs }
     );
   }
@@ -28422,11 +28927,12 @@ server.registerTool(
   "crew_set_permissions",
   {
     title: "Set User Permission Profile",
-    description: "Update the global permission profile (autonomous = minimal/deploy-only, essential = recommended critical-only, strict = every phase & file overwrite) or individual toggle flags.",
+    description: "Update the global permission profile (autonomous = minimal/deploy-only, essential = recommended critical + single pre-code plan_signoff, strict = every phase & file overwrite) or individual toggle flags.",
     inputSchema: {
       profile: PermissionProfileSchema.optional(),
       confirmFileOverwrites: external_exports.boolean().optional(),
       confirmPhaseCheckpoints: external_exports.boolean().optional(),
+      confirmPlanSignoff: external_exports.boolean().optional(),
       confirmRiskyDependencies: external_exports.boolean().optional(),
       confirmImportedSkillScripts: external_exports.boolean().optional(),
       confirmDestructiveGit: external_exports.boolean().optional(),
@@ -28461,7 +28967,7 @@ server.registerTool(
   "crew_post_message",
   {
     title: "Post Agent-to-Agent Message",
-    description: "Post a structured handoff, blocker, question, or resolution message to the shared agent message bus.",
+    description: "Post a structured handoff, blocker, question, or resolution message to the shared agent message bus. Pass `structuredHandoff` on handoffs to enforce Invariants, Locked Paths, Edge Cases, and Open Risks without detail loss.",
     inputSchema: {
       workspacePath: external_exports.string().optional(),
       fromAgent: external_exports.string(),
@@ -28469,14 +28975,17 @@ server.registerTool(
       subject: external_exports.string(),
       body: external_exports.string(),
       kind: external_exports.enum(["delegation", "handoff", "question", "blocker", "review", "resolution"]),
-      taskId: external_exports.string().nullable().optional()
+      taskId: external_exports.string().nullable().optional(),
+      structuredHandoff: StructuredHandoffSchema.optional()
     }
   },
   async (args) => {
-    const message = service.postMessage(args);
-    return jsonResult(`Message ${message.id} posted (${message.fromAgent} -> ${message.toAgent}).`, {
-      message
-    });
+    const res = service.postMessage(args);
+    const warnSuffix = res.handoffWarning ? ` [Note: ${res.handoffWarning}]` : "";
+    return jsonResult(
+      `Message ${res.message.id} posted (${res.message.fromAgent} -> ${res.message.toAgent}).${warnSuffix}`,
+      res
+    );
   }
 );
 server.registerTool(

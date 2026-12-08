@@ -79,6 +79,14 @@ try {
     tools.some((t) => t.name === 'crew_resolve_contract_change'),
     'crew_resolve_contract_change tool missing',
   );
+  assert.ok(
+    tools.some((t) => t.name === 'crew_record_test_audit'),
+    'crew_record_test_audit tool missing',
+  );
+  assert.ok(
+    tools.some((t) => t.name === 'crew_record_repo_recon'),
+    'crew_record_repo_recon tool missing',
+  );
 
   const dashTool = tools.find((t) => t.name === 'crew_open_dashboard');
   assert.ok(dashTool, 'crew_open_dashboard tool missing');

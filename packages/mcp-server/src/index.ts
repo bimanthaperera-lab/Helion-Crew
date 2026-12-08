@@ -13,9 +13,11 @@ import {
   PermissionProfileSchema,
   PhaseNumberSchema,
   ReviewVerdictSchema,
+  StructuredHandoffSchema,
   TaskComplexitySchema,
   TaskPrioritySchema,
   TaskStatusSchema,
+  TestSpecAuditVerdictSchema,
   TokenEfficiencyModeSchema,
   WORKFLOW_PROFILES,
   WorkflowProfilePreferenceSchema,
@@ -81,7 +83,7 @@ const service = new OrchestratorService(dataDir, pluginRoot);
 const server = new McpServer(
   {
     name: 'helion-crew',
-    version: '2.5.2',
+    version: '2.5.3',
   },
   {
     capabilities: {
@@ -260,6 +262,10 @@ server.registerTool(
         .boolean()
         .optional()
         .describe('Explicitly bypass the crew-security PASS phase gate (only when instructed by user).'),
+      bypassPlanGate: z
+        .boolean()
+        .optional()
+        .describe('Explicitly bypass the pre-code plan_signoff product alignment gate (only when instructed by user).'),
     },
   },
   async (args) => {
@@ -357,6 +363,58 @@ server.registerTool(
     return jsonResult(
       `Contract Change ${res.ccr.id} marked ${res.ccr.status.toUpperCase()} (task ${res.task.id} is now ${res.task.status}).`,
       res,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_record_test_audit',
+  {
+    title: 'Record Phase 6A.5 Test Spec Audit',
+    description:
+      'Audit crew-tester Phase 6A Test-First suites before Phase 6B coding begins (callable only by crew-architect or crew-security) to catch mock abuse, brittle internal assertions, or missing acceptance criteria.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      phase: PhaseNumberSchema.optional(),
+      taskId: z.string().optional(),
+      testFiles: z.array(z.string()),
+      auditedBy: z.string(),
+      verdict: TestSpecAuditVerdictSchema,
+      acceptanceCriteriaCovered: z.boolean(),
+      mockAbuseDetected: z.boolean(),
+      brittleInternalAssertions: z.boolean(),
+      findings: z.array(z.string()).optional(),
+      summary: z.string().min(1),
+    },
+  },
+  async (args) => {
+    const res = service.recordTestSpecAudit(args);
+    return jsonResult(
+      `Test Spec Audit ${res.audit.id} [${res.audit.verdict}] by ${res.audit.auditedBy}: ${res.audit.summary}`,
+      res,
+    );
+  },
+);
+
+server.registerTool(
+  'crew_record_repo_recon',
+  {
+    title: 'Record Phase 0 Brownfield Repo Recon',
+    description:
+      'Record Phase 0 codebase reconnaissance (existing conventions, auth/DB patterns, blast radius, and docs/00-repo-recon.md path) on brownfield repositories before planning or coding.',
+    inputSchema: {
+      workspacePath: z.string().optional(),
+      reconDocPath: z.string().optional(),
+      conventionsNotes: z.string().min(1),
+      blastRadiusNotes: z.string().min(1),
+      recordedBy: z.string().optional(),
+    },
+  },
+  async (args) => {
+    const project = service.recordRepoRecon(args);
+    return jsonResult(
+      `Recorded Phase 0 Repo Recon (${project.repoRecon?.reconDocPath ?? 'docs/00-repo-recon.md'}) for ${project.projectMode} project "${project.name}".`,
+      { projectMode: project.projectMode, repoRecon: project.repoRecon },
     );
   },
 );
@@ -529,7 +587,7 @@ server.registerTool(
   async () => {
     const prefs = service.getPermissionPreferences();
     return jsonResult(
-      `Permission Profile: ${prefs.profile} (phaseCheckpoints=${prefs.confirmPhaseCheckpoints}, fileOverwrites=${prefs.confirmFileOverwrites}, riskyDeps=${prefs.confirmRiskyDependencies}, skillScripts=${prefs.confirmImportedSkillScripts}, prodDeploy=${prefs.confirmProductionDeploy}).`,
+      `Permission Profile: ${prefs.profile} (planSignoff=${prefs.confirmPlanSignoff ?? true}, phaseCheckpoints=${prefs.confirmPhaseCheckpoints}, fileOverwrites=${prefs.confirmFileOverwrites}, riskyDeps=${prefs.confirmRiskyDependencies}, skillScripts=${prefs.confirmImportedSkillScripts}, prodDeploy=${prefs.confirmProductionDeploy}).`,
       { permissionPreferences: prefs },
     );
   },
@@ -540,11 +598,12 @@ server.registerTool(
   {
     title: 'Set User Permission Profile',
     description:
-      'Update the global permission profile (autonomous = minimal/deploy-only, essential = recommended critical-only, strict = every phase & file overwrite) or individual toggle flags.',
+      'Update the global permission profile (autonomous = minimal/deploy-only, essential = recommended critical + single pre-code plan_signoff, strict = every phase & file overwrite) or individual toggle flags.',
     inputSchema: {
       profile: PermissionProfileSchema.optional(),
       confirmFileOverwrites: z.boolean().optional(),
       confirmPhaseCheckpoints: z.boolean().optional(),
+      confirmPlanSignoff: z.boolean().optional(),
       confirmRiskyDependencies: z.boolean().optional(),
       confirmImportedSkillScripts: z.boolean().optional(),
       confirmDestructiveGit: z.boolean().optional(),
@@ -581,7 +640,8 @@ server.registerTool(
   'crew_post_message',
   {
     title: 'Post Agent-to-Agent Message',
-    description: 'Post a structured handoff, blocker, question, or resolution message to the shared agent message bus.',
+    description:
+      'Post a structured handoff, blocker, question, or resolution message to the shared agent message bus. Pass `structuredHandoff` on handoffs to enforce Invariants, Locked Paths, Edge Cases, and Open Risks without detail loss.',
     inputSchema: {
       workspacePath: z.string().optional(),
       fromAgent: z.string(),
@@ -590,13 +650,16 @@ server.registerTool(
       body: z.string(),
       kind: z.enum(['delegation', 'handoff', 'question', 'blocker', 'review', 'resolution']),
       taskId: z.string().nullable().optional(),
+      structuredHandoff: StructuredHandoffSchema.optional(),
     },
   },
   async (args) => {
-    const message = service.postMessage(args);
-    return jsonResult(`Message ${message.id} posted (${message.fromAgent} -> ${message.toAgent}).`, {
-      message,
-    });
+    const res = service.postMessage(args);
+    const warnSuffix = res.handoffWarning ? ` [Note: ${res.handoffWarning}]` : '';
+    return jsonResult(
+      `Message ${res.message.id} posted (${res.message.fromAgent} -> ${res.message.toAgent}).${warnSuffix}`,
+      res,
+    );
   },
 );
 

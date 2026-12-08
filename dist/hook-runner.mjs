@@ -4310,6 +4310,7 @@ var ApprovalGateTypeSchema = external_exports.enum([
   "architecture",
   "database_structure",
   "major_design_change",
+  "plan_signoff",
   "destructive_file_op",
   "risky_dependency_install",
   "skill_script_execution",
@@ -4317,6 +4318,42 @@ var ApprovalGateTypeSchema = external_exports.enum([
   "review_escalation",
   "custom"
 ]);
+var ProjectModeSchema = external_exports.enum(["greenfield", "brownfield"]);
+var RepoReconSummarySchema = external_exports.object({
+  projectMode: ProjectModeSchema,
+  detectedManifests: external_exports.array(external_exports.string()),
+  detectedStacks: external_exports.array(external_exports.string()),
+  sourceDirs: external_exports.array(external_exports.string()),
+  testSignals: external_exports.array(external_exports.string()),
+  existingFilesCount: external_exports.number().int().min(0),
+  reconDocPath: external_exports.string().nullable(),
+  reconCompleted: external_exports.boolean(),
+  conventionsNotes: external_exports.string().nullable(),
+  blastRadiusNotes: external_exports.string().nullable(),
+  scannedAt: external_exports.string()
+});
+var TestSpecAuditVerdictSchema = external_exports.enum(["PASS", "REJECT"]);
+var TestSpecAuditRecordSchema = external_exports.object({
+  id: external_exports.string(),
+  phase: PhaseNumberSchema,
+  taskId: external_exports.string().nullable(),
+  testFiles: external_exports.array(external_exports.string()),
+  auditedBy: external_exports.enum(["crew-architect", "crew-security"]),
+  verdict: TestSpecAuditVerdictSchema,
+  acceptanceCriteriaCovered: external_exports.boolean(),
+  mockAbuseDetected: external_exports.boolean(),
+  brittleInternalAssertions: external_exports.boolean(),
+  findings: external_exports.array(external_exports.string()),
+  summary: external_exports.string(),
+  updatedAt: external_exports.string()
+});
+var StructuredHandoffSchema = external_exports.object({
+  invariants: external_exports.array(external_exports.string()).default([]),
+  lockedPaths: external_exports.array(external_exports.string()).default([]),
+  edgeCases: external_exports.array(external_exports.string()).default([]),
+  openRisks: external_exports.array(external_exports.string()).optional(),
+  nextAction: external_exports.string().optional()
+});
 var ContractChangeStatusSchema = external_exports.enum([
   "pending",
   "approved",
@@ -4439,6 +4476,8 @@ var ProjectConfigSchema = external_exports.object({
   name: external_exports.string(),
   idea: external_exports.string(),
   projectType: external_exports.string(),
+  projectMode: ProjectModeSchema.optional(),
+  repoRecon: RepoReconSummarySchema.optional(),
   workflowProfile: WorkflowProfileSchema.optional(),
   workspacePath: external_exports.string(),
   currentPhase: PhaseNumberSchema,
@@ -4464,6 +4503,7 @@ var PermissionPreferencesSchema = external_exports.object({
   profile: PermissionProfileSchema,
   confirmFileOverwrites: external_exports.boolean(),
   confirmPhaseCheckpoints: external_exports.boolean(),
+  confirmPlanSignoff: external_exports.boolean().optional(),
   confirmRiskyDependencies: external_exports.boolean(),
   confirmImportedSkillScripts: external_exports.boolean(),
   confirmDestructiveGit: external_exports.boolean(),
@@ -4478,6 +4518,7 @@ function createPermissionPreset(profile) {
       profile: "autonomous",
       confirmFileOverwrites: false,
       confirmPhaseCheckpoints: false,
+      confirmPlanSignoff: false,
       confirmRiskyDependencies: false,
       confirmImportedSkillScripts: false,
       confirmDestructiveGit: true,
@@ -4491,6 +4532,7 @@ function createPermissionPreset(profile) {
       profile: "strict",
       confirmFileOverwrites: true,
       confirmPhaseCheckpoints: true,
+      confirmPlanSignoff: true,
       confirmRiskyDependencies: true,
       confirmImportedSkillScripts: true,
       confirmDestructiveGit: true,
@@ -4503,6 +4545,7 @@ function createPermissionPreset(profile) {
     profile: "essential",
     confirmFileOverwrites: false,
     confirmPhaseCheckpoints: false,
+    confirmPlanSignoff: true,
     confirmRiskyDependencies: true,
     confirmImportedSkillScripts: true,
     confirmDestructiveGit: true,
@@ -5957,6 +6000,13 @@ var WorkspaceStore = class {
     this.ensureDirs();
     atomicWriteJson(this.p("contract-changes.json"), changes);
   }
+  getTestAudits() {
+    return readJsonSafe(this.p("test-audits.json"), []);
+  }
+  saveTestAudits(audits) {
+    this.ensureDirs();
+    atomicWriteJson(this.p("test-audits.json"), audits);
+  }
   getMessages(limit = 300) {
     return readJsonl(this.p("messages.jsonl"), limit);
   }
@@ -6465,7 +6515,11 @@ var PreferencesStore = class {
     const existing = this.readRaw();
     if (existing && existing.profile) {
       const { tokenOptimization: _tok, dashboardTheme: _theme, ...perms } = existing;
-      return perms;
+      const preset = createPermissionPreset(existing.profile);
+      return {
+        ...perms,
+        confirmPlanSignoff: perms.confirmPlanSignoff !== void 0 ? perms.confirmPlanSignoff : preset.confirmPlanSignoff
+      };
     }
     return createPermissionPreset("essential");
   }
@@ -6548,6 +6602,7 @@ var PreferencesStore = class {
       ...base,
       ...input.confirmFileOverwrites !== void 0 ? { confirmFileOverwrites: input.confirmFileOverwrites } : {},
       ...input.confirmPhaseCheckpoints !== void 0 ? { confirmPhaseCheckpoints: input.confirmPhaseCheckpoints } : {},
+      ...input.confirmPlanSignoff !== void 0 ? { confirmPlanSignoff: input.confirmPlanSignoff } : {},
       ...input.confirmRiskyDependencies !== void 0 ? { confirmRiskyDependencies: input.confirmRiskyDependencies } : {},
       ...input.confirmImportedSkillScripts !== void 0 ? { confirmImportedSkillScripts: input.confirmImportedSkillScripts } : {},
       ...input.confirmDestructiveGit !== void 0 ? { confirmDestructiveGit: input.confirmDestructiveGit } : {},

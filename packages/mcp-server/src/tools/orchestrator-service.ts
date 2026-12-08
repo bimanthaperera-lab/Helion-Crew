@@ -5,8 +5,10 @@ import path from 'node:path';
 import {
   LIFECYCLE_PHASES,
   WORKFLOW_PROFILES,
+  formatStructuredHandoff,
   normalizeOwnedFilePath,
   resolveAgentId,
+  validateStructuredHandoffText,
   type AgentDefinition,
   type AgentMessage,
   type ApprovalGateType,
@@ -30,9 +32,12 @@ import {
   type ProjectUsageSummary,
   type ReviewVerdict,
   type RuntimeModelTier,
+  type StructuredHandoff,
   type TaskComplexity,
   type TaskPriority,
   type TaskStatus,
+  type TestSpecAuditRecord,
+  type TestSpecAuditVerdict,
   type TokenEfficiencyMode,
   type TokenOptimizationConfig,
   type TokenSavingsSummary,
@@ -73,6 +78,7 @@ import {
   type CreateCustomAgentInput,
   type UpdateAgentInput,
 } from '../engine/agent-registry.js';
+import { scanWorkspaceForBrownfield } from '../engine/repo-recon.js';
 
 export class OrchestratorService {
   readonly globalIndex: GlobalIndexStore;
@@ -144,11 +150,14 @@ export class OrchestratorService {
       }
     }
 
+    const repoRecon = scanWorkspaceForBrownfield(store.workspacePath);
     const project: ProjectConfig = {
       projectId: `proj-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       name: input.name,
       idea: input.idea,
       projectType: input.projectType,
+      projectMode: repoRecon.projectMode,
+      repoRecon,
       workflowProfile: classification.workflowProfile,
       workspacePath: store.workspacePath,
       currentPhase: initialPhase,
@@ -203,13 +212,63 @@ export class OrchestratorService {
 
   buildProjectKickoffPrompt(project: ProjectConfig): string {
     const profileInfo = WORKFLOW_PROFILES[project.workflowProfile ?? 'standard'];
+    const brownfieldLine =
+      project.projectMode === 'brownfield'
+        ? `Mode: Brownfield existing repo (${project.repoRecon?.detectedStacks.join(', ') || 'existing files detected'}). Run **Phase 0: Repo Recon** first (map folder conventions, auth/DB patterns & blast radius into \`docs/00-repo-recon.md\` and call \`crew_record_repo_recon\`) before planning/coding.`
+        : null;
     return [
       `Start a new Helion Crew project "${project.name}" (${project.projectType}, ${profileInfo.shortBadge} tier).`,
       `Workspace: ${project.workspacePath}`,
       `Goal: ${project.idea}`,
+      ...(brownfieldLine ? [brownfieldLine] : []),
       '',
       `Load the \`atlas-orchestrator\` skill, open the already-initialized Helion Crew workspace at "${project.workspacePath}" (call \`crew_get_resume_state\` and \`crew_open_dashboard\`), select the leanest needed specialists via \`crew_select_team\`, and begin Phase ${project.currentPhase} following our Adaptive Workflow Tiers, Strict Test-First TDD, and Adversarial Review gates.`,
     ].join('\n');
+  }
+
+  recordRepoRecon(input: {
+    workspacePath?: string;
+    reconDocPath?: string;
+    conventionsNotes: string;
+    blastRadiusNotes: string;
+    recordedBy?: string;
+  }): ProjectConfig {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const baseRecon = project.repoRecon ?? scanWorkspaceForBrownfield(store.workspacePath);
+    const reconDocPath = input.reconDocPath?.trim() || 'docs/00-repo-recon.md';
+    const recordedBy = resolveAgentId(input.recordedBy ?? 'crew-architect');
+    project.projectMode = baseRecon.projectMode;
+    project.repoRecon = {
+      ...baseRecon,
+      reconDocPath,
+      reconCompleted: true,
+      conventionsNotes: input.conventionsNotes.trim(),
+      blastRadiusNotes: input.blastRadiusNotes.trim(),
+      scannedAt: new Date().toISOString(),
+    };
+
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendDecision(
+      `Phase 0 Repo Recon Completed (${reconDocPath})`,
+      recordedBy,
+      input.conventionsNotes.trim(),
+      `Blast radius: ${input.blastRadiusNotes.trim()}`,
+    );
+    store.appendAudit({
+      category: 'lifecycle',
+      agentId: recordedBy,
+      summary: `Completed Phase 0 Repo Recon (${reconDocPath}) for ${project.projectMode} workspace`,
+      details: {
+        projectMode: project.projectMode,
+        reconDocPath,
+        detectedStacks: project.repoRecon.detectedStacks,
+      },
+    });
+    return project;
   }
 
   linkProjectConversation(workspacePath: string, conversationId: string): boolean {
@@ -459,10 +518,37 @@ export class OrchestratorService {
     phase: number;
     skipPhases?: number[];
     bypassReviewGate?: boolean;
+    bypassPlanGate?: boolean;
   }): ProjectConfig {
     const store = this.getStore(input.workspacePath);
     const project = store.getProject();
     if (!project) throw new Error('Project not initialized in workspace.');
+
+    // Batch 2 #6: Single Pre-Code Product Alignment Sign-Off Gate on standard/enterprise tiers
+    const prefs = this.preferences.load();
+    const isPlannedTier =
+      project.workflowProfile === 'standard' || project.workflowProfile === 'enterprise';
+    if (
+      prefs.confirmPlanSignoff &&
+      isPlannedTier &&
+      !input.bypassPlanGate &&
+      project.currentPhase < 6 &&
+      input.phase >= 6
+    ) {
+      const approvalEngine = new ApprovalEngine(store);
+      const hasPlanApproval =
+        approvalEngine.hasApprovedGate('plan_signoff') ||
+        (approvalEngine.hasApprovedGate('final_requirements') &&
+          approvalEngine.hasApprovedGate('architecture'));
+      const hasPendingOrRejectedPlan = store
+        .getApprovals()
+        .some((a) => a.gateType === 'plan_signoff' && a.status !== 'approved');
+      if (!hasPlanApproval && (project.currentPhase >= 2 || hasPendingOrRejectedPlan)) {
+        throw new Error(
+          `Cannot advance to Phase ${input.phase} (Implementation) on "${project.workflowProfile}" workflow without user product alignment sign-off (plan_signoff). Call crew_request_approval(gateType="plan_signoff", ...) summarizing Spec, Architecture, and UI flows and obtain explicit approval via crew_resolve_approval first (or disable confirmPlanSignoff / switch to autonomous profile).`,
+        );
+      }
+    }
 
     const skipped = new Set(input.skipPhases ?? []);
     const activeAgentsCount = Object.values(project.agents).filter((a) => a.active).length;
@@ -1010,6 +1096,122 @@ export class OrchestratorService {
     return { ccr, task };
   }
 
+  recordTestSpecAudit(input: {
+    workspacePath?: string;
+    phase?: number;
+    taskId?: string;
+    testFiles: string[];
+    auditedBy: string;
+    verdict: TestSpecAuditVerdict;
+    acceptanceCriteriaCovered: boolean;
+    mockAbuseDetected: boolean;
+    brittleInternalAssertions: boolean;
+    findings?: string[];
+    summary: string;
+  }): { audit: TestSpecAuditRecord; task: CrewTask | null } {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const auditor = resolveAgentId(input.auditedBy);
+    if (auditor !== 'crew-architect' && auditor !== 'crew-security') {
+      throw new Error(
+        `Unauthorized test spec auditor "${input.auditedBy}": only crew-architect or crew-security may audit Phase 6A tests.`,
+      );
+    }
+
+    if (input.verdict === 'PASS') {
+      if (!input.acceptanceCriteriaCovered) {
+        throw new Error(
+          'Cannot record Test Spec Audit PASS when acceptanceCriteriaCovered=false.',
+        );
+      }
+      if (input.mockAbuseDetected) {
+        throw new Error(
+          'Cannot record Test Spec Audit PASS when mockAbuseDetected=true — reject and have crew-tester test real behavior.',
+        );
+      }
+      if (input.brittleInternalAssertions) {
+        throw new Error(
+          'Cannot record Test Spec Audit PASS when brittleInternalAssertions=true — reject and assert public contracts instead.',
+        );
+      }
+    }
+
+    const phase = input.phase ?? project.currentPhase;
+    const now = new Date().toISOString();
+    const tasks = store.getTasks();
+    let updatedTask: CrewTask | null = null;
+    if (input.taskId) {
+      const target = tasks.find((t) => t.id === input.taskId);
+      if (!target) throw new Error(`Task not found: ${input.taskId}`);
+      updatedTask = target;
+      if (input.verdict === 'REJECT') {
+        target.status = 'in_progress';
+        target.progressPercent = Math.min(target.progressPercent, 75);
+        target.lastError = `Test Spec Audit REJECT by ${auditor}: ${input.summary}`;
+        target.updatedAt = now;
+        store.saveTasks(tasks);
+      }
+    }
+
+    const audit: TestSpecAuditRecord = {
+      id: `taud-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      phase,
+      taskId: updatedTask?.id ?? input.taskId ?? null,
+      testFiles: input.testFiles.map((f) => normalizeOwnedFilePath(f, store.workspacePath)).filter(Boolean),
+      auditedBy: auditor,
+      verdict: input.verdict,
+      acceptanceCriteriaCovered: input.acceptanceCriteriaCovered,
+      mockAbuseDetected: input.mockAbuseDetected,
+      brittleInternalAssertions: input.brittleInternalAssertions,
+      findings: (input.findings ?? []).slice(0, 10),
+      summary: input.summary.trim(),
+      updatedAt: now,
+    };
+
+    const audits = store.getTestAudits();
+    audits.push(audit);
+    store.saveTestAudits(audits);
+
+    const bus = new MessageBus(store);
+    if (input.verdict === 'REJECT') {
+      bus.post({
+        fromAgent: auditor,
+        toAgent: 'crew-tester',
+        taskId: audit.taskId,
+        subject: `Test Spec Audit REJECT (${audit.id})`,
+        body: `Summary: ${audit.summary}\nFindings: ${audit.findings.join('; ') || 'Fix mock abuse / brittle assertions / missing acceptance criteria.'}`,
+        kind: 'review',
+      });
+    } else {
+      bus.post({
+        fromAgent: auditor,
+        toAgent: 'crew-atlas',
+        taskId: audit.taskId,
+        subject: `Test Spec Audit PASS (${audit.id})`,
+        body: `Phase 6A test suite verified (${audit.testFiles.join(', ') || 'suite'}). Ready for Phase 6B implementation.`,
+        kind: 'resolution',
+      });
+    }
+
+    store.appendAudit({
+      category: input.verdict === 'REJECT' ? 'error' : 'lifecycle',
+      agentId: auditor,
+      summary: `Phase ${phase} Test Spec Audit [${input.verdict}] (${audit.id}): ${audit.summary.slice(0, 140)}`,
+      details: {
+        auditId: audit.id,
+        taskId: audit.taskId,
+        testFiles: audit.testFiles,
+        acceptanceCriteriaCovered: audit.acceptanceCriteriaCovered,
+        mockAbuseDetected: audit.mockAbuseDetected,
+        brittleInternalAssertions: audit.brittleInternalAssertions,
+      },
+    });
+
+    return { audit, task: updatedTask };
+  }
+
   createTask(input: {
     workspacePath?: string;
     phase: number;
@@ -1407,9 +1609,32 @@ export class OrchestratorService {
     body: string;
     kind: AgentMessage['kind'];
     taskId?: string | null;
-  }): AgentMessage {
+    structuredHandoff?: StructuredHandoff;
+  }): { message: AgentMessage; handoffWarning: string | null } {
     const store = this.getStore(input.workspacePath);
-    return new MessageBus(store).post(input);
+    let finalBody = input.body;
+    if (input.structuredHandoff) {
+      const checklist = formatStructuredHandoff(input.structuredHandoff);
+      finalBody = input.body.trim().length > 0 ? `${input.body.trim()}\n\n${checklist}` : checklist;
+    }
+
+    let handoffWarning: string | null = null;
+    if (input.kind === 'handoff') {
+      const check = validateStructuredHandoffText(finalBody);
+      if (!check.isStructured) {
+        handoffWarning = `Unstructured handoff message is missing checklist section(s): ${check.missingSections.join(', ')}. Include structured Invariants, Locked Paths, and Edge Cases to prevent multi-hop detail loss.`;
+      }
+    }
+
+    const message = new MessageBus(store).post({
+      fromAgent: input.fromAgent,
+      toAgent: input.toAgent,
+      subject: input.subject,
+      body: finalBody,
+      kind: input.kind,
+      taskId: input.taskId,
+    });
+    return { message, handoffWarning };
   }
 
   readInbox(workspacePath: string | undefined, agentId: string, markRead = true): AgentMessage[] {
@@ -1660,6 +1885,7 @@ export class OrchestratorService {
     profile?: PermissionProfile;
     confirmFileOverwrites?: boolean;
     confirmPhaseCheckpoints?: boolean;
+    confirmPlanSignoff?: boolean;
     confirmRiskyDependencies?: boolean;
     confirmImportedSkillScripts?: boolean;
     confirmDestructiveGit?: boolean;
@@ -2115,6 +2341,7 @@ export class OrchestratorService {
         tasks: [],
         approvals: [],
         contractChanges: [],
+        testAudits: [],
         messages: [],
         auditLog: [],
         checkpoints: [],
@@ -2196,6 +2423,7 @@ export class OrchestratorService {
       tasks,
       approvals: store.getApprovals(),
       contractChanges: store.getContractChanges(),
+      testAudits: store.getTestAudits(),
       messages,
       auditLog,
       checkpoints: store.getCheckpoints(),

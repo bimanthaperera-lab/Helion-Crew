@@ -7,8 +7,10 @@ import {
   detectTestWeakeningPatterns,
   findFileLockOwner,
   findOwnedFileConflicts,
+  formatStructuredHandoff,
   isSensitiveFilePath,
   normalizeOwnedFilePath,
+  validateStructuredHandoffText,
 } from '../index.js';
 
 describe('safety regression tests (H7, H9)', () => {
@@ -226,5 +228,30 @@ describe('safety regression tests (H7, H9)', () => {
       ),
       null,
     );
+  });
+
+  it('formats and validates structured invariant handoffs to prevent multi-hop detail loss (Batch 2 #7)', () => {
+    const formatted = formatStructuredHandoff({
+      invariants: ['JWT expires in 15m', 'All money values stored as integer cents'],
+      lockedPaths: ['src/api/billing.ts#L1-L40', 'docs/03-architecture.md#L50-L90'],
+      edgeCases: ['Duplicate webhook delivery', 'Null tenantId header'],
+      openRisks: ['Stripe rate limit retry jitter'],
+      nextAction: 'Implement billing controller against True Red tests',
+    });
+    assert.match(formatted, /\*\*Invariants\*\*/);
+    assert.match(formatted, /\*\*Locked Paths\*\*/);
+    assert.match(formatted, /\*\*Edge Cases\*\*/);
+    assert.match(formatted, /\*\*Open Risks\*\*/);
+    assert.match(formatted, /\*\*Next Action\*\*/);
+
+    const valid = validateStructuredHandoffText(formatted);
+    assert.equal(valid.isStructured, true);
+    assert.deepEqual(valid.missingSections, []);
+
+    const narrative = validateStructuredHandoffText(
+      'I finished the architecture doc and handed everything over to the API engineer.',
+    );
+    assert.equal(narrative.isStructured, false);
+    assert.deepEqual(narrative.missingSections, ['Invariants', 'Locked Paths', 'Edge Cases']);
   });
 });

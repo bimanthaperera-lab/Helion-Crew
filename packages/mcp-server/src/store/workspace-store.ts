@@ -12,6 +12,7 @@ import {
   type ContractChangeRequest,
   type CrewTask,
   type ProjectConfig,
+  type TestSpecAuditRecord,
 } from '@ai-dev-crew/shared';
 
 export const CREW_DIR_NAME = '.ai-dev-crew';
@@ -146,6 +147,15 @@ export class WorkspaceStore {
   saveContractChanges(changes: ContractChangeRequest[]): void {
     this.ensureDirs();
     atomicWriteJson(this.p('contract-changes.json'), changes);
+  }
+
+  getTestAudits(): TestSpecAuditRecord[] {
+    return readJsonSafe<TestSpecAuditRecord[]>(this.p('test-audits.json'), []);
+  }
+
+  saveTestAudits(audits: TestSpecAuditRecord[]): void {
+    this.ensureDirs();
+    atomicWriteJson(this.p('test-audits.json'), audits);
   }
 
   getMessages(limit = 300): AgentMessage[] {
