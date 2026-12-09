@@ -17,42 +17,204 @@ import {
 
 export const CREW_DIR_NAME = '.ai-dev-crew';
 
+const LOCK_STALE_MS = 10_000;
+const LOCK_TIMEOUT_MS = 12_000;
+const RENAME_RETRY_BACKOFF_MS = [10, 20, 40, 80, 120, 200] as const;
+const TRANSIENT_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+const ACTIVE_PROCESS_LOCKS = new Set<string>();
+
+function sleepSync(ms: number): void {
+  if (ms <= 0) return;
+  try {
+    Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      // synchronous fallback when Atomics.wait is unavailable
+    }
+  }
+}
+
+function normalizeLockKey(lockPath: string): string {
+  const resolved = path.resolve(lockPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export function withFileLock<T>(targetPath: string, fn: () => T): T {
+  const lockPath = `${path.resolve(targetPath)}.lock`;
+  const lockKey = normalizeLockKey(lockPath);
+
+  // Reentrant within the same single-threaded Node.js process call stack
+  if (ACTIVE_PROCESS_LOCKS.has(lockKey)) {
+    return fn();
+  }
+
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  let attempt = 0;
+
+  while (true) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx');
+      try {
+        fs.writeSync(fd, `${process.pid}:${Date.now()}\n`);
+      } finally {
+        fs.closeSync(fd);
+      }
+      break;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== 'EEXIST' && code !== 'EPERM' && code !== 'EACCES') {
+        throw err;
+      }
+
+      // Recover stale lockfiles older than LOCK_STALE_MS (e.g. crashed process)
+      let unlinkedStale = false;
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+          try {
+            fs.unlinkSync(lockPath);
+            unlinkedStale = true;
+          } catch {
+            // Another process may have already unlinked it
+          }
+        }
+      } catch (statErr) {
+        const statCode = (statErr as NodeJS.ErrnoException | undefined)?.code;
+        // If openSync failed with EPERM/EACCES and no lockfile exists, this is a real
+        // directory permission error (e.g. read-only directory), NOT a stale lockfile.
+        if (code !== 'EEXIST' && statCode === 'ENOENT') {
+          throw err;
+        }
+        // Lockfile disappeared between openSync and statSync — retry cleanly within deadline
+        if (statCode === 'ENOENT') {
+          unlinkedStale = true;
+        }
+      }
+
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out acquiring file lock for ${targetPath} after ${LOCK_TIMEOUT_MS}ms`);
+      }
+
+      if (unlinkedStale) {
+        attempt += 1;
+        continue;
+      }
+
+      attempt += 1;
+      const delayMs = Math.min(100, 5 + attempt * 5);
+      sleepSync(delayMs);
+    }
+  }
+
+  ACTIVE_PROCESS_LOCKS.add(lockKey);
+  try {
+    return fn();
+  } finally {
+    ACTIVE_PROCESS_LOCKS.delete(lockKey);
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+      // Ignore if already removed
+    }
+  }
+}
+
 export function getCrewDir(workspacePath: string): string {
   return path.join(workspacePath, CREW_DIR_NAME);
 }
 
-export function atomicWriteJson(filePath: string, data: unknown): void {
+export function atomicWriteText(filePath: string, content: string): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  let renamed = false;
+
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        fs.renameSync(tmpPath, filePath);
+        renamed = true;
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | undefined)?.code;
+        if (!code || !TRANSIENT_RENAME_CODES.has(code) || attempt >= RENAME_RETRY_BACKOFF_MS.length) {
+          throw err;
+        }
+        sleepSync(RENAME_RETRY_BACKOFF_MS[attempt]);
+      }
+    }
+  } finally {
+    if (!renamed) {
+      try {
+        if (fs.existsSync(tmpPath)) {
+          fs.unlinkSync(tmpPath);
+        }
+      } catch {
+        // Best-effort temp file cleanup
+      }
+    }
+  }
+}
+
+export function atomicWriteJson(filePath: string, data: unknown): void {
+  atomicWriteText(filePath, JSON.stringify(data, null, 2) + '\n');
 }
 
 export function readJsonSafe<T>(filePath: string, fallback: T): T {
   try {
     if (!fs.existsSync(filePath)) return fallback;
     const raw = fs.readFileSync(filePath, 'utf8');
-    return JSON.parse(raw) as T;
+    const parsed: unknown = JSON.parse(raw);
+
+    if (Array.isArray(fallback)) {
+      return (Array.isArray(parsed) ? parsed : fallback) as T;
+    }
+    if (fallback !== null && typeof fallback === 'object') {
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return fallback;
+      }
+      return parsed as T;
+    }
+    if (fallback === null) {
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return fallback;
+      }
+      return parsed as T;
+    }
+    if (typeof parsed !== typeof fallback) {
+      return fallback;
+    }
+    return parsed as T;
   } catch {
     return fallback;
   }
 }
 
 export function appendJsonl(filePath: string, entry: unknown): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(filePath, JSON.stringify(entry) + '\n', 'utf8');
+  withFileLock(filePath, () => {
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(filePath, JSON.stringify(entry) + '\n', 'utf8');
+  });
 }
 
-export function readJsonl<T>(filePath: string, limit = 500): T[] {
+export function readJsonl<T>(filePath: string, limit?: number): T[] {
   try {
     if (!fs.existsSync(filePath)) return [];
     const lines = fs
       .readFileSync(filePath, 'utf8')
       .split(/\r?\n/)
       .filter((l) => l.trim().length > 0);
-    const sliced = limit > 0 ? lines.slice(-limit) : lines;
+    const sliced =
+      limit !== undefined && Number.isFinite(limit) && limit > 0
+        ? lines.slice(-Math.floor(limit))
+        : lines;
     const result: T[] = [];
     for (const line of sliced) {
       try {
@@ -117,9 +279,12 @@ export class WorkspaceStore {
   }
 
   saveProject(project: ProjectConfig): void {
-    this.ensureDirs();
-    project.updatedAt = new Date().toISOString();
-    atomicWriteJson(this.p('project.json'), project);
+    const filePath = this.p('project.json');
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      project.updatedAt = new Date().toISOString();
+      atomicWriteJson(filePath, project);
+    });
   }
 
   getTasks(): CrewTask[] {
@@ -127,8 +292,11 @@ export class WorkspaceStore {
   }
 
   saveTasks(tasks: CrewTask[]): void {
-    this.ensureDirs();
-    atomicWriteJson(this.p('tasks.json'), tasks);
+    const filePath = this.p('tasks.json');
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, tasks);
+    });
   }
 
   getApprovals(): ApprovalRequest[] {
@@ -136,8 +304,11 @@ export class WorkspaceStore {
   }
 
   saveApprovals(approvals: ApprovalRequest[]): void {
-    this.ensureDirs();
-    atomicWriteJson(this.p('approvals.json'), approvals);
+    const filePath = this.p('approvals.json');
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, approvals);
+    });
   }
 
   getContractChanges(): ContractChangeRequest[] {
@@ -145,8 +316,11 @@ export class WorkspaceStore {
   }
 
   saveContractChanges(changes: ContractChangeRequest[]): void {
-    this.ensureDirs();
-    atomicWriteJson(this.p('contract-changes.json'), changes);
+    const filePath = this.p('contract-changes.json');
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, changes);
+    });
   }
 
   getTestAudits(): TestSpecAuditRecord[] {
@@ -154,12 +328,23 @@ export class WorkspaceStore {
   }
 
   saveTestAudits(audits: TestSpecAuditRecord[]): void {
-    this.ensureDirs();
-    atomicWriteJson(this.p('test-audits.json'), audits);
+    const filePath = this.p('test-audits.json');
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, audits);
+    });
   }
 
-  getMessages(limit = 300): AgentMessage[] {
+  getMessagesFilePath(): string {
+    return this.p('messages.jsonl');
+  }
+
+  getMessages(limit?: number): AgentMessage[] {
     return readJsonl<AgentMessage>(this.p('messages.jsonl'), limit);
+  }
+
+  getAllMessages(): AgentMessage[] {
+    return readJsonl<AgentMessage>(this.p('messages.jsonl'), 0);
   }
 
   appendMessage(message: AgentMessage): void {
@@ -168,12 +353,13 @@ export class WorkspaceStore {
   }
 
   saveAllMessages(messages: AgentMessage[]): void {
-    this.ensureDirs();
-    const content = messages.map((m) => JSON.stringify(m)).join('\n') + (messages.length ? '\n' : '');
     const filePath = this.p('messages.jsonl');
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, content, 'utf8');
-    fs.renameSync(tmp, filePath);
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      const content =
+        messages.map((m) => JSON.stringify(m)).join('\n') + (messages.length ? '\n' : '');
+      atomicWriteText(filePath, content);
+    });
   }
 
   getAuditLog(limit = 300): AuditEvent[] {
@@ -206,8 +392,11 @@ export class WorkspaceStore {
   }
 
   saveContextHealth(health: ContextHealth): void {
-    this.ensureDirs();
-    atomicWriteJson(this.p('context-health.json'), health);
+    const filePath = this.p('context-health.json');
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, health);
+    });
   }
 
   getDecisionsMarkdown(): string {
@@ -217,27 +406,31 @@ export class WorkspaceStore {
   }
 
   appendDecision(title: string, decidedBy: string, rationale: string, impact: string): string {
-    this.ensureDirs();
     const filePath = this.p('decisions.md');
-    const timestamp = new Date().toISOString();
-    if (!fs.existsSync(filePath)) {
-      fs.writeFileSync(filePath, '# Project Decision Log\n\n', 'utf8');
-    }
-    const entry =
-      `## ${title}\n` +
-      `- **Timestamp**: ${timestamp}\n` +
-      `- **Decided By**: ${decidedBy}\n` +
-      `- **Rationale**: ${rationale}\n` +
-      `- **Impact**: ${impact}\n\n`;
-    fs.appendFileSync(filePath, entry, 'utf8');
-    return entry;
+    return withFileLock(filePath, () => {
+      this.ensureDirs();
+      const timestamp = new Date().toISOString();
+      if (!fs.existsSync(filePath)) {
+        atomicWriteText(filePath, '# Project Decision Log\n\n');
+      }
+      const entry =
+        `## ${title}\n` +
+        `- **Timestamp**: ${timestamp}\n` +
+        `- **Decided By**: ${decidedBy}\n` +
+        `- **Rationale**: ${rationale}\n` +
+        `- **Impact**: ${impact}\n\n`;
+      fs.appendFileSync(filePath, entry, 'utf8');
+      return entry;
+    });
   }
 
   saveAgentNote(agentId: string, noteMarkdown: string): string {
     this.ensureDirs();
     const safeId = agentId.replace(/[^a-z0-9_-]/gi, '');
     const filePath = this.p('notes', `${safeId}.md`);
-    fs.writeFileSync(filePath, noteMarkdown, 'utf8');
+    withFileLock(filePath, () => {
+      atomicWriteText(filePath, noteMarkdown);
+    });
     return filePath;
   }
 
@@ -257,8 +450,6 @@ export class WorkspaceStore {
   saveCheckpoint(checkpoint: Checkpoint): string {
     this.ensureDirs();
     const filePath = this.p('checkpoints', `${checkpoint.id}.json`);
-    atomicWriteJson(filePath, checkpoint);
-    // Also write concise human-readable handoff brief for fresh-session resume
     const briefPath = this.p('handoff-brief.md');
     const brief = [
       `# AI Dev Crew — Verified Handoff Brief (${checkpoint.id})`,
@@ -287,7 +478,12 @@ export class WorkspaceStore {
       checkpoint.resumeInstructions,
       '',
     ].join('\n');
-    fs.writeFileSync(briefPath, brief, 'utf8');
+    withFileLock(filePath, () => {
+      atomicWriteJson(filePath, checkpoint);
+    });
+    withFileLock(briefPath, () => {
+      atomicWriteText(briefPath, brief);
+    });
     return filePath;
   }
 

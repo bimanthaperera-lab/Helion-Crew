@@ -46,6 +46,9 @@ export const AgentDetailDrawer: React.FC<Props> = ({
   onClose,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const drawerPanelRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
   const [editing, setEditing] = useState(false);
   const [nameInput, setNameInput] = useState(agentDef.name);
   const [roleInput, setRoleInput] = useState(agentDef.role);
@@ -56,6 +59,69 @@ export const AgentDetailDrawer: React.FC<Props> = ({
   const [msgsPage, setMsgsPage] = useState(1);
   const [eventsPage, setEventsPage] = useState(1);
   const [expandedMsgIds, setExpandedMsgIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    // Move focus into the dialog on open
+    (closeButtonRef.current ?? drawerPanelRef.current)?.focus();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        const panel = drawerPanelRef.current;
+        if (!panel) return;
+        const focusables = Array.from(
+          panel.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => {
+          const style = window.getComputedStyle(el);
+          return style.display !== 'none' && style.visibility !== 'hidden';
+        });
+
+        if (focusables.length === 0) {
+          e.preventDefault();
+          panel.focus();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+
+        if (e.shiftKey) {
+          if (active === first || active === panel || !panel.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (active === last || !panel.contains(active)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setNameInput(agentDef.name);
@@ -120,10 +186,29 @@ export const AgentDetailDrawer: React.FC<Props> = ({
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
-      <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 16 }}>
+      <div
+        ref={drawerPanelRef}
+        className="drawer-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="agent-detail-drawer-title"
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            flexWrap: 'wrap',
+            gap: 8,
+          }}
+        >
+          <div style={{ minWidth: 0, flex: '1 1 180px' }}>
+            <h2
+              id="agent-detail-drawer-title"
+              style={{ margin: 0, fontSize: 16, overflowWrap: 'anywhere' }}
+            >
               {agentDef.name} — {agentDef.role}
             </h2>
             <div className="brand-sub">
@@ -136,11 +221,13 @@ export const AgentDetailDrawer: React.FC<Props> = ({
               )}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            <button onClick={() => setEditing((v) => !v)}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+            <button type="button" onClick={() => setEditing((v) => !v)}>
               {editing ? 'Cancel' : 'Rename / Edit'}
             </button>
-            <button onClick={onClose}>Close</button>
+            <button ref={closeButtonRef} type="button" onClick={onClose}>
+              Close
+            </button>
           </div>
         </div>
 
@@ -206,11 +293,20 @@ export const AgentDetailDrawer: React.FC<Props> = ({
                 onChange={(e) => setInstructionsInput(e.target.value)}
               />
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
                 <span className="brand-sub">
                   ID stays <code>{agentDef.id}</code> so tasks &amp; skills stay linked.
                 </span>
                 <button
+                  type="button"
                   className="btn-primary"
                   disabled={busy || !nameInput.trim() || !roleInput.trim()}
                   onClick={() => {
@@ -334,6 +430,7 @@ export const AgentDetailDrawer: React.FC<Props> = ({
           {agentDef.isCustom && onDelete && (
             <div style={{ marginTop: 10 }}>
               <button
+                type="button"
                 className="btn-reject"
                 disabled={busy}
                 onClick={() => {

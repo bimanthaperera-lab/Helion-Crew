@@ -369,39 +369,67 @@ export function getFastTrackPhasePlan(params: {
 } {
   const fullReviewerPhases = [3, 4, 5, 6, 7, 8];
   const codeOnlyReviewerPhases = [6, 7];
+  const isMaxQuality = params.config.mode === 'max_quality';
+  const mergeLightweight = params.config.mergeLightweightPhases && !isMaxQuality;
 
   if (params.workflowProfile === 'micro') {
     const info = WORKFLOW_PROFILES.micro;
+    const reviewerPhases = isMaxQuality
+      ? fullReviewerPhases.filter((p) => info.activePhases.includes(p as PhaseNumber))
+      : [...info.defaultReviewerPhases];
     return {
       workflowProfile: 'micro',
       activePhases: [...info.activePhases],
       skippedPhases: [...info.skippedPhases],
-      mergePhase1And2: true,
-      mergePhase8And9: true,
-      reviewerPhases: [...info.defaultReviewerPhases],
-      summary:
-        'Express workflow (micro — 2 stages: P6 Build -> P7 Verify/Review); skips P1–P5 & P8–P9 (~75–85% token savings).',
+      mergePhase1And2: mergeLightweight,
+      mergePhase8And9: mergeLightweight,
+      reviewerPhases,
+      summary: isMaxQuality
+        ? `Express workflow (micro — 2 stages: P6 Build -> P7 Verify/Review); Max Quality widens crew-security review to Phases ${reviewerPhases.join(', ')}.`
+        : 'Express workflow (micro — 2 stages: P6 Build -> P7 Verify/Review); skips P1–P5 & P8–P9 (~75–85% token savings).',
     };
   }
 
   if (params.workflowProfile === 'small') {
     const info = WORKFLOW_PROFILES.small;
+    const reviewerPhases = isMaxQuality
+      ? fullReviewerPhases.filter((p) => info.activePhases.includes(p as PhaseNumber))
+      : [...info.defaultReviewerPhases];
     return {
       workflowProfile: 'small',
       activePhases: [...info.activePhases],
       skippedPhases: [...info.skippedPhases],
-      mergePhase1And2: true,
-      mergePhase8And9: true,
-      reviewerPhases: [...info.defaultReviewerPhases],
-      summary:
-        'Lean workflow (small — 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); skips P1, P3–P5 & P8–P9 (~55–70% token savings).',
+      mergePhase1And2: mergeLightweight,
+      mergePhase8And9: mergeLightweight,
+      reviewerPhases,
+      summary: isMaxQuality
+        ? `Lean workflow (small — 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); Max Quality widens crew-security review to Phases ${reviewerPhases.join(', ')}.`
+        : 'Lean workflow (small — 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); skips P1, P3–P5 & P8–P9 (~55–70% token savings).',
+    };
+  }
+
+  if (params.workflowProfile === 'standard') {
+    const info = WORKFLOW_PROFILES.standard;
+    const reviewerPhases = isMaxQuality
+      ? fullReviewerPhases.filter((p) => info.activePhases.includes(p as PhaseNumber))
+      : codeOnlyReviewerPhases;
+    return {
+      workflowProfile: 'standard',
+      activePhases: [...info.activePhases],
+      skippedPhases: [...info.skippedPhases],
+      mergePhase1And2: mergeLightweight,
+      mergePhase8And9: mergeLightweight,
+      reviewerPhases,
+      summary: isMaxQuality
+        ? `Standard workflow (6 stages, P5 folded into P3); Max Quality widens crew-security adversarial review across active Phases ${reviewerPhases.join(', ')}.`
+        : 'Standard workflow (6 stages: P1+2 merged -> P3 Arch+DAG -> optional P4 UI -> P6 Build -> P7 QA/Security -> P8+9 merged); crew-security gates P6–P7.',
     };
   }
 
   if (
     params.workflowProfile === 'enterprise' ||
     !params.config.mergeLightweightPhases ||
-    params.config.mode === 'max_quality'
+    isMaxQuality
   ) {
     const info = WORKFLOW_PROFILES.enterprise;
     return {
@@ -413,20 +441,6 @@ export function getFastTrackPhasePlan(params: {
       reviewerPhases: fullReviewerPhases,
       summary:
         'Full 9-phase separation active (no phase merging); crew-security adversarial review runs across Phases 3–8.',
-    };
-  }
-
-  if (params.workflowProfile === 'standard') {
-    const info = WORKFLOW_PROFILES.standard;
-    return {
-      workflowProfile: 'standard',
-      activePhases: [...info.activePhases],
-      skippedPhases: [...info.skippedPhases],
-      mergePhase1And2: true,
-      mergePhase8And9: true,
-      reviewerPhases: codeOnlyReviewerPhases,
-      summary:
-        'Standard workflow (6 stages: P1+2 merged -> P3 Arch+DAG -> optional P4 UI -> P6 Build -> P7 QA/Security -> P8+9 merged); crew-security gates P6–P7.',
     };
   }
 
@@ -719,6 +733,26 @@ const COMPLEXITY_WORK_WEIGHT: Record<TaskComplexity, number> = {
   critical: 2.1,
 };
 
+function modelKeyFromRuntimeTier(tier?: RuntimeModelTier): AntigravityModelKey | null {
+  if (!tier) return null;
+  switch (tier) {
+    case 'flash_lite':
+      return 'hydrogen_lite';
+    case 'flash':
+      return 'hydrogen';
+    case 'pro':
+      return 'neon_carbon';
+    case 'inherit':
+      return 'user_selected';
+  }
+}
+
+function isCompactionResetAuditEvent(event: AuditEvent): boolean {
+  if (event.category !== 'context') return false;
+  if (event.details && event.details.compactionReset === true) return true;
+  return /^Compacted\b/i.test(event.summary);
+}
+
 export function computeAgentTokenMetrics(params: {
   agentId: string;
   agentState?: AgentState;
@@ -732,27 +766,49 @@ export function computeAgentTokenMetrics(params: {
   brainDir?: string;
 }): AgentTokenMetrics {
   const sortedTasks = [...params.agentTasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const activeTask =
+  const openTask =
     sortedTasks.find((t) => t.status === 'in_progress' || t.status === 'in_review') ??
-    sortedTasks[0];
+    sortedTasks.find((t) => t.status === 'pending');
 
   const isFrontierCore =
     params.agentId === 'crew-atlas' ||
     params.agentId === 'crew-security' ||
     params.agentId === 'crew-architect';
 
-  const activeModelTierKey: AntigravityModelKey =
-    activeTask?.modelTierKey ??
-    params.agentState?.activeModelTierKey ??
-    (params.tokenConfig.modelRouting === 'user_selected' ||
-    params.tokenConfig.mode === 'max_quality' ||
-    isFrontierCore
-      ? 'user_selected'
-      : 'hydrogen');
+  let activeModelTierKey: AntigravityModelKey;
+  if (
+    params.tokenConfig.modelRouting === 'user_selected' ||
+    params.tokenConfig.mode === 'max_quality'
+  ) {
+    activeModelTierKey = 'user_selected';
+  } else if (openTask) {
+    activeModelTierKey =
+      openTask.modelTierKey ??
+      modelKeyFromRuntimeTier(openTask.recommendedModel) ??
+      (isFrontierCore ? 'user_selected' : 'hydrogen');
+  } else if (isFrontierCore) {
+    activeModelTierKey = 'user_selected';
+  } else if (sortedTasks[0]) {
+    const latest = sortedTasks[0];
+    if (latest.complexity) {
+      activeModelTierKey = recommendModelForTask({
+        complexity: latest.complexity,
+        assignedAgent: params.agentId,
+        phase: latest.phase,
+        config: params.tokenConfig,
+      }).modelTierKey;
+    } else {
+      activeModelTierKey =
+        latest.modelTierKey ?? modelKeyFromRuntimeTier(latest.recommendedModel) ?? 'hydrogen';
+    }
+  } else {
+    activeModelTierKey = 'hydrogen';
+  }
 
+  // Always derive contextWindowTokens dynamically from the active model tier so
+  // switching model tiers/preferences immediately updates the window size.
   const contextWindowTokens =
-    params.agentState?.contextWindowTokens ??
-    ANTIGRAVITY_MODEL_TIERS[activeModelTierKey].defaultContextWindowTokens;
+    ANTIGRAVITY_MODEL_TIERS[activeModelTierKey]?.defaultContextWindowTokens ?? 1_000_000;
 
   // Priority 1: Live Antigravity transcript reading via conversationId (real JSONL file bytes / 4)
   const convIdCandidate =
@@ -797,7 +853,20 @@ export function computeAgentTokenMetrics(params: {
     };
   }
 
-  if (params.agentId === 'crew-atlas' && (params.contextHealth?.transcriptBytes ?? 0) > 0) {
+  const atlasHealthMatchesConv =
+    !params.agentState?.lastConversationId ||
+    !params.contextHealth?.conversationId ||
+    params.agentState.lastConversationId === params.contextHealth.conversationId;
+  const chFreshForTranscript =
+    !params.agentState?.compactedAt ||
+    (params.contextHealth?.updatedAt ?? '') > params.agentState.compactedAt;
+
+  if (
+    params.agentId === 'crew-atlas' &&
+    atlasHealthMatchesConv &&
+    chFreshForTranscript &&
+    (params.contextHealth?.transcriptBytes ?? 0) > 0
+  ) {
     const bytes = params.contextHealth?.transcriptBytes ?? 0;
     const estimatedTokensUsed = Math.round(bytes / 4);
     const estimatedContextPercent =
@@ -822,9 +891,11 @@ export function computeAgentTokenMetrics(params: {
   const effectiveMessages = compactedAtIso
     ? params.agentMessages.filter((m) => m.createdAt > compactedAtIso)
     : params.agentMessages;
-  const effectiveAudits = compactedAtIso
-    ? params.agentAuditEvents.filter((e) => e.timestamp > compactedAtIso)
-    : params.agentAuditEvents;
+  const effectiveAudits = (
+    compactedAtIso
+      ? params.agentAuditEvents.filter((e) => e.timestamp > compactedAtIso)
+      : params.agentAuditEvents
+  ).filter((e) => !isCompactionResetAuditEvent(e));
 
   const reportedTokens = params.agentState?.estimatedTokensUsed ?? 0;
 

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { AgentMessage } from '@ai-dev-crew/shared';
-import type { WorkspaceStore } from '../store/workspace-store.js';
+import { withFileLock, type WorkspaceStore } from '../store/workspace-store.js';
 
 export interface PostMessageInput {
   fromAgent: string;
@@ -24,6 +24,7 @@ export class MessageBus {
       body: input.body,
       kind: input.kind,
       read: false,
+      readBy: [],
       createdAt: new Date().toISOString(),
     };
     this.store.appendMessage(msg);
@@ -37,14 +38,58 @@ export class MessageBus {
   }
 
   readInbox(agentId: string, markRead = true): AgentMessage[] {
-    const all = this.store.getMessages(500);
-    const matching = all.filter((m) => m.toAgent === agentId || m.toAgent === 'all');
-    if (markRead && matching.some((m) => !m.read)) {
-      const updated = all.map((m) =>
-        m.toAgent === agentId || m.toAgent === 'all' ? { ...m, read: true } : m,
-      );
-      this.store.saveAllMessages(updated);
-    }
-    return matching;
+    return withFileLock(this.store.getMessagesFilePath(), () => {
+      const all = this.store.getAllMessages();
+      const matching: AgentMessage[] = [];
+      let changed = false;
+
+      const updated = all.map((m) => {
+        const isDirect = m.toAgent === agentId;
+        const isBroadcast = m.toAgent === 'all';
+        if (!isDirect && !isBroadcast) {
+          return m;
+        }
+
+        const existingReadBy = Array.isArray(m.readBy) ? m.readBy : [];
+        const alreadyReadByAgent = isBroadcast
+          ? existingReadBy.includes(agentId)
+          : m.read || existingReadBy.includes(agentId);
+
+        matching.push({
+          ...m,
+          read: alreadyReadByAgent,
+          readBy: [...existingReadBy],
+        });
+
+        if (!markRead) {
+          return m;
+        }
+
+        const nextReadBy = existingReadBy.includes(agentId)
+          ? existingReadBy
+          : [...existingReadBy, agentId];
+
+        if (isDirect) {
+          if (!m.read || nextReadBy !== existingReadBy) {
+            changed = true;
+            return { ...m, read: true, readBy: nextReadBy };
+          }
+          return m;
+        }
+
+        // Broadcast ('all'): never flip global `read` to true; record per-recipient read in `readBy`
+        if (nextReadBy !== existingReadBy || m.read) {
+          changed = true;
+          return { ...m, read: false, readBy: nextReadBy };
+        }
+        return m;
+      });
+
+      if (markRead && changed) {
+        this.store.saveAllMessages(updated);
+      }
+
+      return matching;
+    });
   }
 }

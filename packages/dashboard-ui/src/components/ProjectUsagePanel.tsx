@@ -179,13 +179,24 @@ export const ProjectUsagePanel: React.FC<ProjectUsagePanelProps> = ({
           </span>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: 8,
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            flex: '1 1 160px',
+            minWidth: 0,
+            maxWidth: '100%',
+          }}
+        >
           <input
             type="text"
+            aria-label="Filter agent or role"
             placeholder="Filter agent or role..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            style={{ minWidth: 190 }}
+            style={{ minWidth: 0, width: '100%', maxWidth: 240 }}
           />
         </div>
       </div>
@@ -193,7 +204,7 @@ export const ProjectUsagePanel: React.FC<ProjectUsagePanelProps> = ({
       {/* Single Selected Project Breakdown Card */}
       <div className="card project-usage-card selected-project-card">
         <div className="project-usage-header">
-          <div>
+          <div style={{ minWidth: 0, flex: '1 1 200px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 14.5, fontWeight: 700 }}>{activeProject.projectName}</span>
               <span className="badge ok">Selected Project</span>
@@ -283,11 +294,20 @@ export const ProjectUsagePanel: React.FC<ProjectUsagePanelProps> = ({
                     return (
                       <tr
                         key={item.agentId}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Inspect ${item.agentName} (${item.agentRole}), status ${item.status}`}
                         className={`usage-row ${item.usedInProject ? '' : 'unused-row'}`}
                         onClick={() =>
                           onInspectAgentInProject(activeProject.workspacePath, item.agentId)
                         }
-                        title="Click to inspect agent details, tasks, messages, and notes"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onInspectAgentInProject(activeProject.workspacePath, item.agentId);
+                          }
+                        }}
+                        title="Click or press Enter to inspect agent details, tasks, messages, and notes"
                       >
                         <td>
                           <div style={{ fontWeight: 700 }}>{item.agentName}</div>

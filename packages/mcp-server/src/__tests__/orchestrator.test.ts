@@ -3,9 +3,24 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { CrewTask } from '@ai-dev-crew/shared';
 import { OrchestratorService } from '../tools/orchestrator-service.js';
 import { ApprovalEngine } from '../engine/approval-engine.js';
-import { WorkspaceStore } from '../store/workspace-store.js';
+import {
+  WorkspaceStore,
+  atomicWriteJson,
+  readJsonSafe,
+  withFileLock,
+} from '../store/workspace-store.js';
+import { GlobalIndexStore, normalizePathForCompare } from '../store/global-index.js';
+import { MessageBus } from '../engine/message-bus.js';
+import { QuotaGuard } from '../engine/quota-guard.js';
+import {
+  computeParallelBatches,
+  findDeadlockedTasks,
+  propagateBlockedDependencies,
+  validateTaskDependencies,
+} from '../engine/dag-scheduler.js';
 import {
   buildFolderPickerSpec,
   resolveInitialPickerDirectory,
@@ -1472,5 +1487,585 @@ describe('OrchestratorService integration', () => {
     assert.match(unstructured.handoffWarning ?? '', /Invariants/);
     assert.match(unstructured.handoffWarning ?? '', /Locked Paths/);
     assert.match(unstructured.handoffWarning ?? '', /Edge Cases/);
+  });
+
+  it('recovers stale file locks, writes JSON atomically without .tmp leaks, and validates JSON container types in readJsonSafe (H11)', () => {
+    const stateDir = path.join(workspaceDir, 'h11-state');
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    // 1. withFileLock recovers stale lockfiles (>10s old mtime) cleanly
+    const lockTarget = path.join(stateDir, 'locked-resource.json');
+    const lockPath = `${path.resolve(lockTarget)}.lock`;
+    fs.writeFileSync(lockPath, '999999:0\n', 'utf8');
+    const staleDate = new Date(Date.now() - 20_000);
+    fs.utimesSync(lockPath, staleDate, staleDate);
+
+    const lockResult = withFileLock(lockTarget, () => {
+      assert.equal(fs.existsSync(lockPath), true);
+      return 'stale-lock-recovered';
+    });
+    assert.equal(lockResult, 'stale-lock-recovered');
+    assert.equal(fs.existsSync(lockPath), false);
+
+    // 2. atomicWriteJson writes atomically without leaving .tmp artifacts behind
+    const dataPath = path.join(stateDir, 'atomic-data.json');
+    atomicWriteJson(dataPath, { version: 2, items: ['a', 'b'] });
+    assert.deepEqual(readJsonSafe<Record<string, unknown>>(dataPath, {}), {
+      version: 2,
+      items: ['a', 'b'],
+    });
+    assert.deepEqual(
+      fs.readdirSync(stateDir).filter((f) => f.endsWith('.tmp')),
+      [],
+    );
+
+    // Also cleans up .tmp when rename fails (e.g., target path is an existing directory)
+    const dirTarget = path.join(stateDir, 'existing-dir');
+    fs.mkdirSync(dirTarget, { recursive: true });
+    assert.throws(() => atomicWriteJson(dirTarget, { shouldFail: true }));
+    assert.deepEqual(
+      fs.readdirSync(stateDir).filter((f) => f.endsWith('.tmp')),
+      [],
+    );
+
+    // 3. readJsonSafe rejects wrong JSON container types and returns fallback
+    const nullFile = path.join(stateDir, 'null.json');
+    const stringFile = path.join(stateDir, 'string.json');
+    const objectFile = path.join(stateDir, 'object.json');
+    const arrayFile = path.join(stateDir, 'array.json');
+    const numberFile = path.join(stateDir, 'number.json');
+    fs.writeFileSync(nullFile, 'null\n', 'utf8');
+    fs.writeFileSync(stringFile, '"hello"\n', 'utf8');
+    fs.writeFileSync(objectFile, '{"k":1}\n', 'utf8');
+    fs.writeFileSync(arrayFile, '[1,2,3]\n', 'utf8');
+    fs.writeFileSync(numberFile, '42\n', 'utf8');
+
+    const arrFallback = ['fallback'];
+    const objFallback = { ok: true };
+
+    assert.deepEqual(readJsonSafe(nullFile, arrFallback), arrFallback);
+    assert.deepEqual(readJsonSafe(nullFile, objFallback), objFallback);
+    assert.equal(readJsonSafe<Record<string, unknown> | null>(nullFile, null), null);
+
+    assert.deepEqual(readJsonSafe(stringFile, arrFallback), arrFallback);
+    assert.deepEqual(readJsonSafe(stringFile, objFallback), objFallback);
+    assert.equal(readJsonSafe<Record<string, unknown> | null>(stringFile, null), null);
+
+    assert.deepEqual(readJsonSafe(objectFile, arrFallback), arrFallback);
+    assert.deepEqual(readJsonSafe(objectFile, objFallback), { k: 1 });
+
+    assert.deepEqual(readJsonSafe(arrayFile, objFallback), objFallback);
+    assert.equal(readJsonSafe<Record<string, unknown> | null>(arrayFile, null), null);
+    assert.deepEqual(readJsonSafe<number[]>(arrayFile, []), [1, 2, 3]);
+
+    assert.deepEqual(readJsonSafe(numberFile, objFallback), objFallback);
+    assert.deepEqual(readJsonSafe(numberFile, arrFallback), arrFallback);
+    assert.equal(readJsonSafe(numberFile, 'default-str'), 'default-str');
+  });
+
+  it('preserves >500 messages on readInbox and tracks per-agent broadcast read receipts via readBy (H12)', () => {
+    const store = new WorkspaceStore(workspaceDir);
+    const bus = new MessageBus(store);
+
+    const postedIds: string[] = [];
+    for (let i = 0; i < 509; i += 1) {
+      const m = bus.post({
+        fromAgent: 'crew-atlas',
+        toAgent: 'crew-api',
+        subject: `Task update #${i}`,
+        body: `Message body ${i}`,
+        kind: 'delegation',
+      });
+      postedIds.push(m.id);
+    }
+
+    const broadcast = bus.post({
+      fromAgent: 'crew-atlas',
+      toAgent: 'all',
+      subject: 'Phase 6 Contract Freeze',
+      body: 'All coders must follow locked exports.',
+      kind: 'handoff',
+    });
+
+    // Reading inbox for crew-api returns all 510 matching messages without truncating disk
+    const apiFirstRead = bus.readInbox('crew-api', true);
+    assert.equal(apiFirstRead.length, 510);
+
+    const persistedAfterApiRead = store.getAllMessages();
+    assert.equal(persistedAfterApiRead.length, 510);
+    assert.equal(persistedAfterApiRead[0].id, postedIds[0]);
+    assert.equal(persistedAfterApiRead[508].id, postedIds[508]);
+    assert.equal(persistedAfterApiRead[509].id, broadcast.id);
+
+    // Broadcast was unread for crew-api on first read, now recorded in readBy while global read remains false
+    const apiBroadcastFirst = apiFirstRead.find((m) => m.id === broadcast.id);
+    assert.ok(apiBroadcastFirst);
+    assert.equal(apiBroadcastFirst.read, false);
+    assert.deepEqual(apiBroadcastFirst.readBy, []);
+
+    const persistedBroadcastAfterApi = persistedAfterApiRead.find((m) => m.id === broadcast.id);
+    assert.ok(persistedBroadcastAfterApi);
+    assert.equal(persistedBroadcastAfterApi.read, false);
+    assert.deepEqual(persistedBroadcastAfterApi.readBy, ['crew-api']);
+
+    const apiSecondRead = bus.readInbox('crew-api', false);
+    const apiBroadcastSecond = apiSecondRead.find((m) => m.id === broadcast.id);
+    assert.equal(apiBroadcastSecond?.read, true);
+    assert.deepEqual(apiBroadcastSecond?.readBy, ['crew-api']);
+
+    // crew-frontend reading the broadcast MUST still see it as unread (not marked read by crew-api)
+    const feFirstRead = bus.readInbox('crew-frontend', true);
+    assert.equal(feFirstRead.length, 1);
+    assert.equal(feFirstRead[0].id, broadcast.id);
+    assert.equal(feFirstRead[0].read, false);
+    assert.deepEqual(feFirstRead[0].readBy, ['crew-api']);
+
+    const feSecondRead = bus.readInbox('crew-frontend', false);
+    assert.equal(feSecondRead[0].read, true);
+    assert.deepEqual(feSecondRead[0].readBy, ['crew-api', 'crew-frontend']);
+
+    // Unrelated third agent still sees the broadcast as unread
+    const testerRead = bus.readInbox('crew-tester', false);
+    assert.equal(testerRead.length, 1);
+    assert.equal(testerRead[0].read, false);
+
+    // Disk still preserves all 510 messages with global broadcast read=false
+    const finalPersisted = store.getAllMessages();
+    assert.equal(finalPersisted.length, 510);
+    assert.equal(finalPersisted.find((m) => m.id === broadcast.id)?.read, false);
+  });
+
+  it('deduplicates workspaces across drive casing / trailing slashes and hydrates usage & snapshots cleanly (H13)', () => {
+    // Unit assertions on normalizePathForCompare
+    assert.equal(
+      normalizePathForCompare(workspaceDir),
+      normalizePathForCompare(`${workspaceDir}${path.sep}`),
+    );
+    assert.equal(
+      normalizePathForCompare(workspaceDir),
+      normalizePathForCompare(`${workspaceDir}${path.sep}${path.sep}`),
+    );
+    if (process.platform === 'win32') {
+      assert.equal(
+        normalizePathForCompare('c:\\Users\\Helion\\Workspace\\'),
+        normalizePathForCompare('C:\\users\\helion\\workspace'),
+      );
+    }
+
+    const project = service.initProject({
+      workspacePath: workspaceDir,
+      name: 'CasingApp',
+      idea: 'Full-stack web service for path normalization test',
+      projectType: 'fullstack-web',
+    });
+    const { task } = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Implement orders API',
+      description: 'CRUD endpoints for orders',
+      assignedAgent: 'crew-api',
+    });
+    service.updateTask({
+      workspacePath: workspaceDir,
+      taskId: task.id,
+      status: 'completed',
+      resultSummary: 'Orders API implemented',
+    });
+
+    // Construct a path variant with flipped Windows drive casing (on win32) and trailing slash
+    const flippedCasePath =
+      process.platform === 'win32'
+        ? workspaceDir.replace(
+            /^([A-Za-z]):/,
+            (_, d: string) => `${d === d.toUpperCase() ? d.toLowerCase() : d.toUpperCase()}:`,
+          )
+        : workspaceDir;
+    const variantPath = `${flippedCasePath}${path.sep}`;
+
+    // GlobalIndexStore.upsertProject deduplicates entries pointing to the same workspace
+    service.globalIndex.upsertProject({
+      ...project,
+      projectId: 'proj-duplicate-variant',
+      workspacePath: variantPath,
+      updatedAt: new Date(Date.now() + 1_000).toISOString(),
+    });
+    assert.equal(service.globalIndex.listProjects().length, 1);
+
+    // Direct standalone GlobalIndexStore check as well
+    const isolatedIndexDir = path.join(tmpRoot, 'isolated-index');
+    const standaloneIndex = new GlobalIndexStore(isolatedIndexDir);
+    standaloneIndex.upsertProject({ ...project, projectId: 'p1', workspacePath: workspaceDir });
+    standaloneIndex.upsertProject({ ...project, projectId: 'p2', workspacePath: variantPath });
+    assert.equal(standaloneIndex.listProjects().length, 1);
+
+    // getProjectAgentUsage & getDashboardSnapshot hydrate cleanly via variant path casing/trailing slash
+    const usage = service.getProjectAgentUsage({ workspacePath: variantPath });
+    assert.equal(usage.length, 1);
+    assert.equal(usage[0].workspaceAvailable, true);
+    assert.equal(usage[0].totalTasks, 1);
+    const apiUsage = usage[0].agentUsage.find((a) => a.agentId === 'crew-api');
+    assert.ok(apiUsage && apiUsage.estimatedTokensUsed > 0);
+
+    const snapshot = service.getDashboardSnapshot(variantPath);
+    assert.ok(snapshot.project);
+    assert.ok((snapshot.project.agents['crew-api']?.estimatedTokensUsed ?? 0) > 0);
+    assert.equal(snapshot.project.agents['crew-api']?.contextWindowTokens, 1_000_000);
+  });
+
+  it('cleans stale .ai-dev-crew artifacts when re-initializing an existing workspace with initProject (H14)', () => {
+    const firstProj = service.initProject({
+      workspacePath: workspaceDir,
+      name: 'LegacyProject',
+      idea: 'Initial project with runtime artifacts',
+      projectType: 'fullstack-web',
+    });
+
+    service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Stale task',
+      description: 'Should be wiped on re-init',
+      assignedAgent: 'crew-api',
+    });
+    service.requestApproval({
+      workspacePath: workspaceDir,
+      gateType: 'tech_stack',
+      phase: 3,
+      requestedBy: 'crew-architect',
+      action: 'Stale approval',
+      rationale: 'Old stack decision',
+      expectedImpact: 'Old impact',
+    });
+    service.postMessage({
+      workspacePath: workspaceDir,
+      fromAgent: 'crew-atlas',
+      toAgent: 'crew-api',
+      subject: 'Stale message',
+      body: 'Should disappear after re-init',
+      kind: 'delegation',
+    });
+    service.saveAgentNote(workspaceDir, 'crew-api', '# Stale API Note\nOld info.');
+    service.logDecision({
+      workspacePath: workspaceDir,
+      title: 'Stale decision',
+      decidedBy: 'crew-architect',
+      rationale: 'Old rationale',
+      impact: 'Old impact',
+    });
+    service.createCheckpoint({
+      workspacePath: workspaceDir,
+      reason: 'manual',
+      completedSummary: 'Stale checkpoint',
+      resumeInstructions: 'Old resume',
+    });
+
+    const store = new WorkspaceStore(workspaceDir);
+    const legacyCheckpointsJson = path.join(store.crewDir, 'checkpoints.json');
+    fs.writeFileSync(legacyCheckpointsJson, '[{"id":"cp-legacy"}]\n', 'utf8');
+    store.saveContextHealth({
+      conversationId: 'conv-stale-999',
+      transcriptBytes: 120_000,
+      stepCount: 64,
+      estimatedPercent: 53,
+      level: 'healthy',
+      rolloverMode: 'pause_and_prompt',
+      metricSource: 'estimated_transcript_steps',
+      updatedAt: new Date().toISOString(),
+    });
+
+    // Confirm artifacts exist before re-init
+    assert.equal(store.getTasks().length, 1);
+    assert.equal(store.getApprovals().length, 1);
+    assert.equal(store.getCheckpoints().length, 1);
+    assert.equal(store.getAllMessages().length, 1);
+    assert.ok(Object.keys(store.getAllAgentNotes()).length >= 1);
+    assert.equal(fs.existsSync(legacyCheckpointsJson), true);
+
+    // Re-initialize the same workspace directory
+    const secondProj = service.initProject({
+      workspacePath: workspaceDir,
+      name: 'CleanSlateProject',
+      idea: 'Brand new SaaS workspace',
+      projectType: 'fullstack-web',
+    });
+
+    assert.notEqual(secondProj.projectId, firstProj.projectId);
+    assert.equal(secondProj.name, 'CleanSlateProject');
+    assert.equal(fs.existsSync(legacyCheckpointsJson), false);
+
+    const snap = service.getDashboardSnapshot(workspaceDir);
+    assert.equal(snap.tasks.length, 0);
+    assert.equal(snap.approvals.length, 0);
+    assert.equal(snap.checkpoints.length, 0);
+    assert.equal(snap.messages.length, 0);
+    assert.deepEqual(snap.agentNotes, {});
+    assert.equal(snap.contextHealth.conversationId, null);
+    assert.equal(snap.contextHealth.transcriptBytes, 0);
+    assert.equal(snap.contextHealth.stepCount, 0);
+    assert.equal(snap.contextHealth.estimatedPercent, 0);
+  });
+
+  it('keeps Atlas post-compaction tokens clean without self-invalidation and clears stale transcript metrics on linkProjectConversation (H16)', () => {
+    // Part 1: compactAgentContext for crew-atlas does NOT self-invalidate compactedAt via its own checkpoint/audit writes
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'AtlasCompactCleanApp',
+      idea: 'Verify clean post-compaction estimate for Atlas',
+      projectType: 'fullstack-web',
+    });
+    const store = new WorkspaceStore(workspaceDir);
+    store.saveContextHealth({
+      conversationId: 'conv-atlas-heavy-001',
+      transcriptBytes: 240_000,
+      stepCount: 90,
+      estimatedPercent: 30,
+      level: 'healthy',
+      rolloverMode: 'pause_and_prompt',
+      metricSource: 'estimated_transcript_steps',
+      updatedAt: new Date().toISOString(),
+    });
+    service.postMessage({
+      workspacePath: workspaceDir,
+      fromAgent: 'crew-atlas',
+      toAgent: 'crew-api',
+      subject: 'Kickoff',
+      body: 'Start Phase 6 implementation',
+      kind: 'delegation',
+    });
+
+    const snapBefore = service.getDashboardSnapshot(workspaceDir);
+    assert.equal(snapBefore.project?.agents['crew-atlas']?.estimatedTokensUsed, 60_000);
+
+    const compactRes = service.compactAgentContext({
+      workspacePath: workspaceDir,
+      agentId: 'crew-atlas',
+      note: 'Phase 3 architecture complete',
+    });
+    assert.equal(compactRes.isCoordinator, true);
+    assert.ok(compactRes.checkpointId && compactRes.checkpointId.startsWith('cp-'));
+    assert.equal(compactRes.previousTokens, 60_000);
+    assert.ok(compactRes.compactedTokens > 0 && compactRes.compactedTokens < 500);
+
+    const snapAfter = service.getDashboardSnapshot(workspaceDir);
+    const atlasAfter = snapAfter.project?.agents['crew-atlas'];
+    assert.ok(atlasAfter);
+    // Must stay at compactedTokens (NOT re-inflated by 2200+ from compaction checkpoint/audit writes)
+    assert.equal(atlasAfter.estimatedTokensUsed, compactRes.compactedTokens);
+    assert.equal(atlasAfter.tokenMetricSource, 'estimated');
+    assert.equal(atlasAfter.transcriptBytes, 0);
+    assert.equal(snapAfter.contextHealth.conversationId, null);
+    assert.equal(snapAfter.contextHealth.transcriptBytes, 0);
+    assert.equal(snapAfter.contextHealth.stepCount, 0);
+
+    // Part 2: linkProjectConversation with a new conversation ID clears stale transcript metrics when new conv has no transcript yet
+    const brainDir = path.join(tmpRoot, 'h16-brain');
+    const linkWs = path.join(tmpRoot, 'h16-link-ws');
+    const linkData = path.join(tmpRoot, 'h16-link-data');
+    fs.mkdirSync(linkWs, { recursive: true });
+    fs.mkdirSync(linkData, { recursive: true });
+
+    const oldConvId = 'conv-old-session-111';
+    const newConvId = 'conv-new-session-222';
+    const oldLogsDir = path.join(brainDir, oldConvId, '.system_generated', 'logs');
+    fs.mkdirSync(oldLogsDir, { recursive: true });
+    fs.writeFileSync(path.join(oldLogsDir, 'transcript_full.jsonl'), 'a'.repeat(80_000), 'utf8');
+
+    const linkSvc = new OrchestratorService(linkData, null, brainDir);
+    linkSvc.initProject({
+      workspacePath: linkWs,
+      name: 'LinkResetApp',
+      idea: 'Verify stale transcript metrics clear on new conversation link',
+      projectType: 'fullstack-web',
+    });
+    assert.equal(linkSvc.linkProjectConversation(linkWs, oldConvId), true);
+
+    const linkStore = new WorkspaceStore(linkWs);
+    const prevHealth = linkStore.getContextHealth();
+    linkStore.saveContextHealth({ ...prevHealth, stepCount: 45 });
+
+    const snapOld = linkSvc.getDashboardSnapshot(linkWs);
+    assert.equal(snapOld.contextHealth.conversationId, oldConvId);
+    assert.equal(snapOld.contextHealth.transcriptBytes, 80_000);
+    assert.equal(snapOld.project?.agents['crew-atlas']?.tokenMetricSource, 'transcript');
+    assert.equal(snapOld.project?.agents['crew-atlas']?.estimatedTokensUsed, 20_000);
+
+    // Switch to a brand new conversation ID that has no transcript file yet
+    assert.equal(linkSvc.linkProjectConversation(linkWs, newConvId), true);
+
+    const persistedProj = linkStore.getProject();
+    assert.equal(persistedProj?.agents['crew-atlas']?.lastConversationId, newConvId);
+    assert.equal(persistedProj?.agents['crew-atlas']?.transcriptBytes, 0);
+    assert.equal(persistedProj?.agents['crew-atlas']?.estimatedTokensUsed, 0);
+    assert.equal(persistedProj?.agents['crew-atlas']?.tokenMetricSource, 'estimated');
+    assert.equal(persistedProj?.agents['crew-atlas']?.estimatedContextPercent, 0);
+
+    const snapNew = linkSvc.getDashboardSnapshot(linkWs);
+    assert.equal(snapNew.contextHealth.conversationId, newConvId);
+    assert.equal(snapNew.contextHealth.transcriptBytes, 0);
+    assert.equal(snapNew.contextHealth.stepCount, 0);
+    assert.equal(snapNew.contextHealth.estimatedPercent, 0);
+    assert.equal(snapNew.contextHealth.level, 'healthy');
+    assert.equal(snapNew.project?.agents['crew-atlas']?.transcriptBytes, 0);
+    assert.equal(snapNew.project?.agents['crew-atlas']?.tokenMetricSource, 'estimated');
+    assert.ok((snapNew.project?.agents['crew-atlas']?.estimatedTokensUsed ?? 999_999) < 20_000);
+  });
+
+  it('sanitizes corrupt QuotaGuard fields and validates/propagates DAG dependencies and phase-filtered batches (H17)', () => {
+    // Part 1: QuotaGuard.load sanitizes corrupt/NaN fields so elapsedMinutes is finite and status is valid
+    const corruptQuotaDir = path.join(tmpRoot, 'quota-corrupt');
+    fs.mkdirSync(corruptQuotaDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(corruptQuotaDir, 'usage-window.json'),
+      JSON.stringify({
+        windowStartIso: 'not-a-date',
+        windowDurationMinutes: -10,
+        softWarningMinutes: 'bad',
+        hardStopMinutes: null,
+        invocationCount: 'oops',
+        toolCallCount: -5,
+        rateLimitSignals: 'NaN',
+        status: 'invalid',
+        updatedAt: 'still-not-a-date',
+      }),
+      'utf8',
+    );
+
+    const qgCorrupt = new QuotaGuard(corruptQuotaDir);
+    const loadedCorrupt = qgCorrupt.load();
+    const summaryCorrupt = qgCorrupt.getSummary();
+    assert.equal(Number.isFinite(summaryCorrupt.elapsedMinutes), true);
+    assert.ok(summaryCorrupt.elapsedMinutes >= 0);
+    assert.equal(Number.isFinite(summaryCorrupt.remainingMinutes), true);
+    assert.equal(Number.isFinite(summaryCorrupt.percentUsed), true);
+    assert.equal(summaryCorrupt.state.status, 'ok');
+    assert.equal(loadedCorrupt.invocationCount, 0);
+    assert.equal(loadedCorrupt.toolCallCount, 0);
+    assert.equal(loadedCorrupt.rateLimitSignals, 0);
+    assert.equal(loadedCorrupt.windowDurationMinutes, 300);
+    assert.equal(Number.isFinite(Date.parse(loadedCorrupt.windowStartIso)), true);
+
+    // Valid recent windowStartIso with corrupt counters/status repairs fields without losing window elapsed time
+    const partialCorruptDir = path.join(tmpRoot, 'quota-partial-corrupt');
+    fs.mkdirSync(partialCorruptDir, { recursive: true });
+    const thirtyMinsAgo = new Date(Date.now() - 30 * 60_000).toISOString();
+    fs.writeFileSync(
+      path.join(partialCorruptDir, 'usage-window.json'),
+      JSON.stringify({
+        windowStartIso: thirtyMinsAgo,
+        invocationCount: 'oops',
+        status: 'invalid',
+      }),
+      'utf8',
+    );
+    const qgPartial = new QuotaGuard(partialCorruptDir);
+    const summaryPartial = qgPartial.getSummary();
+    assert.equal(Number.isFinite(summaryPartial.elapsedMinutes), true);
+    assert.ok(summaryPartial.elapsedMinutes >= 29 && summaryPartial.elapsedMinutes <= 31);
+    assert.equal(summaryPartial.state.status, 'ok');
+    assert.equal(summaryPartial.state.invocationCount, 0);
+
+    // Part 2: dag-scheduler validation, deadlock propagation, and phase-filtered parallel batches
+    const nowIso = new Date().toISOString();
+    const makeTask = (
+      overrides: Partial<CrewTask> & Pick<CrewTask, 'id' | 'phase' | 'status'>,
+    ): CrewTask => ({
+      fingerprint: `fp-${overrides.id}`,
+      title: `Task ${overrides.id}`,
+      description: `Description for ${overrides.id}`,
+      assignedAgent: 'crew-api',
+      priority: 'medium',
+      dependsOn: [],
+      acceptanceCriteria: [],
+      deliverables: [],
+      progressPercent: overrides.status === 'completed' ? 100 : 0,
+      retryCount: 0,
+      maxRetries: 2,
+      lastError: null,
+      resultSummary: null,
+      reassignedFrom: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      ...overrides,
+    });
+
+    // validateTaskDependencies: missing IDs, self-dependencies, cycles, and valid deps
+    const taskA = makeTask({ id: 't-a', phase: 6, status: 'pending', dependsOn: ['t-b'] });
+    const taskB = makeTask({ id: 't-b', phase: 6, status: 'pending', dependsOn: [] });
+
+    const missingRes = validateTaskDependencies([taskA, taskB], 't-new', ['t-ghost']);
+    assert.equal(missingRes.valid, false);
+    assert.deepEqual(missingRes.missingDependencyIds, ['t-ghost']);
+    assert.equal(missingRes.selfDependency, false);
+    assert.equal(missingRes.hasCycle, false);
+    assert.ok(missingRes.errors.length > 0);
+
+    const selfRes = validateTaskDependencies([taskA, taskB], 't-self', ['t-self']);
+    assert.equal(selfRes.valid, false);
+    assert.equal(selfRes.selfDependency, true);
+    assert.equal(selfRes.hasCycle, true);
+    assert.ok(selfRes.errors.length > 0);
+
+    const cycleRes = validateTaskDependencies([taskA, taskB], 't-b', ['t-a']);
+    assert.equal(cycleRes.valid, false);
+    assert.equal(cycleRes.hasCycle, true);
+    assert.equal(cycleRes.selfDependency, false);
+    assert.deepEqual(cycleRes.missingDependencyIds, []);
+
+    const validRes = validateTaskDependencies([taskA, taskB], 't-c', ['t-a']);
+    assert.equal(validRes.valid, true);
+    assert.deepEqual(validRes.errors, []);
+
+    // findDeadlockedTasks & propagateBlockedDependencies handle failed/cancelled upstream deps
+    const deadlockTasks: CrewTask[] = [
+      makeTask({ id: 't-done', phase: 6, status: 'completed' }),
+      makeTask({ id: 't-fail', phase: 6, status: 'failed' }),
+      makeTask({ id: 't-cancel', phase: 6, status: 'cancelled' }),
+      makeTask({ id: 't-child-fail', phase: 6, status: 'pending', dependsOn: ['t-fail'] }),
+      makeTask({
+        id: 't-grandchild-fail',
+        phase: 6,
+        status: 'pending',
+        dependsOn: ['t-child-fail'],
+      }),
+      makeTask({ id: 't-child-cancel', phase: 6, status: 'pending', dependsOn: ['t-cancel'] }),
+      makeTask({ id: 't-healthy', phase: 6, status: 'pending', dependsOn: ['t-done'] }),
+    ];
+
+    const deadlocked = findDeadlockedTasks(deadlockTasks);
+    const deadlockedById = new Map(deadlocked.map((d) => [d.task.id, d]));
+    assert.equal(deadlocked.length, 3);
+    assert.equal(deadlockedById.get('t-child-fail')?.reason, 'upstream_failed');
+    assert.equal(deadlockedById.get('t-grandchild-fail')?.reason, 'upstream_failed');
+    assert.equal(deadlockedById.get('t-child-cancel')?.reason, 'upstream_cancelled');
+    assert.equal(deadlockedById.has('t-healthy'), false);
+
+    const propagated = propagateBlockedDependencies(deadlockTasks);
+    assert.deepEqual([...propagated.newlyBlockedTaskIds].sort(), [
+      't-child-cancel',
+      't-child-fail',
+      't-grandchild-fail',
+    ]);
+    const propById = new Map(propagated.tasks.map((t) => [t.id, t]));
+    assert.equal(propById.get('t-child-fail')?.status, 'blocked');
+    assert.match(propById.get('t-child-fail')?.lastError ?? '', /upstream_failed/);
+    assert.equal(propById.get('t-grandchild-fail')?.status, 'blocked');
+    assert.equal(propById.get('t-child-cancel')?.status, 'blocked');
+    assert.match(propById.get('t-child-cancel')?.lastError ?? '', /upstream_cancelled/);
+    assert.equal(propById.get('t-healthy')?.status, 'pending');
+
+    // computeParallelBatches(tasks, phaseFilter) respects phaseFilter and cross-phase completed deps
+    const phaseTasks: CrewTask[] = [
+      makeTask({ id: 'p3-done', phase: 3, status: 'completed' }),
+      makeTask({ id: 'p3-pending', phase: 3, status: 'pending' }),
+      makeTask({ id: 'p6-a', phase: 6, status: 'pending', dependsOn: ['p3-done'] }),
+      makeTask({ id: 'p6-b', phase: 6, status: 'pending', dependsOn: ['p6-a'] }),
+      makeTask({ id: 'p6-waiting-p3', phase: 6, status: 'pending', dependsOn: ['p3-pending'] }),
+    ];
+
+    const p6Batches = computeParallelBatches(phaseTasks, 6);
+    assert.deepEqual(
+      p6Batches.map((batch) => batch.map((t) => t.id)),
+      [['p6-a'], ['p6-b']],
+    );
   });
 });

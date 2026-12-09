@@ -409,6 +409,7 @@ export const AgentMessageSchema = z.object({
   body: z.string(),
   kind: z.enum(['delegation', 'handoff', 'question', 'blocker', 'review', 'resolution']),
   read: z.boolean(),
+  readBy: z.array(z.string()).optional(),
   createdAt: z.string(),
 });
 export type AgentMessage = z.infer<typeof AgentMessageSchema>;

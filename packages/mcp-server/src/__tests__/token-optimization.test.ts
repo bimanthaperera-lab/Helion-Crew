@@ -3,12 +3,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createTokenOptimizationPreset } from '@ai-dev-crew/shared';
+import {
+  ANTIGRAVITY_MODEL_TIERS,
+  createTokenOptimizationPreset,
+  type AgentState,
+  type CrewTask,
+} from '@ai-dev-crew/shared';
 import {
   buildModelToolResult,
   buildUiToolResult,
   classifyProjectWorkflowProfile,
   classifyTaskComplexity,
+  computeAgentTokenMetrics,
   getFastTrackPhasePlan,
   readConversationTranscriptTokens,
   recommendModelForTask,
@@ -494,4 +500,151 @@ test('readConversationTranscriptTokens reads live Antigravity transcript_full.js
     fs.rmSync(tmpData, { recursive: true, force: true });
     fs.rmSync(tmpWs, { recursive: true, force: true });
   }
+});
+
+test('getFastTrackPhasePlan preserves explicit workflowProfile under max_quality while widening reviewerPhases and defaulting unspecified profile to enterprise (H15)', () => {
+  const maxQuality = createTokenOptimizationPreset('max_quality');
+
+  // Explicit 'standard' (6-stage workflow) is preserved under max_quality (NOT overridden to 'enterprise')
+  const stdMaxPlan = getFastTrackPhasePlan({
+    projectType: 'fullstack-web',
+    activeAgentsCount: 6,
+    config: maxQuality,
+    workflowProfile: 'standard',
+  });
+  assert.equal(stdMaxPlan.workflowProfile, 'standard');
+  assert.deepEqual(stdMaxPlan.activePhases, [1, 2, 3, 4, 6, 7, 8, 9]);
+  assert.deepEqual(stdMaxPlan.skippedPhases, [5]);
+  // Reviewer phases are widened for max_quality across active phases (excluding skipped Phase 5)
+  assert.deepEqual(stdMaxPlan.reviewerPhases, [3, 4, 6, 7, 8]);
+  assert.equal(stdMaxPlan.mergePhase1And2, false);
+  assert.equal(stdMaxPlan.mergePhase8And9, false);
+
+  // Explicit 'small' and 'micro' also preserve their workflowProfile while widening reviewerPhases
+  const smallMaxPlan = getFastTrackPhasePlan({
+    projectType: 'landing-page',
+    activeAgentsCount: 4,
+    config: maxQuality,
+    workflowProfile: 'small',
+  });
+  assert.equal(smallMaxPlan.workflowProfile, 'small');
+  assert.deepEqual(smallMaxPlan.activePhases, [2, 6, 7]);
+  assert.deepEqual(smallMaxPlan.reviewerPhases, [6, 7]);
+
+  const microMaxPlan = getFastTrackPhasePlan({
+    projectType: 'bugfix',
+    activeAgentsCount: 3,
+    config: maxQuality,
+    workflowProfile: 'micro',
+  });
+  assert.equal(microMaxPlan.workflowProfile, 'micro');
+  assert.deepEqual(microMaxPlan.activePhases, [6, 7]);
+  assert.deepEqual(microMaxPlan.reviewerPhases, [6, 7]);
+
+  // Unspecified workflowProfile under max_quality still defaults to full 9-phase 'enterprise'
+  const unspecifiedMaxPlan = getFastTrackPhasePlan({
+    projectType: 'fullstack-web',
+    activeAgentsCount: 6,
+    config: maxQuality,
+  });
+  assert.equal(unspecifiedMaxPlan.workflowProfile, 'enterprise');
+  assert.deepEqual(unspecifiedMaxPlan.activePhases, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(unspecifiedMaxPlan.skippedPhases, []);
+  assert.deepEqual(unspecifiedMaxPlan.reviewerPhases, [3, 4, 5, 6, 7, 8]);
+});
+
+test('computeAgentTokenMetrics dynamically reflects active model tier contextWindowTokens instead of freezing on stale persisted value (H16)', () => {
+  const nowIso = new Date().toISOString();
+  const balanced = createTokenOptimizationPreset('balanced');
+  const maxQuality = createTokenOptimizationPreset('max_quality');
+
+  const feTask: CrewTask = {
+    id: 'task-fe-001',
+    fingerprint: 'fp-fe-001',
+    phase: 6,
+    title: 'Build billing dashboard widget',
+    description: 'Responsive billing summary widget',
+    assignedAgent: 'crew-frontend',
+    status: 'in_progress',
+    priority: 'medium',
+    complexity: 'standard',
+    modelTierKey: 'hydrogen',
+    recommendedModel: 'flash',
+    dependsOn: [],
+    acceptanceCriteria: [],
+    deliverables: ['src/components/BillingWidget.tsx'],
+    progressPercent: 50,
+    retryCount: 0,
+    maxRetries: 2,
+    lastError: null,
+    resultSummary: null,
+    reassignedFrom: [],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  // Case 1: Agent has stale persisted Hydrogen 1M window, then config switches to max_quality (user_selected = 200k)
+  const staleHydrogenAgent: AgentState = {
+    id: 'crew-frontend',
+    active: true,
+    status: 'working',
+    currentTaskId: feTask.id,
+    currentTaskTitle: feTask.title,
+    progressPercent: 50,
+    completedTasks: 0,
+    failedTasks: 0,
+    lastConversationId: null,
+    estimatedContextPercent: 10,
+    estimatedTokensUsed: 100_000,
+    contextWindowTokens: ANTIGRAVITY_MODEL_TIERS.hydrogen.defaultContextWindowTokens,
+    activeModelTierKey: 'hydrogen',
+    tokenMetricSource: 'transcript',
+    transcriptBytes: 400_000, // 100,000 tokens
+    lastActiveAt: nowIso,
+    lastNoteSummary: null,
+  };
+
+  const underMaxQuality = computeAgentTokenMetrics({
+    agentId: 'crew-frontend',
+    agentState: staleHydrogenAgent,
+    agentTasks: [feTask],
+    agentMessages: [],
+    agentAuditEvents: [],
+    assignedSkillsCount: 1,
+    tokenConfig: maxQuality,
+  });
+  assert.equal(underMaxQuality.activeModelTierKey, 'user_selected');
+  assert.equal(
+    underMaxQuality.contextWindowTokens,
+    ANTIGRAVITY_MODEL_TIERS.user_selected.defaultContextWindowTokens,
+  );
+  assert.equal(underMaxQuality.contextWindowTokens, 200_000);
+  assert.equal(underMaxQuality.estimatedTokensUsed, 100_000);
+  assert.equal(underMaxQuality.estimatedContextPercent, 50);
+
+  // Case 2: Agent has stale persisted 200k user_selected window, then config switches back to balanced (hydrogen = 1M)
+  const staleUserSelectedAgent: AgentState = {
+    ...staleHydrogenAgent,
+    contextWindowTokens: ANTIGRAVITY_MODEL_TIERS.user_selected.defaultContextWindowTokens,
+    activeModelTierKey: 'user_selected',
+    estimatedContextPercent: 50,
+  };
+
+  const underBalanced = computeAgentTokenMetrics({
+    agentId: 'crew-frontend',
+    agentState: staleUserSelectedAgent,
+    agentTasks: [feTask],
+    agentMessages: [],
+    agentAuditEvents: [],
+    assignedSkillsCount: 1,
+    tokenConfig: balanced,
+  });
+  assert.equal(underBalanced.activeModelTierKey, 'hydrogen');
+  assert.equal(
+    underBalanced.contextWindowTokens,
+    ANTIGRAVITY_MODEL_TIERS.hydrogen.defaultContextWindowTokens,
+  );
+  assert.equal(underBalanced.contextWindowTokens, 1_000_000);
+  assert.equal(underBalanced.estimatedTokensUsed, 100_000);
+  assert.equal(underBalanced.estimatedContextPercent, 10);
 });
