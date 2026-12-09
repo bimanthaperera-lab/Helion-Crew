@@ -38,25 +38,36 @@ export const MemoryPanel: React.FC<Props> = ({
             Verified Checkpoints ({checkpoints.length})
           </h3>
           {workspacePath && (
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button onClick={() => onOpenFile('.ai-dev-crew/handoff-brief.md')}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+              <button type="button" onClick={() => onOpenFile('.ai-dev-crew/handoff-brief.md')}>
                 Open Handoff Brief
               </button>
-              <button onClick={() => onOpenFile('.ai-dev-crew/decisions.md')}>
+              <button type="button" onClick={() => onOpenFile('.ai-dev-crew/decisions.md')}>
                 Open Decisions Log
               </button>
             </div>
           )}
         </div>
 
-        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+        <div
+          className="memory-actions-row"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginTop: 10,
+            alignItems: 'center',
+            minWidth: 0,
+          }}
+        >
           <input
-            style={{ flex: 1 }}
+            style={{ flex: '1 1 180px', minWidth: 0, maxWidth: '100%' }}
             placeholder="Checkpoint summary note (optional)..."
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
           <button
+            type="button"
             className="btn-primary"
             disabled={busy || !workspacePath}
             onClick={() => {
@@ -74,7 +85,7 @@ export const MemoryPanel: React.FC<Props> = ({
           ) : (
             paginatedCheckpoints.map((cp) => (
               <div key={cp.id} className="log-item">
-                <div>
+                <div style={{ minWidth: 0, flex: '1 1 200px', overflowWrap: 'anywhere' }}>
                   <strong>{cp.id}</strong>{' '}
                   <span className={`badge ${cp.reason === 'quota_5h_safe_stop' ? 'warning' : 'completed'}`}>
                     {cp.reason}

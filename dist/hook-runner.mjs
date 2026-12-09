@@ -4329,6 +4329,7 @@ var AgentMessageSchema = external_exports.object({
   body: external_exports.string(),
   kind: external_exports.enum(["delegation", "handoff", "question", "blocker", "review", "resolution"]),
   read: external_exports.boolean(),
+  readBy: external_exports.array(external_exports.string()).optional(),
   createdAt: external_exports.string()
 });
 var AuditEventSchema = external_exports.object({
@@ -5766,35 +5767,169 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 var CREW_DIR_NAME = ".ai-dev-crew";
+var LOCK_STALE_MS = 1e4;
+var LOCK_TIMEOUT_MS = 12e3;
+var RENAME_RETRY_BACKOFF_MS = [10, 20, 40, 80, 120, 200];
+var TRANSIENT_RENAME_CODES = /* @__PURE__ */ new Set(["EPERM", "EBUSY", "EACCES"]);
+var SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+var ACTIVE_PROCESS_LOCKS = /* @__PURE__ */ new Set();
+function sleepSync(ms) {
+  if (ms <= 0) return;
+  try {
+    Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+    }
+  }
+}
+function normalizeLockKey(lockPath) {
+  const resolved = path.resolve(lockPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+function withFileLock(targetPath, fn) {
+  const lockPath = `${path.resolve(targetPath)}.lock`;
+  const lockKey = normalizeLockKey(lockPath);
+  if (ACTIVE_PROCESS_LOCKS.has(lockKey)) {
+    return fn();
+  }
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  let attempt = 0;
+  while (true) {
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      try {
+        fs.writeSync(fd, `${process.pid}:${Date.now()}
+`);
+      } finally {
+        fs.closeSync(fd);
+      }
+      break;
+    } catch (err) {
+      const code = err?.code;
+      if (code !== "EEXIST" && code !== "EPERM" && code !== "EACCES") {
+        throw err;
+      }
+      let unlinkedStale = false;
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+          try {
+            fs.unlinkSync(lockPath);
+            unlinkedStale = true;
+          } catch {
+          }
+        }
+      } catch (statErr) {
+        const statCode = statErr?.code;
+        if (code !== "EEXIST" && statCode === "ENOENT") {
+          throw err;
+        }
+        if (statCode === "ENOENT") {
+          unlinkedStale = true;
+        }
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out acquiring file lock for ${targetPath} after ${LOCK_TIMEOUT_MS}ms`);
+      }
+      if (unlinkedStale) {
+        attempt += 1;
+        continue;
+      }
+      attempt += 1;
+      const delayMs = Math.min(100, 5 + attempt * 5);
+      sleepSync(delayMs);
+    }
+  }
+  ACTIVE_PROCESS_LOCKS.add(lockKey);
+  try {
+    return fn();
+  } finally {
+    ACTIVE_PROCESS_LOCKS.delete(lockKey);
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+    }
+  }
+}
 function getCrewDir(workspacePath) {
   return path.join(workspacePath, CREW_DIR_NAME);
 }
-function atomicWriteJson(filePath, data) {
+function atomicWriteText(filePath, content) {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + "\n", "utf8");
-  fs.renameSync(tmpPath, filePath);
+  let renamed = false;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        fs.renameSync(tmpPath, filePath);
+        renamed = true;
+        return;
+      } catch (err) {
+        const code = err?.code;
+        if (!code || !TRANSIENT_RENAME_CODES.has(code) || attempt >= RENAME_RETRY_BACKOFF_MS.length) {
+          throw err;
+        }
+        sleepSync(RENAME_RETRY_BACKOFF_MS[attempt]);
+      }
+    }
+  } finally {
+    if (!renamed) {
+      try {
+        if (fs.existsSync(tmpPath)) {
+          fs.unlinkSync(tmpPath);
+        }
+      } catch {
+      }
+    }
+  }
+}
+function atomicWriteJson(filePath, data) {
+  atomicWriteText(filePath, JSON.stringify(data, null, 2) + "\n");
 }
 function readJsonSafe(filePath, fallback) {
   try {
     if (!fs.existsSync(filePath)) return fallback;
     const raw = fs.readFileSync(filePath, "utf8");
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      return Array.isArray(parsed) ? parsed : fallback;
+    }
+    if (fallback !== null && typeof fallback === "object") {
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return fallback;
+      }
+      return parsed;
+    }
+    if (fallback === null) {
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return fallback;
+      }
+      return parsed;
+    }
+    if (typeof parsed !== typeof fallback) {
+      return fallback;
+    }
+    return parsed;
   } catch {
     return fallback;
   }
 }
 function appendJsonl(filePath, entry) {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(filePath, JSON.stringify(entry) + "\n", "utf8");
+  withFileLock(filePath, () => {
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(filePath, JSON.stringify(entry) + "\n", "utf8");
+  });
 }
-function readJsonl(filePath, limit = 500) {
+function readJsonl(filePath, limit) {
   try {
     if (!fs.existsSync(filePath)) return [];
     const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
-    const sliced = limit > 0 ? lines.slice(-limit) : lines;
+    const sliced = limit !== void 0 && Number.isFinite(limit) && limit > 0 ? lines.slice(-Math.floor(limit)) : lines;
     const result = [];
     for (const line of sliced) {
       try {
@@ -5828,38 +5963,53 @@ var WorkspaceStore = class {
     return readJsonSafe(this.p("project.json"), null);
   }
   saveProject(project) {
-    this.ensureDirs();
-    project.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    atomicWriteJson(this.p("project.json"), project);
+    const filePath = this.p("project.json");
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      project.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      atomicWriteJson(filePath, project);
+    });
   }
   getTasks() {
     return readJsonSafe(this.p("tasks.json"), []);
   }
   saveTasks(tasks) {
-    this.ensureDirs();
-    atomicWriteJson(this.p("tasks.json"), tasks);
+    const filePath = this.p("tasks.json");
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, tasks);
+    });
   }
   getApprovals() {
     return readJsonSafe(this.p("approvals.json"), []);
   }
   saveApprovals(approvals) {
-    this.ensureDirs();
-    atomicWriteJson(this.p("approvals.json"), approvals);
+    const filePath = this.p("approvals.json");
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, approvals);
+    });
   }
-  getMessages(limit = 300) {
+  getMessagesFilePath() {
+    return this.p("messages.jsonl");
+  }
+  getMessages(limit) {
     return readJsonl(this.p("messages.jsonl"), limit);
+  }
+  getAllMessages() {
+    return readJsonl(this.p("messages.jsonl"), 0);
   }
   appendMessage(message) {
     this.ensureDirs();
     appendJsonl(this.p("messages.jsonl"), message);
   }
   saveAllMessages(messages) {
-    this.ensureDirs();
-    const content = messages.map((m) => JSON.stringify(m)).join("\n") + (messages.length ? "\n" : "");
     const filePath = this.p("messages.jsonl");
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, content, "utf8");
-    fs.renameSync(tmp, filePath);
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      const content = messages.map((m) => JSON.stringify(m)).join("\n") + (messages.length ? "\n" : "");
+      atomicWriteText(filePath, content);
+    });
   }
   getAuditLog(limit = 300) {
     return readJsonl(this.p("audit.jsonl"), limit);
@@ -5888,8 +6038,11 @@ var WorkspaceStore = class {
     });
   }
   saveContextHealth(health) {
-    this.ensureDirs();
-    atomicWriteJson(this.p("context-health.json"), health);
+    const filePath = this.p("context-health.json");
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, health);
+    });
   }
   getDecisionsMarkdown() {
     const filePath = this.p("decisions.md");
@@ -5897,27 +6050,31 @@ var WorkspaceStore = class {
     return fs.readFileSync(filePath, "utf8");
   }
   appendDecision(title, decidedBy, rationale, impact) {
-    this.ensureDirs();
     const filePath = this.p("decisions.md");
-    const timestamp = (/* @__PURE__ */ new Date()).toISOString();
-    if (!fs.existsSync(filePath)) {
-      fs.writeFileSync(filePath, "# Project Decision Log\n\n", "utf8");
-    }
-    const entry = `## ${title}
+    return withFileLock(filePath, () => {
+      this.ensureDirs();
+      const timestamp = (/* @__PURE__ */ new Date()).toISOString();
+      if (!fs.existsSync(filePath)) {
+        atomicWriteText(filePath, "# Project Decision Log\n\n");
+      }
+      const entry = `## ${title}
 - **Timestamp**: ${timestamp}
 - **Decided By**: ${decidedBy}
 - **Rationale**: ${rationale}
 - **Impact**: ${impact}
 
 `;
-    fs.appendFileSync(filePath, entry, "utf8");
-    return entry;
+      fs.appendFileSync(filePath, entry, "utf8");
+      return entry;
+    });
   }
   saveAgentNote(agentId, noteMarkdown) {
     this.ensureDirs();
     const safeId = agentId.replace(/[^a-z0-9_-]/gi, "");
     const filePath = this.p("notes", `${safeId}.md`);
-    fs.writeFileSync(filePath, noteMarkdown, "utf8");
+    withFileLock(filePath, () => {
+      atomicWriteText(filePath, noteMarkdown);
+    });
     return filePath;
   }
   getAllAgentNotes() {
@@ -5935,7 +6092,6 @@ var WorkspaceStore = class {
   saveCheckpoint(checkpoint) {
     this.ensureDirs();
     const filePath = this.p("checkpoints", `${checkpoint.id}.json`);
-    atomicWriteJson(filePath, checkpoint);
     const briefPath = this.p("handoff-brief.md");
     const brief = [
       `# AI Dev Crew \u2014 Verified Handoff Brief (${checkpoint.id})`,
@@ -5962,7 +6118,12 @@ var WorkspaceStore = class {
       checkpoint.resumeInstructions,
       ""
     ].join("\n");
-    fs.writeFileSync(briefPath, brief, "utf8");
+    withFileLock(filePath, () => {
+      atomicWriteJson(filePath, checkpoint);
+    });
+    withFileLock(briefPath, () => {
+      atomicWriteText(briefPath, brief);
+    });
     return filePath;
   }
   getCheckpoints() {
@@ -6201,6 +6362,21 @@ var ContextCheckpointManager = class {
 // src/engine/quota-guard.ts
 import fs3 from "node:fs";
 import path2 from "node:path";
+var VALID_QUOTA_STATUSES = /* @__PURE__ */ new Set([
+  "ok",
+  "warning",
+  "safe_stop_required",
+  "cooldown_paused"
+]);
+function isValidIsoTimestamp(value) {
+  return typeof value === "string" && value.trim().length > 0 && Number.isFinite(Date.parse(value));
+}
+function sanitizeFiniteNumber(value, fallback, min, max) {
+  if (typeof value === "number" && Number.isFinite(value) && value >= min && (max === void 0 || value <= max)) {
+    return { value, repaired: false };
+  }
+  return { value: fallback, repaired: true };
+}
 var QuotaGuard = class {
   filePath;
   constructor(dataDir) {
@@ -6224,34 +6400,94 @@ var QuotaGuard = class {
       updatedAt: now.toISOString()
     };
   }
+  sanitizeLoadedState(raw, now) {
+    const defaults = this.defaultState(now);
+    let repaired = false;
+    const validStart = isValidIsoTimestamp(raw.windowStartIso);
+    if (!validStart) repaired = true;
+    const windowStartIso = validStart ? raw.windowStartIso : defaults.windowStartIso;
+    const dur = sanitizeFiniteNumber(raw.windowDurationMinutes, defaults.windowDurationMinutes, 1, 1440);
+    if (dur.repaired) repaired = true;
+    const softFallback = Math.min(defaults.softWarningMinutes, dur.value);
+    const soft = sanitizeFiniteNumber(raw.softWarningMinutes, softFallback, 0, dur.value);
+    if (soft.repaired) repaired = true;
+    const hardFallback = Math.min(defaults.hardStopMinutes, dur.value);
+    const hard = sanitizeFiniteNumber(raw.hardStopMinutes, hardFallback, 0, dur.value);
+    if (hard.repaired) repaired = true;
+    const inv = sanitizeFiniteNumber(raw.invocationCount, 0, 0);
+    if (inv.repaired) repaired = true;
+    const tools = sanitizeFiniteNumber(raw.toolCallCount, 0, 0);
+    if (tools.repaired) repaired = true;
+    const rl = sanitizeFiniteNumber(raw.rateLimitSignals, 0, 0);
+    if (rl.repaired) repaired = true;
+    const statusValid = typeof raw.status === "string" && VALID_QUOTA_STATUSES.has(raw.status);
+    if (!statusValid) repaired = true;
+    const status = statusValid ? raw.status : "ok";
+    const lastRateLimitError = typeof raw.lastRateLimitError === "string" ? raw.lastRateLimitError : raw.lastRateLimitError === null || raw.lastRateLimitError === void 0 ? null : (repaired = true, null);
+    const safeStopCheckpointId = typeof raw.safeStopCheckpointId === "string" ? raw.safeStopCheckpointId : raw.safeStopCheckpointId === null || raw.safeStopCheckpointId === void 0 ? null : (repaired = true, null);
+    const updatedAtValid = isValidIsoTimestamp(raw.updatedAt);
+    if (!updatedAtValid) repaired = true;
+    const updatedAt = updatedAtValid ? raw.updatedAt : now.toISOString();
+    return {
+      state: {
+        windowStartIso,
+        windowDurationMinutes: dur.value,
+        softWarningMinutes: soft.value,
+        hardStopMinutes: hard.value,
+        invocationCount: Math.floor(inv.value),
+        toolCallCount: Math.floor(tools.value),
+        rateLimitSignals: Math.floor(rl.value),
+        lastRateLimitError,
+        status,
+        safeStopCheckpointId,
+        updatedAt
+      },
+      validStart,
+      repaired
+    };
+  }
   load(now = /* @__PURE__ */ new Date()) {
-    const state = readJsonSafe(this.filePath, null);
-    if (!state) {
-      const fresh = this.defaultState(now);
-      this.save(fresh);
-      return fresh;
-    }
-    const startMs = Date.parse(state.windowStartIso);
-    const windowMs = state.windowDurationMinutes * 6e4;
-    if (!Number.isFinite(startMs) || now.getTime() - startMs >= windowMs) {
-      const rolled = {
-        ...this.defaultState(now),
-        windowDurationMinutes: state.windowDurationMinutes,
-        softWarningMinutes: state.softWarningMinutes,
-        hardStopMinutes: state.hardStopMinutes
-      };
-      this.save(rolled);
-      return rolled;
-    }
-    return this.recomputeStatus(state, now);
+    return withFileLock(this.filePath, () => {
+      const raw = readJsonSafe(
+        this.filePath,
+        null
+      );
+      if (!raw) {
+        const fresh = this.defaultState(now);
+        this.save(fresh);
+        return fresh;
+      }
+      const { state, validStart, repaired } = this.sanitizeLoadedState(raw, now);
+      const startMs = Date.parse(state.windowStartIso);
+      const windowMs = state.windowDurationMinutes * 6e4;
+      if (!validStart || !Number.isFinite(startMs) || now.getTime() - startMs >= windowMs) {
+        const rolled = {
+          ...this.defaultState(now),
+          windowDurationMinutes: state.windowDurationMinutes,
+          softWarningMinutes: state.softWarningMinutes,
+          hardStopMinutes: state.hardStopMinutes
+        };
+        this.save(rolled);
+        return rolled;
+      }
+      const computed = this.recomputeStatus(state, now);
+      if (repaired) {
+        this.save(computed);
+      }
+      return computed;
+    });
   }
   save(state) {
-    fs3.mkdirSync(path2.dirname(this.filePath), { recursive: true });
-    state.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    atomicWriteJson(this.filePath, state);
+    withFileLock(this.filePath, () => {
+      fs3.mkdirSync(path2.dirname(this.filePath), { recursive: true });
+      state.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      atomicWriteJson(this.filePath, state);
+    });
   }
   recomputeStatus(state, now = /* @__PURE__ */ new Date()) {
-    const elapsedMinutes = Math.max(0, (now.getTime() - Date.parse(state.windowStartIso)) / 6e4);
+    const parsedStart = Date.parse(state.windowStartIso);
+    const startMs = Number.isFinite(parsedStart) ? parsedStart : now.getTime();
+    const elapsedMinutes = Math.max(0, (now.getTime() - startMs) / 6e4);
     if (state.status === "cooldown_paused") {
       return state;
     }
@@ -6264,71 +6500,14 @@ var QuotaGuard = class {
     }
     return state;
   }
-  recordInvocation(now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    state.invocationCount += 1;
-    this.recomputeStatus(state, now);
-    this.save(state);
-    return this.getSummary(now);
-  }
-  recordToolCall(now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    state.toolCallCount += 1;
-    this.recomputeStatus(state, now);
-    this.save(state);
-    return this.getSummary(now);
-  }
-  recordRateLimitSignal(errorText, now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    state.rateLimitSignals += 1;
-    state.lastRateLimitError = errorText.slice(0, 300);
-    state.status = "safe_stop_required";
-    this.save(state);
-    return this.getSummary(now);
-  }
-  markSafeStopCompleted(checkpointId, now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    state.status = "cooldown_paused";
-    state.safeStopCheckpointId = checkpointId;
-    this.save(state);
-    return this.getSummary(now);
-  }
-  configure(options) {
-    const now = /* @__PURE__ */ new Date();
-    const state = this.load(now);
-    if (options.resetWindowNow) {
-      state.windowStartIso = now.toISOString();
-      state.invocationCount = 0;
-      state.toolCallCount = 0;
-      state.rateLimitSignals = 0;
-      state.lastRateLimitError = null;
-      state.status = "ok";
-      state.safeStopCheckpointId = null;
-    } else if (options.windowStartIso) {
-      state.windowStartIso = options.windowStartIso;
-      state.status = "ok";
-      state.safeStopCheckpointId = null;
-    }
-    if (options.softWarningMinutes !== void 0) {
-      state.softWarningMinutes = options.softWarningMinutes;
-    }
-    if (options.hardStopMinutes !== void 0) {
-      state.hardStopMinutes = options.hardStopMinutes;
-    }
-    this.recomputeStatus(state, now);
-    this.save(state);
-    return this.getSummary(now);
-  }
-  getSummary(now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    const startMs = Date.parse(state.windowStartIso);
+  buildSummary(state, now = /* @__PURE__ */ new Date()) {
+    const parsedStart = Date.parse(state.windowStartIso);
+    const startMs = Number.isFinite(parsedStart) ? parsedStart : now.getTime();
+    const duration = Number.isFinite(state.windowDurationMinutes) && state.windowDurationMinutes > 0 ? state.windowDurationMinutes : 300;
     const elapsedMinutes = Math.max(0, Math.round((now.getTime() - startMs) / 6e4));
-    const remainingMinutes = Math.max(0, state.windowDurationMinutes - elapsedMinutes);
-    const percentUsed = Math.min(
-      100,
-      Math.round(elapsedMinutes / state.windowDurationMinutes * 100)
-    );
-    const safeResumeAfterIso = new Date(startMs + state.windowDurationMinutes * 6e4).toISOString();
+    const remainingMinutes = Math.max(0, duration - elapsedMinutes);
+    const percentUsed = Math.min(100, Math.round(elapsedMinutes / duration * 100));
+    const safeResumeAfterIso = new Date(startMs + duration * 6e4).toISOString();
     return {
       state,
       elapsedMinutes,
@@ -6337,11 +6516,93 @@ var QuotaGuard = class {
       safeResumeAfterIso
     };
   }
+  recordInvocation(now = /* @__PURE__ */ new Date()) {
+    return withFileLock(this.filePath, () => {
+      const state = this.load(now);
+      state.invocationCount += 1;
+      this.recomputeStatus(state, now);
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  recordToolCall(now = /* @__PURE__ */ new Date()) {
+    return withFileLock(this.filePath, () => {
+      const state = this.load(now);
+      state.toolCallCount += 1;
+      this.recomputeStatus(state, now);
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  recordRateLimitSignal(errorText, now = /* @__PURE__ */ new Date()) {
+    return withFileLock(this.filePath, () => {
+      const state = this.load(now);
+      state.rateLimitSignals += 1;
+      state.lastRateLimitError = errorText.slice(0, 300);
+      state.status = "safe_stop_required";
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  markSafeStopCompleted(checkpointId, now = /* @__PURE__ */ new Date()) {
+    return withFileLock(this.filePath, () => {
+      const state = this.load(now);
+      state.status = "cooldown_paused";
+      state.safeStopCheckpointId = checkpointId;
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  configure(options) {
+    return withFileLock(this.filePath, () => {
+      const now = /* @__PURE__ */ new Date();
+      const state = this.load(now);
+      if (options.resetWindowNow) {
+        state.windowStartIso = now.toISOString();
+        state.invocationCount = 0;
+        state.toolCallCount = 0;
+        state.rateLimitSignals = 0;
+        state.lastRateLimitError = null;
+        state.status = "ok";
+        state.safeStopCheckpointId = null;
+      } else if (options.windowStartIso) {
+        if (!isValidIsoTimestamp(options.windowStartIso)) {
+          throw new Error(`Invalid windowStartIso timestamp: ${options.windowStartIso}`);
+        }
+        state.windowStartIso = options.windowStartIso;
+        state.status = "ok";
+        state.safeStopCheckpointId = null;
+      }
+      if (options.softWarningMinutes !== void 0 && Number.isFinite(options.softWarningMinutes) && options.softWarningMinutes >= 0) {
+        state.softWarningMinutes = Math.min(options.softWarningMinutes, state.windowDurationMinutes);
+      }
+      if (options.hardStopMinutes !== void 0 && Number.isFinite(options.hardStopMinutes) && options.hardStopMinutes >= 0) {
+        state.hardStopMinutes = Math.min(options.hardStopMinutes, state.windowDurationMinutes);
+      }
+      this.recomputeStatus(state, now);
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  getSummary(now = /* @__PURE__ */ new Date()) {
+    const state = this.load(now);
+    return this.buildSummary(state, now);
+  }
 };
 
 // src/engine/preferences-store.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
+var VALID_PERMISSION_PROFILES = /* @__PURE__ */ new Set(["autonomous", "essential", "strict"]);
+var VALID_TOKEN_MODES = /* @__PURE__ */ new Set(["economy", "balanced", "max_quality"]);
+var VALID_MODEL_ROUTING = /* @__PURE__ */ new Set(["task_adaptive", "user_selected"]);
+var VALID_WORKFLOW_PREFS = /* @__PURE__ */ new Set([
+  "auto",
+  "micro",
+  "small",
+  "standard",
+  "enterprise"
+]);
 var PreferencesStore = class {
   filePath;
   constructor(dataDir) {
@@ -6352,23 +6613,35 @@ var PreferencesStore = class {
   }
   load() {
     const existing = this.readRaw();
-    if (existing && existing.profile) {
-      const { tokenOptimization: _tok, dashboardTheme: _theme, ...perms } = existing;
-      return perms;
+    if (existing && typeof existing.profile === "string" && VALID_PERMISSION_PROFILES.has(existing.profile)) {
+      const defaults = createPermissionPreset(existing.profile);
+      return {
+        profile: existing.profile,
+        confirmFileOverwrites: typeof existing.confirmFileOverwrites === "boolean" ? existing.confirmFileOverwrites : defaults.confirmFileOverwrites,
+        confirmPhaseCheckpoints: typeof existing.confirmPhaseCheckpoints === "boolean" ? existing.confirmPhaseCheckpoints : defaults.confirmPhaseCheckpoints,
+        confirmRiskyDependencies: typeof existing.confirmRiskyDependencies === "boolean" ? existing.confirmRiskyDependencies : defaults.confirmRiskyDependencies,
+        confirmImportedSkillScripts: typeof existing.confirmImportedSkillScripts === "boolean" ? existing.confirmImportedSkillScripts : defaults.confirmImportedSkillScripts,
+        confirmDestructiveGit: typeof existing.confirmDestructiveGit === "boolean" ? existing.confirmDestructiveGit : defaults.confirmDestructiveGit,
+        confirmSensitiveFiles: typeof existing.confirmSensitiveFiles === "boolean" ? existing.confirmSensitiveFiles : defaults.confirmSensitiveFiles,
+        confirmProductionDeploy: typeof existing.confirmProductionDeploy === "boolean" ? existing.confirmProductionDeploy : defaults.confirmProductionDeploy,
+        updatedAt: typeof existing.updatedAt === "string" ? existing.updatedAt : defaults.updatedAt
+      };
     }
     return createPermissionPreset("essential");
   }
   save(prefs) {
-    const raw = this.readRaw();
-    fs4.mkdirSync(path3.dirname(this.filePath), { recursive: true });
-    prefs.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    const toWrite = {
-      ...prefs,
-      ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
-      ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
-    };
-    atomicWriteJson(this.filePath, toWrite);
-    return prefs;
+    return withFileLock(this.filePath, () => {
+      const raw = this.readRaw();
+      fs4.mkdirSync(path3.dirname(this.filePath), { recursive: true });
+      prefs.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      const toWrite = {
+        ...prefs,
+        ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
+        ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
+      };
+      atomicWriteJson(this.filePath, toWrite);
+      return prefs;
+    });
   }
   loadDashboardTheme() {
     const raw = this.readRaw();
@@ -6378,73 +6651,89 @@ var PreferencesStore = class {
     return "helion-midnight";
   }
   saveDashboardTheme(theme) {
-    const raw = this.readRaw();
-    const perms = this.load();
-    fs4.mkdirSync(path3.dirname(this.filePath), { recursive: true });
-    const toWrite = {
-      ...perms,
-      ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
-      dashboardTheme: theme
-    };
-    atomicWriteJson(this.filePath, toWrite);
-    return theme;
+    return withFileLock(this.filePath, () => {
+      const raw = this.readRaw();
+      const perms = this.load();
+      fs4.mkdirSync(path3.dirname(this.filePath), { recursive: true });
+      const toWrite = {
+        ...perms,
+        ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
+        dashboardTheme: theme
+      };
+      atomicWriteJson(this.filePath, toWrite);
+      return theme;
+    });
   }
   loadTokenOptimization() {
     const raw = this.readRaw();
     const tok = raw?.tokenOptimization;
-    if (tok && tok.mode && tok.modelRouting) {
+    if (tok && typeof tok === "object" && typeof tok.mode === "string" && VALID_TOKEN_MODES.has(tok.mode)) {
+      const defaults = createTokenOptimizationPreset(tok.mode);
       return {
-        ...tok,
-        defaultWorkflowProfile: tok.defaultWorkflowProfile ?? "auto"
+        mode: tok.mode,
+        modelRouting: typeof tok.modelRouting === "string" && VALID_MODEL_ROUTING.has(tok.modelRouting) ? tok.modelRouting : defaults.modelRouting,
+        defaultWorkflowProfile: typeof tok.defaultWorkflowProfile === "string" && VALID_WORKFLOW_PREFS.has(tok.defaultWorkflowProfile) ? tok.defaultWorkflowProfile : defaults.defaultWorkflowProfile,
+        compactSkillBodies: typeof tok.compactSkillBodies === "boolean" ? tok.compactSkillBodies : defaults.compactSkillBodies,
+        autoPruneProjectSkills: typeof tok.autoPruneProjectSkills === "boolean" ? tok.autoPruneProjectSkills : defaults.autoPruneProjectSkills,
+        compactMcpResponses: typeof tok.compactMcpResponses === "boolean" ? tok.compactMcpResponses : defaults.compactMcpResponses,
+        mergeLightweightPhases: typeof tok.mergeLightweightPhases === "boolean" ? tok.mergeLightweightPhases : defaults.mergeLightweightPhases,
+        maxSubagentSummaryWords: typeof tok.maxSubagentSummaryWords === "number" && Number.isFinite(tok.maxSubagentSummaryWords) && tok.maxSubagentSummaryWords > 0 ? Math.floor(tok.maxSubagentSummaryWords) : defaults.maxSubagentSummaryWords,
+        updatedAt: typeof tok.updatedAt === "string" ? tok.updatedAt : defaults.updatedAt
       };
     }
     return createTokenOptimizationPreset("balanced");
   }
   saveTokenOptimization(config) {
-    const raw = this.readRaw();
-    const perms = this.load();
-    fs4.mkdirSync(path3.dirname(this.filePath), { recursive: true });
-    const next = {
-      ...config,
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    const toWrite = {
-      ...perms,
-      tokenOptimization: next,
-      ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
-    };
-    atomicWriteJson(this.filePath, toWrite);
-    return next;
+    return withFileLock(this.filePath, () => {
+      const raw = this.readRaw();
+      const perms = this.load();
+      fs4.mkdirSync(path3.dirname(this.filePath), { recursive: true });
+      const next = {
+        ...config,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const toWrite = {
+        ...perms,
+        tokenOptimization: next,
+        ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
+      };
+      atomicWriteJson(this.filePath, toWrite);
+      return next;
+    });
   }
   updateTokenOptimization(input) {
-    const base = input.mode ? createTokenOptimizationPreset(input.mode) : this.loadTokenOptimization();
-    const merged = {
-      ...base,
-      ...input.modelRouting !== void 0 ? { modelRouting: input.modelRouting } : {},
-      ...input.defaultWorkflowProfile !== void 0 ? { defaultWorkflowProfile: input.defaultWorkflowProfile } : {},
-      ...input.compactSkillBodies !== void 0 ? { compactSkillBodies: input.compactSkillBodies } : {},
-      ...input.autoPruneProjectSkills !== void 0 ? { autoPruneProjectSkills: input.autoPruneProjectSkills } : {},
-      ...input.compactMcpResponses !== void 0 ? { compactMcpResponses: input.compactMcpResponses } : {},
-      ...input.mergeLightweightPhases !== void 0 ? { mergeLightweightPhases: input.mergeLightweightPhases } : {},
-      ...input.maxSubagentSummaryWords !== void 0 ? { maxSubagentSummaryWords: input.maxSubagentSummaryWords } : {},
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    return this.saveTokenOptimization(merged);
+    return withFileLock(this.filePath, () => {
+      const base = input.mode ? createTokenOptimizationPreset(input.mode) : this.loadTokenOptimization();
+      const merged = {
+        ...base,
+        ...input.modelRouting !== void 0 ? { modelRouting: input.modelRouting } : {},
+        ...input.defaultWorkflowProfile !== void 0 ? { defaultWorkflowProfile: input.defaultWorkflowProfile } : {},
+        ...input.compactSkillBodies !== void 0 ? { compactSkillBodies: input.compactSkillBodies } : {},
+        ...input.autoPruneProjectSkills !== void 0 ? { autoPruneProjectSkills: input.autoPruneProjectSkills } : {},
+        ...input.compactMcpResponses !== void 0 ? { compactMcpResponses: input.compactMcpResponses } : {},
+        ...input.mergeLightweightPhases !== void 0 ? { mergeLightweightPhases: input.mergeLightweightPhases } : {},
+        ...input.maxSubagentSummaryWords !== void 0 ? { maxSubagentSummaryWords: input.maxSubagentSummaryWords } : {},
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      return this.saveTokenOptimization(merged);
+    });
   }
   update(input) {
-    const base = input.profile ? createPermissionPreset(input.profile) : this.load();
-    const merged = {
-      ...base,
-      ...input.confirmFileOverwrites !== void 0 ? { confirmFileOverwrites: input.confirmFileOverwrites } : {},
-      ...input.confirmPhaseCheckpoints !== void 0 ? { confirmPhaseCheckpoints: input.confirmPhaseCheckpoints } : {},
-      ...input.confirmRiskyDependencies !== void 0 ? { confirmRiskyDependencies: input.confirmRiskyDependencies } : {},
-      ...input.confirmImportedSkillScripts !== void 0 ? { confirmImportedSkillScripts: input.confirmImportedSkillScripts } : {},
-      ...input.confirmDestructiveGit !== void 0 ? { confirmDestructiveGit: input.confirmDestructiveGit } : {},
-      ...input.confirmSensitiveFiles !== void 0 ? { confirmSensitiveFiles: input.confirmSensitiveFiles } : {},
-      ...input.confirmProductionDeploy !== void 0 ? { confirmProductionDeploy: input.confirmProductionDeploy } : {},
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    return this.save(merged);
+    return withFileLock(this.filePath, () => {
+      const base = input.profile ? createPermissionPreset(input.profile) : this.load();
+      const merged = {
+        ...base,
+        ...input.confirmFileOverwrites !== void 0 ? { confirmFileOverwrites: input.confirmFileOverwrites } : {},
+        ...input.confirmPhaseCheckpoints !== void 0 ? { confirmPhaseCheckpoints: input.confirmPhaseCheckpoints } : {},
+        ...input.confirmRiskyDependencies !== void 0 ? { confirmRiskyDependencies: input.confirmRiskyDependencies } : {},
+        ...input.confirmImportedSkillScripts !== void 0 ? { confirmImportedSkillScripts: input.confirmImportedSkillScripts } : {},
+        ...input.confirmDestructiveGit !== void 0 ? { confirmDestructiveGit: input.confirmDestructiveGit } : {},
+        ...input.confirmSensitiveFiles !== void 0 ? { confirmSensitiveFiles: input.confirmSensitiveFiles } : {},
+        ...input.confirmProductionDeploy !== void 0 ? { confirmProductionDeploy: input.confirmProductionDeploy } : {},
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      return this.save(merged);
+    });
   }
 };
 

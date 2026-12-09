@@ -76,8 +76,16 @@ export const ApprovalQueue: React.FC<Props> = ({
           const requester = getAgentDefinition(apr.requestedBy);
           return (
             <div key={apr.id} className="approval-card pending-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong>{apr.action}</strong>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 6,
+                }}
+              >
+                <strong style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{apr.action}</strong>
                 <span className="badge waiting_approval">{apr.gateType}</span>
               </div>
 
@@ -102,27 +110,41 @@ export const ApprovalQueue: React.FC<Props> = ({
                 )}
               </div>
 
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+              <div
+                className="approval-actions-row"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  alignItems: 'center',
+                  marginTop: 8,
+                  minWidth: 0,
+                }}
+              >
                 <input
-                  style={{ flex: 1 }}
+                  style={{ flex: '1 1 180px', minWidth: 0, maxWidth: '100%' }}
                   placeholder="Optional comment or revision feedback..."
                   value={comments[apr.id] ?? ''}
                   onChange={(e) => setComments({ ...comments, [apr.id]: e.target.value })}
                 />
-                <button
-                  className="btn-approve"
-                  disabled={busy}
-                  onClick={() => onResolve(apr.id, 'approved', comments[apr.id] ?? '')}
-                >
-                  Approve
-                </button>
-                <button
-                  className="btn-reject"
-                  disabled={busy}
-                  onClick={() => onResolve(apr.id, 'rejected', comments[apr.id] ?? '')}
-                >
-                  Reject
-                </button>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn-approve"
+                    disabled={busy}
+                    onClick={() => onResolve(apr.id, 'approved', comments[apr.id] ?? '')}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-reject"
+                    disabled={busy}
+                    onClick={() => onResolve(apr.id, 'rejected', comments[apr.id] ?? '')}
+                  >
+                    Reject
+                  </button>
+                </div>
               </div>
             </div>
           );
@@ -138,8 +160,16 @@ export const ApprovalQueue: React.FC<Props> = ({
         <>
           {paginatedResolved.map((apr) => (
             <div key={apr.id} className="approval-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 6,
+                }}
+              >
+                <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                   <strong>{apr.action}</strong>{' '}
                   <span className="brand-sub">({apr.gateType})</span>
                 </span>

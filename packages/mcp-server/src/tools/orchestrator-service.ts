@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  ANTIGRAVITY_MODEL_TIERS,
   LIFECYCLE_PHASES,
   WORKFLOW_PROFILES,
   resolveAgentId,
@@ -11,6 +12,7 @@ import {
   type ApprovalGateType,
   type ApprovalRequest,
   type Checkpoint,
+  type ContextHealth,
   type ContextRolloverMode,
   type CrewTask,
   type DashboardSnapshot,
@@ -42,9 +44,9 @@ import {
   calculateOverallProgress,
   computeParallelBatches,
   computeTaskFingerprint,
-  detectDependencyCycle,
   findDuplicateTask,
   getReadyTasks,
+  validateTaskDependencies,
 } from '../engine/dag-scheduler.js';
 import { ApprovalEngine } from '../engine/approval-engine.js';
 import { MessageBus } from '../engine/message-bus.js';
@@ -66,6 +68,35 @@ import {
   type CreateCustomAgentInput,
   type UpdateAgentInput,
 } from '../engine/agent-registry.js';
+
+const STALE_CREW_STATE_ENTRIES = [
+  'tasks.json',
+  'approvals.json',
+  'checkpoints.json',
+  'messages.jsonl',
+  'audit.jsonl',
+  'decisions.md',
+  'decisions.json',
+  'context-health.json',
+  'handoff-brief.md',
+  'notes',
+  'checkpoints',
+] as const;
+
+function normalizePathForCompare(p: string): string {
+  const resolved = path.resolve(p);
+  const parsedRoot = path.parse(resolved).root;
+  const trimmed =
+    resolved.length > parsedRoot.length ? resolved.replace(/[\\/]+$/, '') : resolved;
+  return process.platform === 'win32' ? trimmed.toLowerCase() : trimmed;
+}
+
+function cleanStaleCrewState(crewDir: string): void {
+  if (!fs.existsSync(crewDir)) return;
+  for (const entry of STALE_CREW_STATE_ENTRIES) {
+    fs.rmSync(path.join(crewDir, entry), { recursive: true, force: true });
+  }
+}
 
 export class OrchestratorService {
   readonly globalIndex: GlobalIndexStore;
@@ -112,6 +143,8 @@ export class OrchestratorService {
     rolloverMode?: ContextRolloverMode;
   }): ProjectConfig {
     const store = new WorkspaceStore(input.workspacePath);
+    // Clean any stale runtime artifacts from a previous project in this folder so the new project starts fresh
+    cleanStaleCrewState(store.crewDir);
     const now = new Date().toISOString();
     const tokConfig = this.preferences.loadTokenOptimization();
     const classification = classifyProjectWorkflowProfile({
@@ -214,14 +247,59 @@ export class OrchestratorService {
 
     const now = new Date().toISOString();
     const health = store.getContextHealth();
-    store.saveContextHealth({
-      ...health,
-      conversationId: trimmed,
-      updatedAt: now,
-    });
-    if (project.agents['crew-atlas']) {
-      project.agents['crew-atlas'].lastConversationId = trimmed;
-      project.agents['crew-atlas'].lastActiveAt = now;
+    const isNewHealthConversation = health.conversationId !== trimmed;
+    const liveTranscript = readConversationTranscriptTokens(trimmed, this.brainDir);
+    const atlas = project.agents['crew-atlas'];
+    const atlasWindowTokens =
+      ANTIGRAVITY_MODEL_TIERS[atlas?.activeModelTierKey ?? 'user_selected']
+        ?.defaultContextWindowTokens ?? 200_000;
+    const freshBytes = liveTranscript?.bytes ?? 0;
+    const freshTokens = liveTranscript?.estimatedTokens ?? 0;
+    const freshPct =
+      liveTranscript && atlasWindowTokens > 0
+        ? Math.min(100, Math.round((freshTokens / atlasWindowTokens) * 100))
+        : 0;
+    const freshLevel: ContextHealth['level'] =
+      freshPct >= 82 ? 'critical' : freshPct >= 70 ? 'warning' : 'healthy';
+
+    if (isNewHealthConversation) {
+      // Reset stale transcript/step/percent metrics so the previous conversation never bleeds into the new one
+      store.saveContextHealth({
+        conversationId: trimmed,
+        transcriptBytes: freshBytes,
+        stepCount: 0,
+        estimatedPercent: freshPct,
+        level: freshLevel,
+        rolloverMode: project.rolloverMode ?? health.rolloverMode,
+        metricSource: 'estimated_transcript_steps',
+        updatedAt: now,
+      });
+    } else {
+      store.saveContextHealth({
+        ...health,
+        conversationId: trimmed,
+        updatedAt: now,
+      });
+    }
+
+    if (atlas) {
+      const isNewAgentConversation = atlas.lastConversationId !== trimmed;
+      atlas.lastConversationId = trimmed;
+      atlas.lastActiveAt = now;
+      if (isNewAgentConversation) {
+        if (liveTranscript) {
+          atlas.transcriptBytes = liveTranscript.bytes;
+          atlas.estimatedTokensUsed = liveTranscript.estimatedTokens;
+          atlas.tokenMetricSource = 'transcript';
+          atlas.contextWindowTokens = atlasWindowTokens;
+          atlas.estimatedContextPercent = freshPct;
+        } else {
+          atlas.transcriptBytes = 0;
+          atlas.estimatedTokensUsed = 0;
+          atlas.tokenMetricSource = 'estimated';
+          atlas.estimatedContextPercent = 0;
+        }
+      }
       store.saveProject(project);
     }
     store.appendAudit({
@@ -700,8 +778,9 @@ export class OrchestratorService {
 
     const id = `task-${String(tasks.length + 1).padStart(3, '0')}-${crypto.randomBytes(2).toString('hex')}`;
     const dependsOn = input.dependsOn ?? [];
-    if (detectDependencyCycle(tasks, id, dependsOn)) {
-      throw new Error(`Dependency cycle detected when creating task "${input.title}".`);
+    const depCheck = validateTaskDependencies(tasks, id, dependsOn);
+    if (!depCheck.valid) {
+      throw new Error(`Invalid task dependencies for "${input.title}": ${depCheck.errors.join(' ')}`);
     }
 
     const tokConfig = this.preferences.loadTokenOptimization();
@@ -810,12 +889,54 @@ export class OrchestratorService {
       agent.active = true;
       agent.lastActiveAt = task.updatedAt;
       if (input.conversationId) {
-        agent.lastConversationId = input.conversationId;
-        const transcript = readConversationTranscriptTokens(input.conversationId, this.brainDir);
-        if (transcript) {
-          agent.transcriptBytes = transcript.bytes;
-          agent.estimatedTokensUsed = transcript.estimatedTokens;
-          agent.tokenMetricSource = 'transcript';
+        const trimmedConvId = input.conversationId.trim();
+        if (trimmedConvId.length > 0) {
+          const isNewConversation = agent.lastConversationId !== trimmedConvId;
+          agent.lastConversationId = trimmedConvId;
+          const transcript = readConversationTranscriptTokens(trimmedConvId, this.brainDir);
+          const tierKey =
+            task.modelTierKey ??
+            agent.activeModelTierKey ??
+            (task.assignedAgent === 'crew-atlas' ||
+            task.assignedAgent === 'crew-security' ||
+            task.assignedAgent === 'crew-architect'
+              ? 'user_selected'
+              : 'hydrogen');
+          const winTokens =
+            ANTIGRAVITY_MODEL_TIERS[tierKey]?.defaultContextWindowTokens ?? 1_000_000;
+          if (transcript) {
+            agent.transcriptBytes = transcript.bytes;
+            agent.estimatedTokensUsed = transcript.estimatedTokens;
+            agent.tokenMetricSource = 'transcript';
+            agent.contextWindowTokens = winTokens;
+            agent.estimatedContextPercent =
+              winTokens > 0
+                ? Math.min(100, Math.round((transcript.estimatedTokens / winTokens) * 100))
+                : 0;
+          } else if (isNewConversation) {
+            // Reset stale transcript metrics from previous conversation so old bytes never bleed in
+            agent.transcriptBytes = 0;
+            agent.estimatedTokensUsed = 0;
+            agent.tokenMetricSource = 'estimated';
+            agent.estimatedContextPercent = null;
+          }
+          if (task.assignedAgent === 'crew-atlas' && isNewConversation) {
+            const health = store.getContextHealth();
+            if (health.conversationId !== trimmedConvId) {
+              const freshBytes = transcript?.bytes ?? 0;
+              const freshPct = agent.estimatedContextPercent ?? 0;
+              store.saveContextHealth({
+                conversationId: trimmedConvId,
+                transcriptBytes: freshBytes,
+                stepCount: 0,
+                estimatedPercent: freshPct,
+                level: freshPct >= 82 ? 'critical' : freshPct >= 70 ? 'warning' : 'healthy',
+                rolloverMode: project.rolloverMode ?? health.rolloverMode,
+                metricSource: 'estimated_transcript_steps',
+                updatedAt: task.updatedAt,
+              });
+            }
+          }
         }
       }
       if (input.estimatedContextPercent !== undefined) {
@@ -942,7 +1063,7 @@ export class OrchestratorService {
     const tasks = store.getTasks();
     return {
       readyTasks: getReadyTasks(tasks, phaseFilter),
-      parallelBatches: computeParallelBatches(tasks),
+      parallelBatches: computeParallelBatches(tasks, phaseFilter),
       overallProgressPercent: calculateOverallProgress(tasks),
     };
   }
@@ -1169,37 +1290,6 @@ export class OrchestratorService {
           'Run `/compact` in your Antigravity chat (or start a fresh conversation) and resume via `crew_get_resume_state`.',
       });
       checkpointId = cp.id;
-      store.saveContextHealth({
-        conversationId: null,
-        transcriptBytes: 0,
-        stepCount: 0,
-        estimatedPercent: Math.min(100, Math.round((compactedTokens / windowTokens) * 100)),
-        level: 'healthy',
-        rolloverMode: project.rolloverMode,
-        metricSource: 'estimated_transcript_steps',
-        updatedAt: now,
-      });
-    }
-
-    const freshProject = store.getProject() ?? project;
-    const freshAgent = freshProject.agents[resolvedAgent];
-    if (freshAgent) {
-      freshAgent.lastConversationId = null;
-      freshAgent.compactedAt = now;
-      freshAgent.transcriptBytes = 0;
-      freshAgent.tokenMetricSource = 'estimated';
-      freshAgent.estimatedTokensUsed = compactedTokens;
-      freshAgent.contextWindowTokens = windowTokens;
-      freshAgent.estimatedContextPercent = Math.min(
-        100,
-        Math.round((compactedTokens / windowTokens) * 100),
-      );
-      freshAgent.lastNoteSummary = `Compacted context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)`;
-      if (freshProject.status === 'paused_context') {
-        freshProject.status = 'active';
-      }
-      store.saveProject(freshProject);
-      this.globalIndex.upsertProject(freshProject);
     }
 
     store.appendAudit({
@@ -1207,12 +1297,51 @@ export class OrchestratorService {
       agentId: resolvedAgent,
       summary: `Compacted ${agentDef?.name ?? resolvedAgent} context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)${checkpointId ? ` [checkpoint ${checkpointId}]` : ''}`,
       details: {
+        compactionReset: true,
         previousTokens: prevMetrics.estimatedTokensUsed,
         compactedTokens,
         notePath,
         checkpointId,
       },
     });
+
+    // Capture compactedAt AFTER all compaction writes (note, checkpoint, audit) finish so
+    // compaction's own events can never have timestamps > compactedAt and self-invalidate the reset.
+    const compactedAt = new Date().toISOString();
+    const compactedPct =
+      windowTokens > 0 ? Math.min(100, Math.round((compactedTokens / windowTokens) * 100)) : 0;
+
+    if (resolvedAgent === 'crew-atlas') {
+      store.saveContextHealth({
+        conversationId: null,
+        transcriptBytes: 0,
+        stepCount: 0,
+        estimatedPercent: compactedPct,
+        level: 'healthy',
+        rolloverMode: project.rolloverMode,
+        metricSource: 'estimated_transcript_steps',
+        updatedAt: compactedAt,
+      });
+    }
+
+    const freshProject = store.getProject() ?? project;
+    const freshAgent = freshProject.agents[resolvedAgent];
+    if (freshAgent) {
+      freshAgent.lastConversationId = null;
+      freshAgent.compactedAt = compactedAt;
+      freshAgent.transcriptBytes = 0;
+      freshAgent.tokenMetricSource = 'estimated';
+      freshAgent.estimatedTokensUsed = compactedTokens;
+      freshAgent.contextWindowTokens = windowTokens;
+      freshAgent.activeModelTierKey = prevMetrics.activeModelTierKey;
+      freshAgent.estimatedContextPercent = compactedPct;
+      freshAgent.lastNoteSummary = `Compacted context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)`;
+      if (freshProject.status === 'paused_context') {
+        freshProject.status = 'active';
+      }
+      store.saveProject(freshProject);
+      this.globalIndex.upsertProject(freshProject);
+    }
 
     return {
       agentId: resolvedAgent,
@@ -1546,10 +1675,19 @@ export class OrchestratorService {
       }
     }
 
-    let entries = [...indexedProjects];
+    const seenWorkspaceKeys = new Set<string>();
+    let entries = indexedProjects.filter((e) => {
+      const key = normalizePathForCompare(e.workspacePath);
+      if (seenWorkspaceKeys.has(key)) return false;
+      seenWorkspaceKeys.add(key);
+      return true;
+    });
     if (options?.workspacePath && options.workspacePath.trim().length > 0) {
       const targetPath = path.resolve(options.workspacePath);
-      const matching = entries.filter((e) => path.resolve(e.workspacePath) === targetPath);
+      const targetKey = normalizePathForCompare(targetPath);
+      const matching = entries.filter(
+        (e) => normalizePathForCompare(e.workspacePath) === targetKey,
+      );
       if (matching.length > 0) {
         entries = matching;
       } else {
@@ -1798,9 +1936,10 @@ export class OrchestratorService {
     });
 
     // Hydrate each agent's isolated per-project live transcript / estimated token usage & context window
-    const currentProjUsage = projectUsage.find(
-      (p) => path.resolve(p.workspacePath) === path.resolve(resolved),
-    );
+    const resolvedKey = normalizePathForCompare(resolved);
+    const currentProjUsage =
+      projectUsage.find((p) => normalizePathForCompare(p.workspacePath) === resolvedKey) ??
+      (project ? this.getProjectAgentUsage({ workspacePath: resolved })[0] : undefined);
     if (project && currentProjUsage) {
       const usageByAgent = new Map(currentProjUsage.agentUsage.map((u) => [u.agentId, u]));
       for (const [agentId, st] of Object.entries(project.agents)) {

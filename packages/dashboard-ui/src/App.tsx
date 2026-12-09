@@ -62,7 +62,23 @@ import {
 } from './components/Icons.js';
 import brandLogo from './assets/logo.svg';
 
-type TabKey = 'overview' | 'projects' | 'agents' | 'approvals' | 'skills' | 'logs' | 'memory';
+type TabKey = 'overview' | 'projects' | 'approvals' | 'skills' | 'logs' | 'memory';
+
+const VALID_TABS = new Set<TabKey>([
+  'overview',
+  'projects',
+  'approvals',
+  'skills',
+  'logs',
+  'memory',
+]);
+
+function normalizeFocusTab(focusTab: string | undefined): TabKey | null {
+  if (!focusTab) return null;
+  if (focusTab === 'agents') return 'overview';
+  if (VALID_TABS.has(focusTab as TabKey)) return focusTab as TabKey;
+  return 'overview';
+}
 
 const TEAM_ORDER: AgentTeam[] = [
   'management_analysis',
@@ -132,6 +148,10 @@ function formatErrorMessage(err: unknown): string {
 export const AppRoot: React.FC = () => {
   const appRef = useRef<App | null>(null);
   const inFlightRef = useRef(false);
+  const snapshotSeqRef = useRef(0);
+  const activeWorkspaceRef = useRef<string | undefined>(undefined);
+  const themeSaveInFlightRef = useRef(0);
+  const themeSeqRef = useRef(0);
 
   const [connected, setConnected] = useState(false);
   const [canMessage, setCanMessage] = useState(false);
@@ -182,7 +202,7 @@ export const AppRoot: React.FC = () => {
   }, [theme, hostTheme]);
 
   useEffect(() => {
-    if (data?.dashboardTheme) {
+    if (data?.dashboardTheme && themeSaveInFlightRef.current === 0) {
       setTheme(data.dashboardTheme);
     }
   }, [data?.dashboardTheme]);
@@ -269,70 +289,136 @@ export const AppRoot: React.FC = () => {
     [],
   );
 
+  const applyMutationSnapshot = useCallback(
+    (
+      snapshot: DashboardPayload | undefined,
+      quotaSummary?: QuotaSummaryPayload,
+      expectedWorkspace?: string,
+    ) => {
+      if (!snapshot) return;
+      if (
+        activeWorkspaceRef.current !== undefined &&
+        expectedWorkspace !== activeWorkspaceRef.current
+      ) {
+        return;
+      }
+      snapshotSeqRef.current += 1;
+      setData({ ...snapshot, quotaSummary });
+    },
+    [],
+  );
+
   const handleThemeChange = async (nextTheme: DashboardTheme) => {
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setTheme(nextTheme);
     if (!appRef.current) return;
+    const themeSeq = ++themeSeqRef.current;
+    themeSaveInFlightRef.current += 1;
+    snapshotSeqRef.current += 1;
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_set_theme', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         theme: nextTheme,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      if (themeSeq === themeSeqRef.current) {
+        applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
+      }
     } catch {
       // Keep local theme applied silently even if backend persistence fails transiently
+    } finally {
+      themeSaveInFlightRef.current = Math.max(0, themeSaveInFlightRef.current - 1);
     }
   };
 
   const refreshSnapshot = useCallback(
-    async (ws?: string) => {
-      if (!appRef.current || inFlightRef.current) return;
-      inFlightRef.current = true;
+    async (ws?: string, options?: { isBackgroundPoll?: boolean }) => {
+      if (!appRef.current) return;
+      const isBackgroundPoll = Boolean(options?.isBackgroundPoll);
+      if (isBackgroundPoll && inFlightRef.current) return;
+
+      const targetWs = ws || undefined;
+      const seq = ++snapshotSeqRef.current;
+      if (isBackgroundPoll) {
+        inFlightRef.current = true;
+      }
       try {
         const structured = await callUiTool<DashboardPayload>(
           'crew_ui_get_snapshot',
-          ws ? { workspacePath: ws } : {},
+          targetWs ? { workspacePath: targetWs } : {},
         );
+        // Drop stale response superseded by a newer poll, workspace switch, or mutation
+        if (seq !== snapshotSeqRef.current) return;
+        // Drop background poll response if active workspace changed while in flight
+        if (isBackgroundPoll && targetWs !== activeWorkspaceRef.current) return;
+        if (
+          targetWs !== undefined &&
+          activeWorkspaceRef.current !== undefined &&
+          targetWs !== activeWorkspaceRef.current
+        ) {
+          return;
+        }
         if (structured && Object.keys(structured).length > 0) {
           setData(structured);
-          if (structured.project?.workspacePath && !ws) {
+          if (structured.project?.workspacePath && !targetWs) {
+            activeWorkspaceRef.current = structured.project.workspacePath;
             setSelectedWorkspace(structured.project.workspacePath);
           }
         }
       } catch {
         // Ignore transient poll errors while view unmounts
       } finally {
-        inFlightRef.current = false;
+        if (isBackgroundPoll) {
+          inFlightRef.current = false;
+        }
       }
     },
     [callUiTool],
   );
 
+  const handleSwitchWorkspace = useCallback(
+    async (nextWorkspace: string) => {
+      const normalized = nextWorkspace || undefined;
+      activeWorkspaceRef.current = normalized;
+      snapshotSeqRef.current += 1;
+      setSelectedWorkspace(nextWorkspace);
+      await refreshSnapshot(normalized);
+    },
+    [refreshSnapshot],
+  );
+
   useEffect(() => {
+    let cancelled = false;
     const app = new App({ name: 'Helion Crew Dashboard', version: '1.0.0' }, {});
     appRef.current = app;
 
     // Register handlers BEFORE connect() per MCP Apps spec
     app.ontoolresult = (result) => {
-      if (result.isError) return;
+      if (cancelled || result.isError) return;
       const structured = result.structuredContent as unknown as DashboardPayload | undefined;
       if (structured) {
+        snapshotSeqRef.current += 1;
         setData(structured);
         if (structured.project?.workspacePath) {
+          activeWorkspaceRef.current = structured.project.workspacePath;
           setSelectedWorkspace(structured.project.workspacePath);
         }
         if (structured.focusTab === 'settings') {
           setShowSettings(true);
         } else if (structured.focusTab) {
           setShowSettings(false);
-          setActiveTab(structured.focusTab);
+          const normalizedTab = normalizeFocusTab(structured.focusTab);
+          if (normalizedTab) {
+            setActiveTab(normalizedTab);
+          }
         }
       }
     };
 
     app.onhostcontextchanged = (ctx) => {
+      if (cancelled) return;
       if (ctx.theme === 'light' || ctx.theme === 'dark') {
         setHostTheme(ctx.theme);
       }
@@ -342,6 +428,14 @@ export const AppRoot: React.FC = () => {
     app
       .connect()
       .then(() => {
+        if (cancelled) {
+          try {
+            void Promise.resolve(app.close?.()).catch(() => {});
+          } catch {
+            // ignore close errors on late connect
+          }
+          return;
+        }
         setConnected(true);
         const ctx = app.getHostContext();
         if (ctx?.theme === 'light' || ctx?.theme === 'dark') {
@@ -351,11 +445,26 @@ export const AppRoot: React.FC = () => {
 
         const caps = app.getHostCapabilities() as Record<string, unknown> | undefined;
         setCanMessage(Boolean(caps && 'message' in caps && caps.message));
-        void refreshSnapshot();
+        void refreshSnapshot(activeWorkspaceRef.current);
       })
       .catch(() => {
-        setConnected(false);
+        if (!cancelled) {
+          setConnected(false);
+        }
       });
+
+    return () => {
+      cancelled = true;
+      if (appRef.current === app) {
+        appRef.current = null;
+      }
+      setConnected(false);
+      try {
+        void Promise.resolve(app.close?.()).catch(() => {});
+      } catch {
+        // ignore close errors on unmount
+      }
+    };
   }, [refreshSnapshot]);
 
   // Single-flight background polling (paused when document hidden)
@@ -363,7 +472,9 @@ export const AppRoot: React.FC = () => {
     if (!connected) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void refreshSnapshot(selectedWorkspace || undefined);
+        void refreshSnapshot(activeWorkspaceRef.current ?? (selectedWorkspace || undefined), {
+          isBackgroundPoll: true,
+        });
       }
     }, 5000);
     return () => window.clearInterval(timer);
@@ -376,20 +487,19 @@ export const AppRoot: React.FC = () => {
   ) => {
     const app = appRef.current;
     if (!app) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_resolve_approval', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         approvalId,
         decision,
         userComment: userComment || undefined,
       });
-      if (body.snapshot) {
-        setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      }
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
       if (canMessage) {
         let chatNotified = false;
         let chatError: string | null = null;
@@ -455,18 +565,17 @@ export const AppRoot: React.FC = () => {
     hardStopMinutes?: number;
   }) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_update_quota', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         ...patch,
       });
-      if (body.snapshot) {
-        setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      }
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
       if (patch.resetWindowNow) {
         pushNotification({
           tone: 'info',
@@ -487,18 +596,17 @@ export const AppRoot: React.FC = () => {
 
   const handleRolloverChange = async (mode: ContextRolloverMode) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_set_rollover_mode', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         mode,
       });
-      if (body.snapshot) {
-        setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      }
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -512,18 +620,17 @@ export const AppRoot: React.FC = () => {
 
   const handleCreateCheckpoint = async (note: string) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_create_checkpoint', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         note,
       });
-      if (body.snapshot) {
-        setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      }
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
       pushNotification({
         tone: 'success',
         title: 'Checkpoint saved',
@@ -542,6 +649,7 @@ export const AppRoot: React.FC = () => {
 
   const handleImportGitHubSkills = async (repoUrl: string, skillPaths?: string[]) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
@@ -549,13 +657,11 @@ export const AppRoot: React.FC = () => {
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_skill_import_github', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         repoUrl,
         skillPaths,
       });
-      if (body.snapshot) {
-        setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
-      }
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
       pushNotification({
         tone: 'success',
         title: 'GitHub skills imported',
@@ -574,17 +680,18 @@ export const AppRoot: React.FC = () => {
 
   const handleToggleSkill = async (skillId: string, enabled: boolean) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_skill_toggle', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         skillId,
         enabled,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -598,17 +705,18 @@ export const AppRoot: React.FC = () => {
 
   const handleAssignSkill = async (skillId: string, agentIds: string[]) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_skill_assign', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         skillId,
         agentIds,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -622,16 +730,17 @@ export const AppRoot: React.FC = () => {
 
   const handleUpdateSkill = async (skillId: string) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_skill_update', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         skillId,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -645,16 +754,17 @@ export const AppRoot: React.FC = () => {
 
   const handleRemoveSkill = async (skillId: string) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_skill_remove', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         skillId,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
       pushNotification({
         tone: 'warning',
         title: 'Skill removed',
@@ -675,6 +785,7 @@ export const AppRoot: React.FC = () => {
     patch: Partial<PermissionPreferences> & { profile?: PermissionProfile },
   ) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
@@ -682,10 +793,10 @@ export const AppRoot: React.FC = () => {
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_set_permissions', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         ...patch,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -708,16 +819,17 @@ export const AppRoot: React.FC = () => {
     maxSubagentSummaryWords?: number;
   }) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_set_token_settings', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         ...patch,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -731,16 +843,17 @@ export const AppRoot: React.FC = () => {
 
   const handleUpdateWorkflowProfile = async (workflowProfile: WorkflowProfile) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_set_workflow_profile', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         workflowProfile,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -754,17 +867,18 @@ export const AppRoot: React.FC = () => {
 
   const handleSlimSkills = async (skillId?: string, restoreFull?: boolean) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_skill_slim', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         skillId,
         restoreFull,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -778,16 +892,17 @@ export const AppRoot: React.FC = () => {
 
   const handleSyncProjectSkills = async (restoreAll?: boolean) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_sync_project_skills', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         restoreAll,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -801,6 +916,7 @@ export const AppRoot: React.FC = () => {
 
   const handleCreateAgent = async (payload: NewAgentPayload) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
@@ -808,10 +924,10 @@ export const AppRoot: React.FC = () => {
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_agent_create', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         ...payload,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
       setShowCreateAgent(false);
       pushNotification({
         tone: 'success',
@@ -837,16 +953,17 @@ export const AppRoot: React.FC = () => {
     customInstructions?: string;
   }) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_agent_rename', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         ...patch,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
     } catch (err) {
       pushNotification({
         tone: 'error',
@@ -860,16 +977,17 @@ export const AppRoot: React.FC = () => {
 
   const handleDeleteAgent = async (agentId: string) => {
     if (!appRef.current) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_agent_delete', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         agentId,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
       pushNotification({
         tone: 'warning',
         title: 'Custom agent deleted',
@@ -889,6 +1007,7 @@ export const AppRoot: React.FC = () => {
   const handleCompactAgentContext = async (agentId: string) => {
     const app = appRef.current;
     if (!app) return;
+    const reqWorkspace = activeWorkspaceRef.current ?? (selectedWorkspace || undefined);
     setBusy(true);
     try {
       const body = await callUiTool<{
@@ -902,10 +1021,10 @@ export const AppRoot: React.FC = () => {
         snapshot?: DashboardPayload;
         quotaSummary?: QuotaSummaryPayload;
       }>('crew_ui_compact_agent_context', {
-        workspacePath: selectedWorkspace || undefined,
+        workspacePath: reqWorkspace,
         agentId,
       });
-      if (body.snapshot) setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
+      applyMutationSnapshot(body.snapshot, body.quotaSummary, reqWorkspace);
 
       const out = body.outcome;
       if (out?.isCoordinator) {
@@ -1007,9 +1126,11 @@ export const AppRoot: React.FC = () => {
       }
 
       if (launch.workspacePath) {
+        activeWorkspaceRef.current = launch.workspacePath;
         setSelectedWorkspace(launch.workspacePath);
       }
       if (body.snapshot) {
+        snapshotSeqRef.current += 1;
         setData({ ...body.snapshot, quotaSummary: body.quotaSummary });
       }
       setShowSettings(false);
@@ -1041,9 +1162,11 @@ export const AppRoot: React.FC = () => {
                   workspacePath: launch.workspacePath,
                   conversationId: convId,
                 });
-                if (linkBody.snapshot) {
-                  setData({ ...linkBody.snapshot, quotaSummary: linkBody.quotaSummary });
-                }
+                applyMutationSnapshot(
+                  linkBody.snapshot,
+                  linkBody.quotaSummary,
+                  launch.workspacePath || undefined,
+                );
               } catch {
                 // Non-fatal: PreInvocation hook will also bind conversationId automatically
               }
@@ -1128,24 +1251,22 @@ export const AppRoot: React.FC = () => {
 
   const handleSelectProject = useCallback(
     async (workspacePath: string, switchToOverview = false) => {
-      setSelectedWorkspace(workspacePath);
-      await refreshSnapshot(workspacePath);
+      await handleSwitchWorkspace(workspacePath);
       if (switchToOverview) {
         setActiveTab('overview');
       }
     },
-    [refreshSnapshot],
+    [handleSwitchWorkspace],
   );
 
   const handleInspectAgentInProject = useCallback(
     async (workspacePath: string, agentId: string) => {
-      if (workspacePath && workspacePath !== selectedWorkspace) {
-        setSelectedWorkspace(workspacePath);
-        await refreshSnapshot(workspacePath);
+      if (workspacePath && workspacePath !== activeWorkspaceRef.current) {
+        await handleSwitchWorkspace(workspacePath);
       }
       setSelectedAgentId(agentId);
     },
-    [selectedWorkspace, refreshSnapshot],
+    [handleSwitchWorkspace],
   );
 
   const quota = useMemo(() => computeQuotaFallback(data), [data]);
@@ -1291,11 +1412,11 @@ export const AppRoot: React.FC = () => {
           </button>
           {data && data.projectsIndex.length > 0 && (
             <select
+              className="workspace-select"
               aria-label="Active Project Workspace"
               value={selectedWorkspace}
               onChange={(e) => {
-                setSelectedWorkspace(e.target.value);
-                void refreshSnapshot(e.target.value);
+                void handleSwitchWorkspace(e.target.value);
               }}
             >
               {data.projectsIndex.map((p) => (
@@ -1306,9 +1427,10 @@ export const AppRoot: React.FC = () => {
             </select>
           )}
           <button
+            type="button"
             className="btn-with-icon"
             disabled={busy}
-            onClick={() => void refreshSnapshot(selectedWorkspace || undefined)}
+            onClick={() => void refreshSnapshot(activeWorkspaceRef.current ?? (selectedWorkspace || undefined))}
           >
             <IconRefresh size={14} className={busy ? 'icon-spin' : ''} />
             <span>Refresh</span>
@@ -1751,8 +1873,17 @@ export const AppRoot: React.FC = () => {
                     return (
                       <div
                         key={def.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Inspect ${def.name} (${def.role}), status ${st.status}`}
                         className={`agent-card status-${st.status} ${st.active ? '' : 'inactive-card'}`}
                         onClick={() => setSelectedAgentId(def.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedAgentId(def.id);
+                          }
+                        }}
                       >
                         <div className="agent-top">
                           <div className="agent-identity">

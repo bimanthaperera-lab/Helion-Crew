@@ -8,6 +8,27 @@ const PRIORITY_WEIGHT: Record<TaskPriority, number> = {
   low: 1,
 };
 
+export interface DependencyValidationResult {
+  valid: boolean;
+  missingDependencyIds: string[];
+  selfDependency: boolean;
+  hasCycle: boolean;
+  errors: string[];
+}
+
+export type DeadlockReason =
+  | 'upstream_failed'
+  | 'upstream_cancelled'
+  | 'upstream_blocked'
+  | 'missing_dependency'
+  | 'dependency_cycle';
+
+export interface DeadlockedTaskInfo {
+  task: CrewTask;
+  reason: DeadlockReason;
+  blockingDependencyIds: string[];
+}
+
 export function computeTaskFingerprint(phase: number, title: string, assignedAgent: string): string {
   const normalized = `${phase}|${assignedAgent.toLowerCase().trim()}|${title
     .toLowerCase()
@@ -16,10 +37,18 @@ export function computeTaskFingerprint(phase: number, title: string, assignedAge
   return crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 16);
 }
 
-export function detectDependencyCycle(tasks: CrewTask[], newTaskId: string, dependsOn: string[]): boolean {
+export function detectDependencyCycle(
+  tasks: CrewTask[],
+  newTaskId: string,
+  dependsOn: string[],
+): boolean {
+  if (dependsOn.includes(newTaskId)) {
+    return true;
+  }
+
   const adjacency = new Map<string, string[]>();
   for (const t of tasks) {
-    adjacency.set(t.id, t.dependsOn);
+    adjacency.set(t.id, t.dependsOn ?? []);
   }
   adjacency.set(newTaskId, dependsOn);
 
@@ -41,8 +70,150 @@ export function detectDependencyCycle(tasks: CrewTask[], newTaskId: string, depe
   return dfs(newTaskId);
 }
 
+export function validateTaskDependencies(
+  tasks: CrewTask[],
+  taskId: string,
+  dependsOn: string[],
+): DependencyValidationResult {
+  const existingIds = new Set(tasks.map((t) => t.id));
+  const selfDependency = dependsOn.includes(taskId);
+  const missingDependencyIds = [
+    ...new Set(dependsOn.filter((depId) => depId !== taskId && !existingIds.has(depId))),
+  ];
+  const hasCycle = detectDependencyCycle(tasks, taskId, dependsOn);
+
+  const errors: string[] = [];
+  if (selfDependency) {
+    errors.push(`Task "${taskId}" cannot depend on itself.`);
+  }
+  if (missingDependencyIds.length > 0) {
+    errors.push(`Missing dependency task ID(s): ${missingDependencyIds.join(', ')}.`);
+  }
+  if (hasCycle && !selfDependency) {
+    errors.push(`Dependency cycle detected involving task "${taskId}".`);
+  }
+
+  return {
+    valid: !selfDependency && missingDependencyIds.length === 0 && !hasCycle,
+    missingDependencyIds,
+    selfDependency,
+    hasCycle,
+    errors,
+  };
+}
+
 export function findDuplicateTask(tasks: CrewTask[], fingerprint: string): CrewTask | undefined {
   return tasks.find((t) => t.fingerprint === fingerprint && t.status !== 'cancelled');
+}
+
+export function findDeadlockedTasks(tasks: CrewTask[], phaseFilter?: number): DeadlockedTaskInfo[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const deadlocked: DeadlockedTaskInfo[] = [];
+
+  for (const task of tasks) {
+    if (task.status !== 'pending') continue;
+    if (phaseFilter !== undefined && task.phase !== phaseFilter) continue;
+
+    const blockingIds = new Set<string>();
+    const reasons = new Set<DeadlockReason>();
+    const visited = new Set<string>();
+    const stack = new Set<string>([task.id]);
+
+    const inspectDep = (depId: string): void => {
+      if (stack.has(depId)) {
+        reasons.add('dependency_cycle');
+        blockingIds.add(depId);
+        return;
+      }
+      const depTask = byId.get(depId);
+      if (!depTask) {
+        reasons.add('missing_dependency');
+        blockingIds.add(depId);
+        return;
+      }
+      if (depTask.status === 'completed') {
+        return;
+      }
+      if (depTask.status === 'failed') {
+        reasons.add('upstream_failed');
+        blockingIds.add(depId);
+        return;
+      }
+      if (depTask.status === 'cancelled') {
+        reasons.add('upstream_cancelled');
+        blockingIds.add(depId);
+        return;
+      }
+      if (depTask.status === 'blocked') {
+        reasons.add('upstream_blocked');
+        blockingIds.add(depId);
+        return;
+      }
+      if (visited.has(depId)) {
+        return;
+      }
+      visited.add(depId);
+      stack.add(depId);
+      for (const upstreamId of depTask.dependsOn ?? []) {
+        inspectDep(upstreamId);
+      }
+      stack.delete(depId);
+    };
+
+    for (const depId of task.dependsOn ?? []) {
+      inspectDep(depId);
+    }
+
+    if (reasons.size > 0) {
+      const priorityOrder: DeadlockReason[] = [
+        'dependency_cycle',
+        'missing_dependency',
+        'upstream_failed',
+        'upstream_cancelled',
+        'upstream_blocked',
+      ];
+      const reason = priorityOrder.find((r) => reasons.has(r)) ?? 'upstream_blocked';
+      deadlocked.push({
+        task,
+        reason,
+        blockingDependencyIds: [...blockingIds],
+      });
+    }
+  }
+
+  return deadlocked.sort((a, b) => {
+    const pDiff = PRIORITY_WEIGHT[b.task.priority] - PRIORITY_WEIGHT[a.task.priority];
+    if (pDiff !== 0) return pDiff;
+    return a.task.createdAt.localeCompare(b.task.createdAt);
+  });
+}
+
+export function propagateBlockedDependencies(tasks: CrewTask[]): {
+  tasks: CrewTask[];
+  newlyBlockedTaskIds: string[];
+} {
+  const deadlocked = findDeadlockedTasks(tasks);
+  if (deadlocked.length === 0) {
+    return { tasks: tasks.map((t) => ({ ...t })), newlyBlockedTaskIds: [] };
+  }
+
+  const byTaskId = new Map(deadlocked.map((d) => [d.task.id, d]));
+  const now = new Date().toISOString();
+  const newlyBlockedTaskIds: string[] = [];
+
+  const updated = tasks.map((t) => {
+    const info = byTaskId.get(t.id);
+    if (!info) return { ...t };
+    newlyBlockedTaskIds.push(t.id);
+    return {
+      ...t,
+      status: 'blocked' as TaskStatus,
+      lastError: `Blocked (${info.reason}): dependency ${info.blockingDependencyIds.join(', ')}`,
+      updatedAt: now,
+    };
+  });
+
+  return { tasks: updated, newlyBlockedTaskIds };
 }
 
 export function getReadyTasks(tasks: CrewTask[], phaseFilter?: number): CrewTask[] {
@@ -50,7 +221,9 @@ export function getReadyTasks(tasks: CrewTask[], phaseFilter?: number): CrewTask
   const ready = tasks.filter((task) => {
     if (task.status !== 'pending') return false;
     if (phaseFilter !== undefined && task.phase !== phaseFilter) return false;
-    return task.dependsOn.every((depId) => byId.get(depId)?.status === 'completed');
+    return (task.dependsOn ?? []).every(
+      (depId) => depId !== task.id && byId.get(depId)?.status === 'completed',
+    );
   });
 
   return ready.sort((a, b) => {
@@ -60,28 +233,39 @@ export function getReadyTasks(tasks: CrewTask[], phaseFilter?: number): CrewTask
   });
 }
 
-export function computeParallelBatches(tasks: CrewTask[]): CrewTask[][] {
-  const remaining = new Map(tasks.filter((t) => t.status !== 'cancelled').map((t) => [t.id, t]));
+export function computeParallelBatches(tasks: CrewTask[], phaseFilter?: number): CrewTask[][] {
   const completed = new Set<string>();
-  const batches: CrewTask[][] = [];
+  const remaining = new Map<string, CrewTask>();
 
-  for (const t of remaining.values()) {
+  for (const t of tasks) {
     if (t.status === 'completed') {
       completed.add(t.id);
-      remaining.delete(t.id);
+      continue;
     }
+    if (t.status === 'cancelled' || t.status === 'failed' || t.status === 'blocked') {
+      continue;
+    }
+    if (phaseFilter !== undefined && t.phase !== phaseFilter) {
+      continue;
+    }
+    remaining.set(t.id, t);
   }
 
-  let guard = 0;
-  while (remaining.size > 0 && guard < 100) {
-    guard++;
+  const batches: CrewTask[][] = [];
+  const maxIterations = remaining.size + 1;
+
+  for (let iter = 0; remaining.size > 0 && iter < maxIterations; iter += 1) {
     const batch: CrewTask[] = [];
     for (const task of remaining.values()) {
-      const depsMet = task.dependsOn.every((d) => completed.has(d) || !remaining.has(d));
+      const depsMet = (task.dependsOn ?? []).every((d) => d !== task.id && completed.has(d));
       if (depsMet) batch.push(task);
     }
     if (batch.length === 0) break;
-    batch.sort((a, b) => PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]);
+    batch.sort((a, b) => {
+      const pDiff = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
+      if (pDiff !== 0) return pDiff;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
     batches.push(batch);
     for (const t of batch) {
       completed.add(t.id);
@@ -97,7 +281,10 @@ export function calculateOverallProgress(tasks: CrewTask[]): number {
   if (active.length === 0) return 0;
   const sum = active.reduce((acc, t) => {
     if (t.status === 'completed') return acc + 100;
-    return acc + t.progressPercent;
+    const pct = Number.isFinite(t.progressPercent)
+      ? Math.min(100, Math.max(0, t.progressPercent))
+      : 0;
+    return acc + pct;
   }, 0);
   return Math.round(sum / active.length);
 }

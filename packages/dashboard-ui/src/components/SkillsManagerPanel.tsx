@@ -101,15 +101,15 @@ export const SkillsManagerPanel: React.FC<Props> = ({
           <IconDownload size={14} />
           <span>Import reusable skills from GitHub (Claude SKILL.md &amp; Antigravity)</span>
         </h3>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8, minWidth: 0 }}>
           <input
-            style={{ flex: 2, minWidth: 220 }}
+            style={{ flex: '2 1 180px', minWidth: 0, maxWidth: '100%' }}
             placeholder="owner/repo or https://github.com/owner/repo(/tree/main/skills/name)"
             value={repoUrl}
             onChange={(e) => setRepoUrl(e.target.value)}
           />
           <input
-            style={{ flex: 1, minWidth: 180 }}
+            style={{ flex: '1 1 150px', minWidth: 0, maxWidth: '100%' }}
             placeholder="Optional skill names (comma-separated)"
             value={skillFilterInput}
             onChange={(e) => setSkillFilterInput(e.target.value)}
@@ -208,7 +208,7 @@ export const SkillsManagerPanel: React.FC<Props> = ({
 
       {/* Compatibility Filters & Token Slimming Actions */}
       <div className="toolbar-row">
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', minWidth: 0, maxWidth: '100%' }}>
           {(
             [
               ['all', `All (${allSkills.length})`],
@@ -230,7 +230,16 @@ export const SkillsManagerPanel: React.FC<Props> = ({
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: 6,
+            flexWrap: 'wrap',
+            marginLeft: 'auto',
+            minWidth: 0,
+            maxWidth: '100%',
+          }}
+        >
           {onSlimSkills && allSkills.length > 0 && (
             <>
               <button
@@ -300,9 +309,9 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                   flexWrap: 'wrap',
                 }}
               >
-                <div style={{ flex: '1 1 300px', minWidth: 0 }}>
+                <div style={{ flex: '1 1 220px', minWidth: 0, maxWidth: '100%' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <strong style={{ fontSize: 14 }}>{skill.displayName}</strong>
+                    <strong style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{skill.displayName}</strong>
                     <span className={`badge ${badgeClass}`}>{skill.compatibility}</span>
                     <span className={`badge ${skill.enabled ? 'working' : 'inactive'}`}>
                       {skill.enabled ? 'ENABLED' : 'DISABLED'}
@@ -323,10 +332,10 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                       <span className="badge">★ {skill.source.stars.toLocaleString()}</span>
                     )}
                   </div>
-                  <div className="brand-sub" style={{ marginTop: 3 }}>
+                  <div className="brand-sub" style={{ marginTop: 3, overflowWrap: 'anywhere' }}>
                     {skill.description}
                   </div>
-                  <div className="brand-sub" style={{ marginTop: 2 }}>
+                  <div className="brand-sub" style={{ marginTop: 2, overflowWrap: 'anywhere' }}>
                     Source: {skill.source.repo ?? 'local'}{' '}
                     {skill.source.pathInRepo ? `(${skill.source.pathInRepo})` : ''} •{' '}
                     {skill.analysis.scripts.length} script(s) •{' '}
@@ -337,12 +346,15 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                 </div>
 
                 <div
+                  className="skill-card-actions"
                   style={{
                     display: 'flex',
                     gap: 6,
                     flexWrap: 'wrap',
-                    flexShrink: 0,
-                    justifyContent: 'flex-end',
+                    flex: '0 1 auto',
+                    minWidth: 0,
+                    maxWidth: '100%',
+                    justifyContent: 'flex-start',
                     marginLeft: 'auto',
                   }}
                 >
@@ -517,7 +529,10 @@ export const SkillsManagerPanel: React.FC<Props> = ({
                               </code>{' '}
                               — {w.summary}
                               {w.snippet && (
-                                <div className="brand-sub" style={{ fontFamily: 'monospace' }}>
+                                <div
+                                  className="brand-sub"
+                                  style={{ fontFamily: 'monospace', overflowWrap: 'anywhere', wordBreak: 'break-word' }}
+                                >
                                   {w.snippet}
                                 </div>
                               )}

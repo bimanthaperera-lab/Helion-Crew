@@ -21946,6 +21946,7 @@ var AgentMessageSchema = external_exports.object({
   body: external_exports.string(),
   kind: external_exports.enum(["delegation", "handoff", "question", "blocker", "review", "resolution"]),
   read: external_exports.boolean(),
+  readBy: external_exports.array(external_exports.string()).optional(),
   createdAt: external_exports.string()
 });
 var AuditEventSchema = external_exports.object({
@@ -22376,35 +22377,169 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 var CREW_DIR_NAME = ".ai-dev-crew";
+var LOCK_STALE_MS = 1e4;
+var LOCK_TIMEOUT_MS = 12e3;
+var RENAME_RETRY_BACKOFF_MS = [10, 20, 40, 80, 120, 200];
+var TRANSIENT_RENAME_CODES = /* @__PURE__ */ new Set(["EPERM", "EBUSY", "EACCES"]);
+var SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+var ACTIVE_PROCESS_LOCKS = /* @__PURE__ */ new Set();
+function sleepSync(ms) {
+  if (ms <= 0) return;
+  try {
+    Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+    }
+  }
+}
+function normalizeLockKey(lockPath) {
+  const resolved = path.resolve(lockPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+function withFileLock(targetPath, fn) {
+  const lockPath = `${path.resolve(targetPath)}.lock`;
+  const lockKey = normalizeLockKey(lockPath);
+  if (ACTIVE_PROCESS_LOCKS.has(lockKey)) {
+    return fn();
+  }
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  let attempt = 0;
+  while (true) {
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      try {
+        fs.writeSync(fd, `${process.pid}:${Date.now()}
+`);
+      } finally {
+        fs.closeSync(fd);
+      }
+      break;
+    } catch (err) {
+      const code = err?.code;
+      if (code !== "EEXIST" && code !== "EPERM" && code !== "EACCES") {
+        throw err;
+      }
+      let unlinkedStale = false;
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+          try {
+            fs.unlinkSync(lockPath);
+            unlinkedStale = true;
+          } catch {
+          }
+        }
+      } catch (statErr) {
+        const statCode = statErr?.code;
+        if (code !== "EEXIST" && statCode === "ENOENT") {
+          throw err;
+        }
+        if (statCode === "ENOENT") {
+          unlinkedStale = true;
+        }
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out acquiring file lock for ${targetPath} after ${LOCK_TIMEOUT_MS}ms`);
+      }
+      if (unlinkedStale) {
+        attempt += 1;
+        continue;
+      }
+      attempt += 1;
+      const delayMs = Math.min(100, 5 + attempt * 5);
+      sleepSync(delayMs);
+    }
+  }
+  ACTIVE_PROCESS_LOCKS.add(lockKey);
+  try {
+    return fn();
+  } finally {
+    ACTIVE_PROCESS_LOCKS.delete(lockKey);
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+    }
+  }
+}
 function getCrewDir(workspacePath) {
   return path.join(workspacePath, CREW_DIR_NAME);
 }
-function atomicWriteJson(filePath, data) {
+function atomicWriteText(filePath, content) {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + "\n", "utf8");
-  fs.renameSync(tmpPath, filePath);
+  let renamed = false;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        fs.renameSync(tmpPath, filePath);
+        renamed = true;
+        return;
+      } catch (err) {
+        const code = err?.code;
+        if (!code || !TRANSIENT_RENAME_CODES.has(code) || attempt >= RENAME_RETRY_BACKOFF_MS.length) {
+          throw err;
+        }
+        sleepSync(RENAME_RETRY_BACKOFF_MS[attempt]);
+      }
+    }
+  } finally {
+    if (!renamed) {
+      try {
+        if (fs.existsSync(tmpPath)) {
+          fs.unlinkSync(tmpPath);
+        }
+      } catch {
+      }
+    }
+  }
+}
+function atomicWriteJson(filePath, data) {
+  atomicWriteText(filePath, JSON.stringify(data, null, 2) + "\n");
 }
 function readJsonSafe(filePath, fallback) {
   try {
     if (!fs.existsSync(filePath)) return fallback;
     const raw = fs.readFileSync(filePath, "utf8");
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      return Array.isArray(parsed) ? parsed : fallback;
+    }
+    if (fallback !== null && typeof fallback === "object") {
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return fallback;
+      }
+      return parsed;
+    }
+    if (fallback === null) {
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return fallback;
+      }
+      return parsed;
+    }
+    if (typeof parsed !== typeof fallback) {
+      return fallback;
+    }
+    return parsed;
   } catch {
     return fallback;
   }
 }
 function appendJsonl(filePath, entry) {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(filePath, JSON.stringify(entry) + "\n", "utf8");
+  withFileLock(filePath, () => {
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(filePath, JSON.stringify(entry) + "\n", "utf8");
+  });
 }
-function readJsonl(filePath, limit = 500) {
+function readJsonl(filePath, limit) {
   try {
     if (!fs.existsSync(filePath)) return [];
     const lines = fs.readFileSync(filePath, "utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
-    const sliced = limit > 0 ? lines.slice(-limit) : lines;
+    const sliced = limit !== void 0 && Number.isFinite(limit) && limit > 0 ? lines.slice(-Math.floor(limit)) : lines;
     const result = [];
     for (const line of sliced) {
       try {
@@ -22458,38 +22593,53 @@ var WorkspaceStore = class {
     return readJsonSafe(this.p("project.json"), null);
   }
   saveProject(project) {
-    this.ensureDirs();
-    project.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    atomicWriteJson(this.p("project.json"), project);
+    const filePath = this.p("project.json");
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      project.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      atomicWriteJson(filePath, project);
+    });
   }
   getTasks() {
     return readJsonSafe(this.p("tasks.json"), []);
   }
   saveTasks(tasks) {
-    this.ensureDirs();
-    atomicWriteJson(this.p("tasks.json"), tasks);
+    const filePath = this.p("tasks.json");
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, tasks);
+    });
   }
   getApprovals() {
     return readJsonSafe(this.p("approvals.json"), []);
   }
   saveApprovals(approvals) {
-    this.ensureDirs();
-    atomicWriteJson(this.p("approvals.json"), approvals);
+    const filePath = this.p("approvals.json");
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, approvals);
+    });
   }
-  getMessages(limit = 300) {
+  getMessagesFilePath() {
+    return this.p("messages.jsonl");
+  }
+  getMessages(limit) {
     return readJsonl(this.p("messages.jsonl"), limit);
+  }
+  getAllMessages() {
+    return readJsonl(this.p("messages.jsonl"), 0);
   }
   appendMessage(message) {
     this.ensureDirs();
     appendJsonl(this.p("messages.jsonl"), message);
   }
   saveAllMessages(messages) {
-    this.ensureDirs();
-    const content = messages.map((m) => JSON.stringify(m)).join("\n") + (messages.length ? "\n" : "");
     const filePath = this.p("messages.jsonl");
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, content, "utf8");
-    fs.renameSync(tmp, filePath);
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      const content = messages.map((m) => JSON.stringify(m)).join("\n") + (messages.length ? "\n" : "");
+      atomicWriteText(filePath, content);
+    });
   }
   getAuditLog(limit = 300) {
     return readJsonl(this.p("audit.jsonl"), limit);
@@ -22518,8 +22668,11 @@ var WorkspaceStore = class {
     });
   }
   saveContextHealth(health) {
-    this.ensureDirs();
-    atomicWriteJson(this.p("context-health.json"), health);
+    const filePath = this.p("context-health.json");
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, health);
+    });
   }
   getDecisionsMarkdown() {
     const filePath = this.p("decisions.md");
@@ -22527,27 +22680,31 @@ var WorkspaceStore = class {
     return fs.readFileSync(filePath, "utf8");
   }
   appendDecision(title, decidedBy, rationale, impact) {
-    this.ensureDirs();
     const filePath = this.p("decisions.md");
-    const timestamp = (/* @__PURE__ */ new Date()).toISOString();
-    if (!fs.existsSync(filePath)) {
-      fs.writeFileSync(filePath, "# Project Decision Log\n\n", "utf8");
-    }
-    const entry = `## ${title}
+    return withFileLock(filePath, () => {
+      this.ensureDirs();
+      const timestamp = (/* @__PURE__ */ new Date()).toISOString();
+      if (!fs.existsSync(filePath)) {
+        atomicWriteText(filePath, "# Project Decision Log\n\n");
+      }
+      const entry = `## ${title}
 - **Timestamp**: ${timestamp}
 - **Decided By**: ${decidedBy}
 - **Rationale**: ${rationale}
 - **Impact**: ${impact}
 
 `;
-    fs.appendFileSync(filePath, entry, "utf8");
-    return entry;
+      fs.appendFileSync(filePath, entry, "utf8");
+      return entry;
+    });
   }
   saveAgentNote(agentId, noteMarkdown) {
     this.ensureDirs();
     const safeId = agentId.replace(/[^a-z0-9_-]/gi, "");
     const filePath = this.p("notes", `${safeId}.md`);
-    fs.writeFileSync(filePath, noteMarkdown, "utf8");
+    withFileLock(filePath, () => {
+      atomicWriteText(filePath, noteMarkdown);
+    });
     return filePath;
   }
   getAllAgentNotes() {
@@ -22565,7 +22722,6 @@ var WorkspaceStore = class {
   saveCheckpoint(checkpoint) {
     this.ensureDirs();
     const filePath = this.p("checkpoints", `${checkpoint.id}.json`);
-    atomicWriteJson(filePath, checkpoint);
     const briefPath = this.p("handoff-brief.md");
     const brief = [
       `# AI Dev Crew \u2014 Verified Handoff Brief (${checkpoint.id})`,
@@ -22592,7 +22748,12 @@ var WorkspaceStore = class {
       checkpoint.resumeInstructions,
       ""
     ].join("\n");
-    fs.writeFileSync(briefPath, brief, "utf8");
+    withFileLock(filePath, () => {
+      atomicWriteJson(filePath, checkpoint);
+    });
+    withFileLock(briefPath, () => {
+      atomicWriteText(briefPath, brief);
+    });
     return filePath;
   }
   getCheckpoints() {
@@ -22613,6 +22774,18 @@ var WorkspaceStore = class {
 // src/store/global-index.ts
 import fs2 from "node:fs";
 import path2 from "node:path";
+function normalizePathForCompare(p) {
+  const resolved = path2.resolve(p);
+  const root = path2.parse(resolved).root;
+  let normalized = resolved;
+  while (normalized.length > root.length && (normalized.endsWith("/") || normalized.endsWith("\\"))) {
+    normalized = normalized.slice(0, -1);
+  }
+  if (process.platform === "win32") {
+    normalized = normalized.toLowerCase();
+  }
+  return normalized;
+}
 var GlobalIndexStore = class {
   dataDir;
   indexPath;
@@ -22621,24 +22794,29 @@ var GlobalIndexStore = class {
     this.indexPath = path2.join(this.dataDir, "projects-index.json");
   }
   listProjects() {
-    const items = readJsonSafe(this.indexPath, []);
-    return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const items = readJsonSafe(this.indexPath, []).filter(
+      (item) => item !== null && typeof item === "object" && typeof item.projectId === "string" && typeof item.workspacePath === "string"
+    );
+    return items.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   }
   upsertProject(project) {
-    fs2.mkdirSync(this.dataDir, { recursive: true });
-    const items = this.listProjects().filter(
-      (p) => p.projectId !== project.projectId && p.workspacePath !== project.workspacePath
-    );
-    items.unshift({
-      projectId: project.projectId,
-      name: project.name,
-      workspacePath: project.workspacePath,
-      workflowProfile: project.workflowProfile,
-      currentPhase: project.currentPhase,
-      status: project.status,
-      updatedAt: project.updatedAt
+    withFileLock(this.indexPath, () => {
+      fs2.mkdirSync(this.dataDir, { recursive: true });
+      const targetKey = normalizePathForCompare(project.workspacePath);
+      const items = this.listProjects().filter(
+        (p) => p.projectId !== project.projectId && normalizePathForCompare(p.workspacePath) !== targetKey
+      );
+      items.unshift({
+        projectId: project.projectId,
+        name: project.name,
+        workspacePath: project.workspacePath,
+        workflowProfile: project.workflowProfile,
+        currentPhase: project.currentPhase,
+        status: project.status,
+        updatedAt: project.updatedAt
+      });
+      atomicWriteJson(this.indexPath, items.slice(0, 100));
     });
-    atomicWriteJson(this.indexPath, items.slice(0, 100));
   }
   getLatestWorkspace() {
     const items = this.listProjects();
@@ -22659,9 +22837,12 @@ function computeTaskFingerprint(phase, title, assignedAgent) {
   return crypto2.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
 }
 function detectDependencyCycle(tasks, newTaskId, dependsOn) {
+  if (dependsOn.includes(newTaskId)) {
+    return true;
+  }
   const adjacency = /* @__PURE__ */ new Map();
   for (const t of tasks) {
-    adjacency.set(t.id, t.dependsOn);
+    adjacency.set(t.id, t.dependsOn ?? []);
   }
   adjacency.set(newTaskId, dependsOn);
   const visited = /* @__PURE__ */ new Set();
@@ -22679,6 +22860,31 @@ function detectDependencyCycle(tasks, newTaskId, dependsOn) {
   }
   return dfs(newTaskId);
 }
+function validateTaskDependencies(tasks, taskId, dependsOn) {
+  const existingIds = new Set(tasks.map((t) => t.id));
+  const selfDependency = dependsOn.includes(taskId);
+  const missingDependencyIds = [
+    ...new Set(dependsOn.filter((depId) => depId !== taskId && !existingIds.has(depId)))
+  ];
+  const hasCycle = detectDependencyCycle(tasks, taskId, dependsOn);
+  const errors = [];
+  if (selfDependency) {
+    errors.push(`Task "${taskId}" cannot depend on itself.`);
+  }
+  if (missingDependencyIds.length > 0) {
+    errors.push(`Missing dependency task ID(s): ${missingDependencyIds.join(", ")}.`);
+  }
+  if (hasCycle && !selfDependency) {
+    errors.push(`Dependency cycle detected involving task "${taskId}".`);
+  }
+  return {
+    valid: !selfDependency && missingDependencyIds.length === 0 && !hasCycle,
+    missingDependencyIds,
+    selfDependency,
+    hasCycle,
+    errors
+  };
+}
 function findDuplicateTask(tasks, fingerprint) {
   return tasks.find((t) => t.fingerprint === fingerprint && t.status !== "cancelled");
 }
@@ -22687,7 +22893,9 @@ function getReadyTasks(tasks, phaseFilter) {
   const ready = tasks.filter((task) => {
     if (task.status !== "pending") return false;
     if (phaseFilter !== void 0 && task.phase !== phaseFilter) return false;
-    return task.dependsOn.every((depId) => byId.get(depId)?.status === "completed");
+    return (task.dependsOn ?? []).every(
+      (depId) => depId !== task.id && byId.get(depId)?.status === "completed"
+    );
   });
   return ready.sort((a, b) => {
     const pDiff = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
@@ -22695,26 +22903,36 @@ function getReadyTasks(tasks, phaseFilter) {
     return a.createdAt.localeCompare(b.createdAt);
   });
 }
-function computeParallelBatches(tasks) {
-  const remaining = new Map(tasks.filter((t) => t.status !== "cancelled").map((t) => [t.id, t]));
+function computeParallelBatches(tasks, phaseFilter) {
   const completed = /* @__PURE__ */ new Set();
-  const batches = [];
-  for (const t of remaining.values()) {
+  const remaining = /* @__PURE__ */ new Map();
+  for (const t of tasks) {
     if (t.status === "completed") {
       completed.add(t.id);
-      remaining.delete(t.id);
+      continue;
     }
+    if (t.status === "cancelled" || t.status === "failed" || t.status === "blocked") {
+      continue;
+    }
+    if (phaseFilter !== void 0 && t.phase !== phaseFilter) {
+      continue;
+    }
+    remaining.set(t.id, t);
   }
-  let guard = 0;
-  while (remaining.size > 0 && guard < 100) {
-    guard++;
+  const batches = [];
+  const maxIterations = remaining.size + 1;
+  for (let iter = 0; remaining.size > 0 && iter < maxIterations; iter += 1) {
     const batch = [];
     for (const task of remaining.values()) {
-      const depsMet = task.dependsOn.every((d) => completed.has(d) || !remaining.has(d));
+      const depsMet = (task.dependsOn ?? []).every((d) => d !== task.id && completed.has(d));
       if (depsMet) batch.push(task);
     }
     if (batch.length === 0) break;
-    batch.sort((a, b) => PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority]);
+    batch.sort((a, b) => {
+      const pDiff = PRIORITY_WEIGHT[b.priority] - PRIORITY_WEIGHT[a.priority];
+      if (pDiff !== 0) return pDiff;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
     batches.push(batch);
     for (const t of batch) {
       completed.add(t.id);
@@ -22728,7 +22946,8 @@ function calculateOverallProgress(tasks) {
   if (active.length === 0) return 0;
   const sum = active.reduce((acc, t) => {
     if (t.status === "completed") return acc + 100;
-    return acc + t.progressPercent;
+    const pct = Number.isFinite(t.progressPercent) ? Math.min(100, Math.max(0, t.progressPercent)) : 0;
+    return acc + pct;
   }, 0);
   return Math.round(sum / active.length);
 }
@@ -22856,6 +23075,7 @@ var MessageBus = class {
       body: input.body,
       kind: input.kind,
       read: false,
+      readBy: [],
       createdAt: (/* @__PURE__ */ new Date()).toISOString()
     };
     this.store.appendMessage(msg);
@@ -22868,15 +23088,45 @@ var MessageBus = class {
     return msg;
   }
   readInbox(agentId, markRead = true) {
-    const all = this.store.getMessages(500);
-    const matching = all.filter((m) => m.toAgent === agentId || m.toAgent === "all");
-    if (markRead && matching.some((m) => !m.read)) {
-      const updated = all.map(
-        (m) => m.toAgent === agentId || m.toAgent === "all" ? { ...m, read: true } : m
-      );
-      this.store.saveAllMessages(updated);
-    }
-    return matching;
+    return withFileLock(this.store.getMessagesFilePath(), () => {
+      const all = this.store.getAllMessages();
+      const matching = [];
+      let changed = false;
+      const updated = all.map((m) => {
+        const isDirect = m.toAgent === agentId;
+        const isBroadcast = m.toAgent === "all";
+        if (!isDirect && !isBroadcast) {
+          return m;
+        }
+        const existingReadBy = Array.isArray(m.readBy) ? m.readBy : [];
+        const alreadyReadByAgent = isBroadcast ? existingReadBy.includes(agentId) : m.read || existingReadBy.includes(agentId);
+        matching.push({
+          ...m,
+          read: alreadyReadByAgent,
+          readBy: [...existingReadBy]
+        });
+        if (!markRead) {
+          return m;
+        }
+        const nextReadBy = existingReadBy.includes(agentId) ? existingReadBy : [...existingReadBy, agentId];
+        if (isDirect) {
+          if (!m.read || nextReadBy !== existingReadBy) {
+            changed = true;
+            return { ...m, read: true, readBy: nextReadBy };
+          }
+          return m;
+        }
+        if (nextReadBy !== existingReadBy || m.read) {
+          changed = true;
+          return { ...m, read: false, readBy: nextReadBy };
+        }
+        return m;
+      });
+      if (markRead && changed) {
+        this.store.saveAllMessages(updated);
+      }
+      return matching;
+    });
   }
 };
 
@@ -22959,6 +23209,21 @@ var ContextCheckpointManager = class {
 // src/engine/quota-guard.ts
 import fs3 from "node:fs";
 import path3 from "node:path";
+var VALID_QUOTA_STATUSES = /* @__PURE__ */ new Set([
+  "ok",
+  "warning",
+  "safe_stop_required",
+  "cooldown_paused"
+]);
+function isValidIsoTimestamp(value) {
+  return typeof value === "string" && value.trim().length > 0 && Number.isFinite(Date.parse(value));
+}
+function sanitizeFiniteNumber(value, fallback, min, max) {
+  if (typeof value === "number" && Number.isFinite(value) && value >= min && (max === void 0 || value <= max)) {
+    return { value, repaired: false };
+  }
+  return { value: fallback, repaired: true };
+}
 var QuotaGuard = class {
   filePath;
   constructor(dataDir2) {
@@ -22982,34 +23247,94 @@ var QuotaGuard = class {
       updatedAt: now.toISOString()
     };
   }
+  sanitizeLoadedState(raw, now) {
+    const defaults = this.defaultState(now);
+    let repaired = false;
+    const validStart = isValidIsoTimestamp(raw.windowStartIso);
+    if (!validStart) repaired = true;
+    const windowStartIso = validStart ? raw.windowStartIso : defaults.windowStartIso;
+    const dur = sanitizeFiniteNumber(raw.windowDurationMinutes, defaults.windowDurationMinutes, 1, 1440);
+    if (dur.repaired) repaired = true;
+    const softFallback = Math.min(defaults.softWarningMinutes, dur.value);
+    const soft = sanitizeFiniteNumber(raw.softWarningMinutes, softFallback, 0, dur.value);
+    if (soft.repaired) repaired = true;
+    const hardFallback = Math.min(defaults.hardStopMinutes, dur.value);
+    const hard = sanitizeFiniteNumber(raw.hardStopMinutes, hardFallback, 0, dur.value);
+    if (hard.repaired) repaired = true;
+    const inv = sanitizeFiniteNumber(raw.invocationCount, 0, 0);
+    if (inv.repaired) repaired = true;
+    const tools = sanitizeFiniteNumber(raw.toolCallCount, 0, 0);
+    if (tools.repaired) repaired = true;
+    const rl = sanitizeFiniteNumber(raw.rateLimitSignals, 0, 0);
+    if (rl.repaired) repaired = true;
+    const statusValid = typeof raw.status === "string" && VALID_QUOTA_STATUSES.has(raw.status);
+    if (!statusValid) repaired = true;
+    const status = statusValid ? raw.status : "ok";
+    const lastRateLimitError = typeof raw.lastRateLimitError === "string" ? raw.lastRateLimitError : raw.lastRateLimitError === null || raw.lastRateLimitError === void 0 ? null : (repaired = true, null);
+    const safeStopCheckpointId = typeof raw.safeStopCheckpointId === "string" ? raw.safeStopCheckpointId : raw.safeStopCheckpointId === null || raw.safeStopCheckpointId === void 0 ? null : (repaired = true, null);
+    const updatedAtValid = isValidIsoTimestamp(raw.updatedAt);
+    if (!updatedAtValid) repaired = true;
+    const updatedAt = updatedAtValid ? raw.updatedAt : now.toISOString();
+    return {
+      state: {
+        windowStartIso,
+        windowDurationMinutes: dur.value,
+        softWarningMinutes: soft.value,
+        hardStopMinutes: hard.value,
+        invocationCount: Math.floor(inv.value),
+        toolCallCount: Math.floor(tools.value),
+        rateLimitSignals: Math.floor(rl.value),
+        lastRateLimitError,
+        status,
+        safeStopCheckpointId,
+        updatedAt
+      },
+      validStart,
+      repaired
+    };
+  }
   load(now = /* @__PURE__ */ new Date()) {
-    const state = readJsonSafe(this.filePath, null);
-    if (!state) {
-      const fresh = this.defaultState(now);
-      this.save(fresh);
-      return fresh;
-    }
-    const startMs = Date.parse(state.windowStartIso);
-    const windowMs = state.windowDurationMinutes * 6e4;
-    if (!Number.isFinite(startMs) || now.getTime() - startMs >= windowMs) {
-      const rolled = {
-        ...this.defaultState(now),
-        windowDurationMinutes: state.windowDurationMinutes,
-        softWarningMinutes: state.softWarningMinutes,
-        hardStopMinutes: state.hardStopMinutes
-      };
-      this.save(rolled);
-      return rolled;
-    }
-    return this.recomputeStatus(state, now);
+    return withFileLock(this.filePath, () => {
+      const raw = readJsonSafe(
+        this.filePath,
+        null
+      );
+      if (!raw) {
+        const fresh = this.defaultState(now);
+        this.save(fresh);
+        return fresh;
+      }
+      const { state, validStart, repaired } = this.sanitizeLoadedState(raw, now);
+      const startMs = Date.parse(state.windowStartIso);
+      const windowMs = state.windowDurationMinutes * 6e4;
+      if (!validStart || !Number.isFinite(startMs) || now.getTime() - startMs >= windowMs) {
+        const rolled = {
+          ...this.defaultState(now),
+          windowDurationMinutes: state.windowDurationMinutes,
+          softWarningMinutes: state.softWarningMinutes,
+          hardStopMinutes: state.hardStopMinutes
+        };
+        this.save(rolled);
+        return rolled;
+      }
+      const computed = this.recomputeStatus(state, now);
+      if (repaired) {
+        this.save(computed);
+      }
+      return computed;
+    });
   }
   save(state) {
-    fs3.mkdirSync(path3.dirname(this.filePath), { recursive: true });
-    state.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    atomicWriteJson(this.filePath, state);
+    withFileLock(this.filePath, () => {
+      fs3.mkdirSync(path3.dirname(this.filePath), { recursive: true });
+      state.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      atomicWriteJson(this.filePath, state);
+    });
   }
   recomputeStatus(state, now = /* @__PURE__ */ new Date()) {
-    const elapsedMinutes = Math.max(0, (now.getTime() - Date.parse(state.windowStartIso)) / 6e4);
+    const parsedStart = Date.parse(state.windowStartIso);
+    const startMs = Number.isFinite(parsedStart) ? parsedStart : now.getTime();
+    const elapsedMinutes = Math.max(0, (now.getTime() - startMs) / 6e4);
     if (state.status === "cooldown_paused") {
       return state;
     }
@@ -23022,71 +23347,14 @@ var QuotaGuard = class {
     }
     return state;
   }
-  recordInvocation(now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    state.invocationCount += 1;
-    this.recomputeStatus(state, now);
-    this.save(state);
-    return this.getSummary(now);
-  }
-  recordToolCall(now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    state.toolCallCount += 1;
-    this.recomputeStatus(state, now);
-    this.save(state);
-    return this.getSummary(now);
-  }
-  recordRateLimitSignal(errorText, now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    state.rateLimitSignals += 1;
-    state.lastRateLimitError = errorText.slice(0, 300);
-    state.status = "safe_stop_required";
-    this.save(state);
-    return this.getSummary(now);
-  }
-  markSafeStopCompleted(checkpointId, now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    state.status = "cooldown_paused";
-    state.safeStopCheckpointId = checkpointId;
-    this.save(state);
-    return this.getSummary(now);
-  }
-  configure(options) {
-    const now = /* @__PURE__ */ new Date();
-    const state = this.load(now);
-    if (options.resetWindowNow) {
-      state.windowStartIso = now.toISOString();
-      state.invocationCount = 0;
-      state.toolCallCount = 0;
-      state.rateLimitSignals = 0;
-      state.lastRateLimitError = null;
-      state.status = "ok";
-      state.safeStopCheckpointId = null;
-    } else if (options.windowStartIso) {
-      state.windowStartIso = options.windowStartIso;
-      state.status = "ok";
-      state.safeStopCheckpointId = null;
-    }
-    if (options.softWarningMinutes !== void 0) {
-      state.softWarningMinutes = options.softWarningMinutes;
-    }
-    if (options.hardStopMinutes !== void 0) {
-      state.hardStopMinutes = options.hardStopMinutes;
-    }
-    this.recomputeStatus(state, now);
-    this.save(state);
-    return this.getSummary(now);
-  }
-  getSummary(now = /* @__PURE__ */ new Date()) {
-    const state = this.load(now);
-    const startMs = Date.parse(state.windowStartIso);
+  buildSummary(state, now = /* @__PURE__ */ new Date()) {
+    const parsedStart = Date.parse(state.windowStartIso);
+    const startMs = Number.isFinite(parsedStart) ? parsedStart : now.getTime();
+    const duration3 = Number.isFinite(state.windowDurationMinutes) && state.windowDurationMinutes > 0 ? state.windowDurationMinutes : 300;
     const elapsedMinutes = Math.max(0, Math.round((now.getTime() - startMs) / 6e4));
-    const remainingMinutes = Math.max(0, state.windowDurationMinutes - elapsedMinutes);
-    const percentUsed = Math.min(
-      100,
-      Math.round(elapsedMinutes / state.windowDurationMinutes * 100)
-    );
-    const safeResumeAfterIso = new Date(startMs + state.windowDurationMinutes * 6e4).toISOString();
+    const remainingMinutes = Math.max(0, duration3 - elapsedMinutes);
+    const percentUsed = Math.min(100, Math.round(elapsedMinutes / duration3 * 100));
+    const safeResumeAfterIso = new Date(startMs + duration3 * 6e4).toISOString();
     return {
       state,
       elapsedMinutes,
@@ -23094,6 +23362,78 @@ var QuotaGuard = class {
       percentUsed,
       safeResumeAfterIso
     };
+  }
+  recordInvocation(now = /* @__PURE__ */ new Date()) {
+    return withFileLock(this.filePath, () => {
+      const state = this.load(now);
+      state.invocationCount += 1;
+      this.recomputeStatus(state, now);
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  recordToolCall(now = /* @__PURE__ */ new Date()) {
+    return withFileLock(this.filePath, () => {
+      const state = this.load(now);
+      state.toolCallCount += 1;
+      this.recomputeStatus(state, now);
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  recordRateLimitSignal(errorText, now = /* @__PURE__ */ new Date()) {
+    return withFileLock(this.filePath, () => {
+      const state = this.load(now);
+      state.rateLimitSignals += 1;
+      state.lastRateLimitError = errorText.slice(0, 300);
+      state.status = "safe_stop_required";
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  markSafeStopCompleted(checkpointId, now = /* @__PURE__ */ new Date()) {
+    return withFileLock(this.filePath, () => {
+      const state = this.load(now);
+      state.status = "cooldown_paused";
+      state.safeStopCheckpointId = checkpointId;
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  configure(options) {
+    return withFileLock(this.filePath, () => {
+      const now = /* @__PURE__ */ new Date();
+      const state = this.load(now);
+      if (options.resetWindowNow) {
+        state.windowStartIso = now.toISOString();
+        state.invocationCount = 0;
+        state.toolCallCount = 0;
+        state.rateLimitSignals = 0;
+        state.lastRateLimitError = null;
+        state.status = "ok";
+        state.safeStopCheckpointId = null;
+      } else if (options.windowStartIso) {
+        if (!isValidIsoTimestamp(options.windowStartIso)) {
+          throw new Error(`Invalid windowStartIso timestamp: ${options.windowStartIso}`);
+        }
+        state.windowStartIso = options.windowStartIso;
+        state.status = "ok";
+        state.safeStopCheckpointId = null;
+      }
+      if (options.softWarningMinutes !== void 0 && Number.isFinite(options.softWarningMinutes) && options.softWarningMinutes >= 0) {
+        state.softWarningMinutes = Math.min(options.softWarningMinutes, state.windowDurationMinutes);
+      }
+      if (options.hardStopMinutes !== void 0 && Number.isFinite(options.hardStopMinutes) && options.hardStopMinutes >= 0) {
+        state.hardStopMinutes = Math.min(options.hardStopMinutes, state.windowDurationMinutes);
+      }
+      this.recomputeStatus(state, now);
+      this.save(state);
+      return this.buildSummary(state, now);
+    });
+  }
+  getSummary(now = /* @__PURE__ */ new Date()) {
+    const state = this.load(now);
+    return this.buildSummary(state, now);
   }
 };
 
@@ -25004,6 +25344,16 @@ var SkillManager = class {
 // src/engine/preferences-store.ts
 import fs5 from "node:fs";
 import path7 from "node:path";
+var VALID_PERMISSION_PROFILES = /* @__PURE__ */ new Set(["autonomous", "essential", "strict"]);
+var VALID_TOKEN_MODES = /* @__PURE__ */ new Set(["economy", "balanced", "max_quality"]);
+var VALID_MODEL_ROUTING = /* @__PURE__ */ new Set(["task_adaptive", "user_selected"]);
+var VALID_WORKFLOW_PREFS = /* @__PURE__ */ new Set([
+  "auto",
+  "micro",
+  "small",
+  "standard",
+  "enterprise"
+]);
 var PreferencesStore = class {
   filePath;
   constructor(dataDir2) {
@@ -25014,23 +25364,35 @@ var PreferencesStore = class {
   }
   load() {
     const existing = this.readRaw();
-    if (existing && existing.profile) {
-      const { tokenOptimization: _tok, dashboardTheme: _theme, ...perms } = existing;
-      return perms;
+    if (existing && typeof existing.profile === "string" && VALID_PERMISSION_PROFILES.has(existing.profile)) {
+      const defaults = createPermissionPreset(existing.profile);
+      return {
+        profile: existing.profile,
+        confirmFileOverwrites: typeof existing.confirmFileOverwrites === "boolean" ? existing.confirmFileOverwrites : defaults.confirmFileOverwrites,
+        confirmPhaseCheckpoints: typeof existing.confirmPhaseCheckpoints === "boolean" ? existing.confirmPhaseCheckpoints : defaults.confirmPhaseCheckpoints,
+        confirmRiskyDependencies: typeof existing.confirmRiskyDependencies === "boolean" ? existing.confirmRiskyDependencies : defaults.confirmRiskyDependencies,
+        confirmImportedSkillScripts: typeof existing.confirmImportedSkillScripts === "boolean" ? existing.confirmImportedSkillScripts : defaults.confirmImportedSkillScripts,
+        confirmDestructiveGit: typeof existing.confirmDestructiveGit === "boolean" ? existing.confirmDestructiveGit : defaults.confirmDestructiveGit,
+        confirmSensitiveFiles: typeof existing.confirmSensitiveFiles === "boolean" ? existing.confirmSensitiveFiles : defaults.confirmSensitiveFiles,
+        confirmProductionDeploy: typeof existing.confirmProductionDeploy === "boolean" ? existing.confirmProductionDeploy : defaults.confirmProductionDeploy,
+        updatedAt: typeof existing.updatedAt === "string" ? existing.updatedAt : defaults.updatedAt
+      };
     }
     return createPermissionPreset("essential");
   }
   save(prefs) {
-    const raw = this.readRaw();
-    fs5.mkdirSync(path7.dirname(this.filePath), { recursive: true });
-    prefs.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    const toWrite = {
-      ...prefs,
-      ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
-      ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
-    };
-    atomicWriteJson(this.filePath, toWrite);
-    return prefs;
+    return withFileLock(this.filePath, () => {
+      const raw = this.readRaw();
+      fs5.mkdirSync(path7.dirname(this.filePath), { recursive: true });
+      prefs.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      const toWrite = {
+        ...prefs,
+        ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
+        ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
+      };
+      atomicWriteJson(this.filePath, toWrite);
+      return prefs;
+    });
   }
   loadDashboardTheme() {
     const raw = this.readRaw();
@@ -25040,73 +25402,89 @@ var PreferencesStore = class {
     return "helion-midnight";
   }
   saveDashboardTheme(theme) {
-    const raw = this.readRaw();
-    const perms = this.load();
-    fs5.mkdirSync(path7.dirname(this.filePath), { recursive: true });
-    const toWrite = {
-      ...perms,
-      ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
-      dashboardTheme: theme
-    };
-    atomicWriteJson(this.filePath, toWrite);
-    return theme;
+    return withFileLock(this.filePath, () => {
+      const raw = this.readRaw();
+      const perms = this.load();
+      fs5.mkdirSync(path7.dirname(this.filePath), { recursive: true });
+      const toWrite = {
+        ...perms,
+        ...raw?.tokenOptimization ? { tokenOptimization: raw.tokenOptimization } : {},
+        dashboardTheme: theme
+      };
+      atomicWriteJson(this.filePath, toWrite);
+      return theme;
+    });
   }
   loadTokenOptimization() {
     const raw = this.readRaw();
     const tok = raw?.tokenOptimization;
-    if (tok && tok.mode && tok.modelRouting) {
+    if (tok && typeof tok === "object" && typeof tok.mode === "string" && VALID_TOKEN_MODES.has(tok.mode)) {
+      const defaults = createTokenOptimizationPreset(tok.mode);
       return {
-        ...tok,
-        defaultWorkflowProfile: tok.defaultWorkflowProfile ?? "auto"
+        mode: tok.mode,
+        modelRouting: typeof tok.modelRouting === "string" && VALID_MODEL_ROUTING.has(tok.modelRouting) ? tok.modelRouting : defaults.modelRouting,
+        defaultWorkflowProfile: typeof tok.defaultWorkflowProfile === "string" && VALID_WORKFLOW_PREFS.has(tok.defaultWorkflowProfile) ? tok.defaultWorkflowProfile : defaults.defaultWorkflowProfile,
+        compactSkillBodies: typeof tok.compactSkillBodies === "boolean" ? tok.compactSkillBodies : defaults.compactSkillBodies,
+        autoPruneProjectSkills: typeof tok.autoPruneProjectSkills === "boolean" ? tok.autoPruneProjectSkills : defaults.autoPruneProjectSkills,
+        compactMcpResponses: typeof tok.compactMcpResponses === "boolean" ? tok.compactMcpResponses : defaults.compactMcpResponses,
+        mergeLightweightPhases: typeof tok.mergeLightweightPhases === "boolean" ? tok.mergeLightweightPhases : defaults.mergeLightweightPhases,
+        maxSubagentSummaryWords: typeof tok.maxSubagentSummaryWords === "number" && Number.isFinite(tok.maxSubagentSummaryWords) && tok.maxSubagentSummaryWords > 0 ? Math.floor(tok.maxSubagentSummaryWords) : defaults.maxSubagentSummaryWords,
+        updatedAt: typeof tok.updatedAt === "string" ? tok.updatedAt : defaults.updatedAt
       };
     }
     return createTokenOptimizationPreset("balanced");
   }
   saveTokenOptimization(config2) {
-    const raw = this.readRaw();
-    const perms = this.load();
-    fs5.mkdirSync(path7.dirname(this.filePath), { recursive: true });
-    const next = {
-      ...config2,
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    const toWrite = {
-      ...perms,
-      tokenOptimization: next,
-      ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
-    };
-    atomicWriteJson(this.filePath, toWrite);
-    return next;
+    return withFileLock(this.filePath, () => {
+      const raw = this.readRaw();
+      const perms = this.load();
+      fs5.mkdirSync(path7.dirname(this.filePath), { recursive: true });
+      const next = {
+        ...config2,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const toWrite = {
+        ...perms,
+        tokenOptimization: next,
+        ...raw?.dashboardTheme ? { dashboardTheme: raw.dashboardTheme } : {}
+      };
+      atomicWriteJson(this.filePath, toWrite);
+      return next;
+    });
   }
   updateTokenOptimization(input) {
-    const base = input.mode ? createTokenOptimizationPreset(input.mode) : this.loadTokenOptimization();
-    const merged = {
-      ...base,
-      ...input.modelRouting !== void 0 ? { modelRouting: input.modelRouting } : {},
-      ...input.defaultWorkflowProfile !== void 0 ? { defaultWorkflowProfile: input.defaultWorkflowProfile } : {},
-      ...input.compactSkillBodies !== void 0 ? { compactSkillBodies: input.compactSkillBodies } : {},
-      ...input.autoPruneProjectSkills !== void 0 ? { autoPruneProjectSkills: input.autoPruneProjectSkills } : {},
-      ...input.compactMcpResponses !== void 0 ? { compactMcpResponses: input.compactMcpResponses } : {},
-      ...input.mergeLightweightPhases !== void 0 ? { mergeLightweightPhases: input.mergeLightweightPhases } : {},
-      ...input.maxSubagentSummaryWords !== void 0 ? { maxSubagentSummaryWords: input.maxSubagentSummaryWords } : {},
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    return this.saveTokenOptimization(merged);
+    return withFileLock(this.filePath, () => {
+      const base = input.mode ? createTokenOptimizationPreset(input.mode) : this.loadTokenOptimization();
+      const merged = {
+        ...base,
+        ...input.modelRouting !== void 0 ? { modelRouting: input.modelRouting } : {},
+        ...input.defaultWorkflowProfile !== void 0 ? { defaultWorkflowProfile: input.defaultWorkflowProfile } : {},
+        ...input.compactSkillBodies !== void 0 ? { compactSkillBodies: input.compactSkillBodies } : {},
+        ...input.autoPruneProjectSkills !== void 0 ? { autoPruneProjectSkills: input.autoPruneProjectSkills } : {},
+        ...input.compactMcpResponses !== void 0 ? { compactMcpResponses: input.compactMcpResponses } : {},
+        ...input.mergeLightweightPhases !== void 0 ? { mergeLightweightPhases: input.mergeLightweightPhases } : {},
+        ...input.maxSubagentSummaryWords !== void 0 ? { maxSubagentSummaryWords: input.maxSubagentSummaryWords } : {},
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      return this.saveTokenOptimization(merged);
+    });
   }
   update(input) {
-    const base = input.profile ? createPermissionPreset(input.profile) : this.load();
-    const merged = {
-      ...base,
-      ...input.confirmFileOverwrites !== void 0 ? { confirmFileOverwrites: input.confirmFileOverwrites } : {},
-      ...input.confirmPhaseCheckpoints !== void 0 ? { confirmPhaseCheckpoints: input.confirmPhaseCheckpoints } : {},
-      ...input.confirmRiskyDependencies !== void 0 ? { confirmRiskyDependencies: input.confirmRiskyDependencies } : {},
-      ...input.confirmImportedSkillScripts !== void 0 ? { confirmImportedSkillScripts: input.confirmImportedSkillScripts } : {},
-      ...input.confirmDestructiveGit !== void 0 ? { confirmDestructiveGit: input.confirmDestructiveGit } : {},
-      ...input.confirmSensitiveFiles !== void 0 ? { confirmSensitiveFiles: input.confirmSensitiveFiles } : {},
-      ...input.confirmProductionDeploy !== void 0 ? { confirmProductionDeploy: input.confirmProductionDeploy } : {},
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    return this.save(merged);
+    return withFileLock(this.filePath, () => {
+      const base = input.profile ? createPermissionPreset(input.profile) : this.load();
+      const merged = {
+        ...base,
+        ...input.confirmFileOverwrites !== void 0 ? { confirmFileOverwrites: input.confirmFileOverwrites } : {},
+        ...input.confirmPhaseCheckpoints !== void 0 ? { confirmPhaseCheckpoints: input.confirmPhaseCheckpoints } : {},
+        ...input.confirmRiskyDependencies !== void 0 ? { confirmRiskyDependencies: input.confirmRiskyDependencies } : {},
+        ...input.confirmImportedSkillScripts !== void 0 ? { confirmImportedSkillScripts: input.confirmImportedSkillScripts } : {},
+        ...input.confirmDestructiveGit !== void 0 ? { confirmDestructiveGit: input.confirmDestructiveGit } : {},
+        ...input.confirmSensitiveFiles !== void 0 ? { confirmSensitiveFiles: input.confirmSensitiveFiles } : {},
+        ...input.confirmProductionDeploy !== void 0 ? { confirmProductionDeploy: input.confirmProductionDeploy } : {},
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      return this.save(merged);
+    });
   }
 };
 
@@ -25286,31 +25664,48 @@ function recommendModelForTask(params) {
 function getFastTrackPhasePlan(params) {
   const fullReviewerPhases = [3, 4, 5, 6, 7, 8];
   const codeOnlyReviewerPhases = [6, 7];
+  const isMaxQuality = params.config.mode === "max_quality";
+  const mergeLightweight = params.config.mergeLightweightPhases && !isMaxQuality;
   if (params.workflowProfile === "micro") {
     const info2 = WORKFLOW_PROFILES.micro;
+    const reviewerPhases = isMaxQuality ? fullReviewerPhases.filter((p) => info2.activePhases.includes(p)) : [...info2.defaultReviewerPhases];
     return {
       workflowProfile: "micro",
       activePhases: [...info2.activePhases],
       skippedPhases: [...info2.skippedPhases],
-      mergePhase1And2: true,
-      mergePhase8And9: true,
-      reviewerPhases: [...info2.defaultReviewerPhases],
-      summary: "Express workflow (micro \u2014 2 stages: P6 Build -> P7 Verify/Review); skips P1\u2013P5 & P8\u2013P9 (~75\u201385% token savings)."
+      mergePhase1And2: mergeLightweight,
+      mergePhase8And9: mergeLightweight,
+      reviewerPhases,
+      summary: isMaxQuality ? `Express workflow (micro \u2014 2 stages: P6 Build -> P7 Verify/Review); Max Quality widens crew-security review to Phases ${reviewerPhases.join(", ")}.` : "Express workflow (micro \u2014 2 stages: P6 Build -> P7 Verify/Review); skips P1\u2013P5 & P8\u2013P9 (~75\u201385% token savings)."
     };
   }
   if (params.workflowProfile === "small") {
     const info2 = WORKFLOW_PROFILES.small;
+    const reviewerPhases = isMaxQuality ? fullReviewerPhases.filter((p) => info2.activePhases.includes(p)) : [...info2.defaultReviewerPhases];
     return {
       workflowProfile: "small",
       activePhases: [...info2.activePhases],
       skippedPhases: [...info2.skippedPhases],
-      mergePhase1And2: true,
-      mergePhase8And9: true,
-      reviewerPhases: [...info2.defaultReviewerPhases],
-      summary: "Lean workflow (small \u2014 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); skips P1, P3\u2013P5 & P8\u2013P9 (~55\u201370% token savings)."
+      mergePhase1And2: mergeLightweight,
+      mergePhase8And9: mergeLightweight,
+      reviewerPhases,
+      summary: isMaxQuality ? `Lean workflow (small \u2014 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); Max Quality widens crew-security review to Phases ${reviewerPhases.join(", ")}.` : "Lean workflow (small \u2014 3 stages: P2 1-Page Spec -> P6 Test-First Build -> P7 QA/Security Gate); skips P1, P3\u2013P5 & P8\u2013P9 (~55\u201370% token savings)."
     };
   }
-  if (params.workflowProfile === "enterprise" || !params.config.mergeLightweightPhases || params.config.mode === "max_quality") {
+  if (params.workflowProfile === "standard") {
+    const info2 = WORKFLOW_PROFILES.standard;
+    const reviewerPhases = isMaxQuality ? fullReviewerPhases.filter((p) => info2.activePhases.includes(p)) : codeOnlyReviewerPhases;
+    return {
+      workflowProfile: "standard",
+      activePhases: [...info2.activePhases],
+      skippedPhases: [...info2.skippedPhases],
+      mergePhase1And2: mergeLightweight,
+      mergePhase8And9: mergeLightweight,
+      reviewerPhases,
+      summary: isMaxQuality ? `Standard workflow (6 stages, P5 folded into P3); Max Quality widens crew-security adversarial review across active Phases ${reviewerPhases.join(", ")}.` : "Standard workflow (6 stages: P1+2 merged -> P3 Arch+DAG -> optional P4 UI -> P6 Build -> P7 QA/Security -> P8+9 merged); crew-security gates P6\u2013P7."
+    };
+  }
+  if (params.workflowProfile === "enterprise" || !params.config.mergeLightweightPhases || isMaxQuality) {
     const info2 = WORKFLOW_PROFILES.enterprise;
     return {
       workflowProfile: "enterprise",
@@ -25320,18 +25715,6 @@ function getFastTrackPhasePlan(params) {
       mergePhase8And9: false,
       reviewerPhases: fullReviewerPhases,
       summary: "Full 9-phase separation active (no phase merging); crew-security adversarial review runs across Phases 3\u20138."
-    };
-  }
-  if (params.workflowProfile === "standard") {
-    const info2 = WORKFLOW_PROFILES.standard;
-    return {
-      workflowProfile: "standard",
-      activePhases: [...info2.activePhases],
-      skippedPhases: [...info2.skippedPhases],
-      mergePhase1And2: true,
-      mergePhase8And9: true,
-      reviewerPhases: codeOnlyReviewerPhases,
-      summary: "Standard workflow (6 stages: P1+2 merged -> P3 Arch+DAG -> optional P4 UI -> P6 Build -> P7 QA/Security -> P8+9 merged); crew-security gates P6\u2013P7."
     };
   }
   if (params.config.mode === "economy") {
@@ -25552,12 +25935,51 @@ var COMPLEXITY_WORK_WEIGHT = {
   complex: 1.7,
   critical: 2.1
 };
+function modelKeyFromRuntimeTier(tier) {
+  if (!tier) return null;
+  switch (tier) {
+    case "flash_lite":
+      return "hydrogen_lite";
+    case "flash":
+      return "hydrogen";
+    case "pro":
+      return "neon_carbon";
+    case "inherit":
+      return "user_selected";
+  }
+}
+function isCompactionResetAuditEvent(event) {
+  if (event.category !== "context") return false;
+  if (event.details && event.details.compactionReset === true) return true;
+  return /^Compacted\b/i.test(event.summary);
+}
 function computeAgentTokenMetrics(params) {
   const sortedTasks = [...params.agentTasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const activeTask = sortedTasks.find((t) => t.status === "in_progress" || t.status === "in_review") ?? sortedTasks[0];
+  const openTask = sortedTasks.find((t) => t.status === "in_progress" || t.status === "in_review") ?? sortedTasks.find((t) => t.status === "pending");
   const isFrontierCore = params.agentId === "crew-atlas" || params.agentId === "crew-security" || params.agentId === "crew-architect";
-  const activeModelTierKey = activeTask?.modelTierKey ?? params.agentState?.activeModelTierKey ?? (params.tokenConfig.modelRouting === "user_selected" || params.tokenConfig.mode === "max_quality" || isFrontierCore ? "user_selected" : "hydrogen");
-  const contextWindowTokens = params.agentState?.contextWindowTokens ?? ANTIGRAVITY_MODEL_TIERS[activeModelTierKey].defaultContextWindowTokens;
+  let activeModelTierKey;
+  if (params.tokenConfig.modelRouting === "user_selected" || params.tokenConfig.mode === "max_quality") {
+    activeModelTierKey = "user_selected";
+  } else if (openTask) {
+    activeModelTierKey = openTask.modelTierKey ?? modelKeyFromRuntimeTier(openTask.recommendedModel) ?? (isFrontierCore ? "user_selected" : "hydrogen");
+  } else if (isFrontierCore) {
+    activeModelTierKey = "user_selected";
+  } else if (sortedTasks[0]) {
+    const latest = sortedTasks[0];
+    if (latest.complexity) {
+      activeModelTierKey = recommendModelForTask({
+        complexity: latest.complexity,
+        assignedAgent: params.agentId,
+        phase: latest.phase,
+        config: params.tokenConfig
+      }).modelTierKey;
+    } else {
+      activeModelTierKey = latest.modelTierKey ?? modelKeyFromRuntimeTier(latest.recommendedModel) ?? "hydrogen";
+    }
+  } else {
+    activeModelTierKey = "hydrogen";
+  }
+  const contextWindowTokens = ANTIGRAVITY_MODEL_TIERS[activeModelTierKey]?.defaultContextWindowTokens ?? 1e6;
   const convIdCandidate = params.agentState?.lastConversationId ?? (params.agentId === "crew-atlas" ? params.contextHealth?.conversationId : null);
   const liveTranscript = readConversationTranscriptTokens(convIdCandidate, params.brainDir);
   if (liveTranscript) {
@@ -25588,7 +26010,9 @@ function computeAgentTokenMetrics(params) {
       transcriptBytes: bytes
     };
   }
-  if (params.agentId === "crew-atlas" && (params.contextHealth?.transcriptBytes ?? 0) > 0) {
+  const atlasHealthMatchesConv = !params.agentState?.lastConversationId || !params.contextHealth?.conversationId || params.agentState.lastConversationId === params.contextHealth.conversationId;
+  const chFreshForTranscript = !params.agentState?.compactedAt || (params.contextHealth?.updatedAt ?? "") > params.agentState.compactedAt;
+  if (params.agentId === "crew-atlas" && atlasHealthMatchesConv && chFreshForTranscript && (params.contextHealth?.transcriptBytes ?? 0) > 0) {
     const bytes = params.contextHealth?.transcriptBytes ?? 0;
     const estimatedTokensUsed2 = Math.round(bytes / 4);
     const estimatedContextPercent2 = contextWindowTokens > 0 ? Math.min(100, Math.round(estimatedTokensUsed2 / contextWindowTokens * 100)) : 0;
@@ -25604,7 +26028,7 @@ function computeAgentTokenMetrics(params) {
   const compactedAtIso = params.agentState?.compactedAt ?? null;
   const effectiveTasks = compactedAtIso ? params.agentTasks.filter((t) => t.updatedAt > compactedAtIso) : params.agentTasks;
   const effectiveMessages = compactedAtIso ? params.agentMessages.filter((m) => m.createdAt > compactedAtIso) : params.agentMessages;
-  const effectiveAudits = compactedAtIso ? params.agentAuditEvents.filter((e) => e.timestamp > compactedAtIso) : params.agentAuditEvents;
+  const effectiveAudits = (compactedAtIso ? params.agentAuditEvents.filter((e) => e.timestamp > compactedAtIso) : params.agentAuditEvents).filter((e) => !isCompactionResetAuditEvent(e));
   const reportedTokens = params.agentState?.estimatedTokensUsed ?? 0;
   const noteBytes = Buffer.byteLength(params.noteMarkdown ?? "", "utf8");
   let textBytes = noteBytes;
@@ -25923,6 +26347,31 @@ ${def.customInstructions.trim()}
 };
 
 // src/tools/orchestrator-service.ts
+var STALE_CREW_STATE_ENTRIES = [
+  "tasks.json",
+  "approvals.json",
+  "checkpoints.json",
+  "messages.jsonl",
+  "audit.jsonl",
+  "decisions.md",
+  "decisions.json",
+  "context-health.json",
+  "handoff-brief.md",
+  "notes",
+  "checkpoints"
+];
+function normalizePathForCompare2(p) {
+  const resolved = path10.resolve(p);
+  const parsedRoot = path10.parse(resolved).root;
+  const trimmed = resolved.length > parsedRoot.length ? resolved.replace(/[\\/]+$/, "") : resolved;
+  return process.platform === "win32" ? trimmed.toLowerCase() : trimmed;
+}
+function cleanStaleCrewState(crewDir) {
+  if (!fs8.existsSync(crewDir)) return;
+  for (const entry of STALE_CREW_STATE_ENTRIES) {
+    fs8.rmSync(path10.join(crewDir, entry), { recursive: true, force: true });
+  }
+}
 var OrchestratorService = class {
   constructor(dataDir2, pluginRoot2, brainDir) {
     this.dataDir = dataDir2;
@@ -25958,6 +26407,7 @@ var OrchestratorService = class {
   }
   initProject(input) {
     const store = new WorkspaceStore(input.workspacePath);
+    cleanStaleCrewState(store.crewDir);
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const tokConfig = this.preferences.loadTokenOptimization();
     const classification = classifyProjectWorkflowProfile({
@@ -26047,14 +26497,50 @@ var OrchestratorService = class {
     if (!project) return false;
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const health = store.getContextHealth();
-    store.saveContextHealth({
-      ...health,
-      conversationId: trimmed,
-      updatedAt: now
-    });
-    if (project.agents["crew-atlas"]) {
-      project.agents["crew-atlas"].lastConversationId = trimmed;
-      project.agents["crew-atlas"].lastActiveAt = now;
+    const isNewHealthConversation = health.conversationId !== trimmed;
+    const liveTranscript = readConversationTranscriptTokens(trimmed, this.brainDir);
+    const atlas = project.agents["crew-atlas"];
+    const atlasWindowTokens = ANTIGRAVITY_MODEL_TIERS[atlas?.activeModelTierKey ?? "user_selected"]?.defaultContextWindowTokens ?? 2e5;
+    const freshBytes = liveTranscript?.bytes ?? 0;
+    const freshTokens = liveTranscript?.estimatedTokens ?? 0;
+    const freshPct = liveTranscript && atlasWindowTokens > 0 ? Math.min(100, Math.round(freshTokens / atlasWindowTokens * 100)) : 0;
+    const freshLevel = freshPct >= 82 ? "critical" : freshPct >= 70 ? "warning" : "healthy";
+    if (isNewHealthConversation) {
+      store.saveContextHealth({
+        conversationId: trimmed,
+        transcriptBytes: freshBytes,
+        stepCount: 0,
+        estimatedPercent: freshPct,
+        level: freshLevel,
+        rolloverMode: project.rolloverMode ?? health.rolloverMode,
+        metricSource: "estimated_transcript_steps",
+        updatedAt: now
+      });
+    } else {
+      store.saveContextHealth({
+        ...health,
+        conversationId: trimmed,
+        updatedAt: now
+      });
+    }
+    if (atlas) {
+      const isNewAgentConversation = atlas.lastConversationId !== trimmed;
+      atlas.lastConversationId = trimmed;
+      atlas.lastActiveAt = now;
+      if (isNewAgentConversation) {
+        if (liveTranscript) {
+          atlas.transcriptBytes = liveTranscript.bytes;
+          atlas.estimatedTokensUsed = liveTranscript.estimatedTokens;
+          atlas.tokenMetricSource = "transcript";
+          atlas.contextWindowTokens = atlasWindowTokens;
+          atlas.estimatedContextPercent = freshPct;
+        } else {
+          atlas.transcriptBytes = 0;
+          atlas.estimatedTokensUsed = 0;
+          atlas.tokenMetricSource = "estimated";
+          atlas.estimatedContextPercent = 0;
+        }
+      }
       store.saveProject(project);
     }
     store.appendAudit({
@@ -26434,8 +26920,9 @@ var OrchestratorService = class {
     }
     const id = `task-${String(tasks.length + 1).padStart(3, "0")}-${crypto7.randomBytes(2).toString("hex")}`;
     const dependsOn = input.dependsOn ?? [];
-    if (detectDependencyCycle(tasks, id, dependsOn)) {
-      throw new Error(`Dependency cycle detected when creating task "${input.title}".`);
+    const depCheck = validateTaskDependencies(tasks, id, dependsOn);
+    if (!depCheck.valid) {
+      throw new Error(`Invalid task dependencies for "${input.title}": ${depCheck.errors.join(" ")}`);
     }
     const tokConfig = this.preferences.loadTokenOptimization();
     const complexity = classifyTaskComplexity({
@@ -26524,12 +27011,42 @@ var OrchestratorService = class {
       agent.active = true;
       agent.lastActiveAt = task.updatedAt;
       if (input.conversationId) {
-        agent.lastConversationId = input.conversationId;
-        const transcript = readConversationTranscriptTokens(input.conversationId, this.brainDir);
-        if (transcript) {
-          agent.transcriptBytes = transcript.bytes;
-          agent.estimatedTokensUsed = transcript.estimatedTokens;
-          agent.tokenMetricSource = "transcript";
+        const trimmedConvId = input.conversationId.trim();
+        if (trimmedConvId.length > 0) {
+          const isNewConversation = agent.lastConversationId !== trimmedConvId;
+          agent.lastConversationId = trimmedConvId;
+          const transcript = readConversationTranscriptTokens(trimmedConvId, this.brainDir);
+          const tierKey = task.modelTierKey ?? agent.activeModelTierKey ?? (task.assignedAgent === "crew-atlas" || task.assignedAgent === "crew-security" || task.assignedAgent === "crew-architect" ? "user_selected" : "hydrogen");
+          const winTokens = ANTIGRAVITY_MODEL_TIERS[tierKey]?.defaultContextWindowTokens ?? 1e6;
+          if (transcript) {
+            agent.transcriptBytes = transcript.bytes;
+            agent.estimatedTokensUsed = transcript.estimatedTokens;
+            agent.tokenMetricSource = "transcript";
+            agent.contextWindowTokens = winTokens;
+            agent.estimatedContextPercent = winTokens > 0 ? Math.min(100, Math.round(transcript.estimatedTokens / winTokens * 100)) : 0;
+          } else if (isNewConversation) {
+            agent.transcriptBytes = 0;
+            agent.estimatedTokensUsed = 0;
+            agent.tokenMetricSource = "estimated";
+            agent.estimatedContextPercent = null;
+          }
+          if (task.assignedAgent === "crew-atlas" && isNewConversation) {
+            const health = store.getContextHealth();
+            if (health.conversationId !== trimmedConvId) {
+              const freshBytes = transcript?.bytes ?? 0;
+              const freshPct = agent.estimatedContextPercent ?? 0;
+              store.saveContextHealth({
+                conversationId: trimmedConvId,
+                transcriptBytes: freshBytes,
+                stepCount: 0,
+                estimatedPercent: freshPct,
+                level: freshPct >= 82 ? "critical" : freshPct >= 70 ? "warning" : "healthy",
+                rolloverMode: project.rolloverMode ?? health.rolloverMode,
+                metricSource: "estimated_transcript_steps",
+                updatedAt: task.updatedAt
+              });
+            }
+          }
         }
       }
       if (input.estimatedContextPercent !== void 0) {
@@ -26633,7 +27150,7 @@ var OrchestratorService = class {
     const tasks = store.getTasks();
     return {
       readyTasks: getReadyTasks(tasks, phaseFilter),
-      parallelBatches: computeParallelBatches(tasks),
+      parallelBatches: computeParallelBatches(tasks, phaseFilter),
       overallProgressPercent: calculateOverallProgress(tasks)
     };
   }
@@ -26777,30 +27294,44 @@ var OrchestratorService = class {
         resumeInstructions: "Run `/compact` in your Antigravity chat (or start a fresh conversation) and resume via `crew_get_resume_state`."
       });
       checkpointId = cp.id;
+    }
+    store.appendAudit({
+      category: "context",
+      agentId: resolvedAgent,
+      summary: `Compacted ${agentDef?.name ?? resolvedAgent} context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)${checkpointId ? ` [checkpoint ${checkpointId}]` : ""}`,
+      details: {
+        compactionReset: true,
+        previousTokens: prevMetrics.estimatedTokensUsed,
+        compactedTokens,
+        notePath,
+        checkpointId
+      }
+    });
+    const compactedAt = (/* @__PURE__ */ new Date()).toISOString();
+    const compactedPct = windowTokens > 0 ? Math.min(100, Math.round(compactedTokens / windowTokens * 100)) : 0;
+    if (resolvedAgent === "crew-atlas") {
       store.saveContextHealth({
         conversationId: null,
         transcriptBytes: 0,
         stepCount: 0,
-        estimatedPercent: Math.min(100, Math.round(compactedTokens / windowTokens * 100)),
+        estimatedPercent: compactedPct,
         level: "healthy",
         rolloverMode: project.rolloverMode,
         metricSource: "estimated_transcript_steps",
-        updatedAt: now
+        updatedAt: compactedAt
       });
     }
     const freshProject = store.getProject() ?? project;
     const freshAgent = freshProject.agents[resolvedAgent];
     if (freshAgent) {
       freshAgent.lastConversationId = null;
-      freshAgent.compactedAt = now;
+      freshAgent.compactedAt = compactedAt;
       freshAgent.transcriptBytes = 0;
       freshAgent.tokenMetricSource = "estimated";
       freshAgent.estimatedTokensUsed = compactedTokens;
       freshAgent.contextWindowTokens = windowTokens;
-      freshAgent.estimatedContextPercent = Math.min(
-        100,
-        Math.round(compactedTokens / windowTokens * 100)
-      );
+      freshAgent.activeModelTierKey = prevMetrics.activeModelTierKey;
+      freshAgent.estimatedContextPercent = compactedPct;
       freshAgent.lastNoteSummary = `Compacted context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)`;
       if (freshProject.status === "paused_context") {
         freshProject.status = "active";
@@ -26808,17 +27339,6 @@ var OrchestratorService = class {
       store.saveProject(freshProject);
       this.globalIndex.upsertProject(freshProject);
     }
-    store.appendAudit({
-      category: "context",
-      agentId: resolvedAgent,
-      summary: `Compacted ${agentDef?.name ?? resolvedAgent} context (~${prevMetrics.estimatedTokensUsed.toLocaleString()} -> ~${compactedTokens.toLocaleString()} tok)${checkpointId ? ` [checkpoint ${checkpointId}]` : ""}`,
-      details: {
-        previousTokens: prevMetrics.estimatedTokensUsed,
-        compactedTokens,
-        notePath,
-        checkpointId
-      }
-    });
     return {
       agentId: resolvedAgent,
       agentName: agentDef?.name ?? resolvedAgent,
@@ -27063,10 +27583,19 @@ var OrchestratorService = class {
         );
       }
     }
-    let entries = [...indexedProjects];
+    const seenWorkspaceKeys = /* @__PURE__ */ new Set();
+    let entries = indexedProjects.filter((e) => {
+      const key = normalizePathForCompare2(e.workspacePath);
+      if (seenWorkspaceKeys.has(key)) return false;
+      seenWorkspaceKeys.add(key);
+      return true;
+    });
     if (options?.workspacePath && options.workspacePath.trim().length > 0) {
       const targetPath = path10.resolve(options.workspacePath);
-      const matching = entries.filter((e) => path10.resolve(e.workspacePath) === targetPath);
+      const targetKey = normalizePathForCompare2(targetPath);
+      const matching = entries.filter(
+        (e) => normalizePathForCompare2(e.workspacePath) === targetKey
+      );
       if (matching.length > 0) {
         entries = matching;
       } else {
@@ -27291,9 +27820,8 @@ var OrchestratorService = class {
       skills: this.skillManager.listSkills(),
       pluginRoot: this.pluginRoot
     });
-    const currentProjUsage = projectUsage.find(
-      (p) => path10.resolve(p.workspacePath) === path10.resolve(resolved)
-    );
+    const resolvedKey = normalizePathForCompare2(resolved);
+    const currentProjUsage = projectUsage.find((p) => normalizePathForCompare2(p.workspacePath) === resolvedKey) ?? (project ? this.getProjectAgentUsage({ workspacePath: resolved })[0] : void 0);
     if (project && currentProjUsage) {
       const usageByAgent = new Map(currentProjUsage.agentUsage.map((u) => [u.agentId, u]));
       for (const [agentId, st] of Object.entries(project.agents)) {
@@ -27532,7 +28060,7 @@ var service = new OrchestratorService(dataDir, pluginRoot);
 var server = new McpServer(
   {
     name: "helion-crew",
-    version: "2.5.1"
+    version: "2.5.4"
   },
   {
     capabilities: {
