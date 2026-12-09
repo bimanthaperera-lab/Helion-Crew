@@ -1,10 +1,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  doOwnedFilePatternsOverlap,
   evaluateCommandSafety,
   detectSecretsInText,
   detectTestWeakeningPatterns,
+  findFileLockOwner,
+  findOwnedFileConflicts,
+  formatStructuredHandoff,
   isSensitiveFilePath,
+  normalizeOwnedFilePath,
+  validateStructuredHandoffText,
 } from '../index.js';
 
 describe('safety regression tests (H7, H9)', () => {
@@ -179,5 +185,73 @@ describe('safety regression tests (H7, H9)', () => {
       evaluateCommandSafety('Remove-Item -Recurse -Force C:\\Users\\dev\\dist'),
       null,
     );
+  });
+
+  it('normalizes owned file paths and detects file ownership lock overlaps across exact paths, globs, and directories', () => {
+    assert.equal(
+      normalizeOwnedFilePath('.\\src\\api\\auth.ts'),
+      'src/api/auth.ts',
+    );
+    assert.equal(
+      normalizeOwnedFilePath('C:\\repo\\src\\api\\auth.ts', 'C:\\repo'),
+      'src/api/auth.ts',
+    );
+    assert.equal(doOwnedFilePatternsOverlap('package.json', './package.json'), true);
+    assert.equal(doOwnedFilePatternsOverlap('src/api/*', 'src/api/users.ts'), true);
+    assert.equal(doOwnedFilePatternsOverlap('src/api/**', 'src/api/v1/billing.ts'), true);
+    assert.equal(doOwnedFilePatternsOverlap('src/api/', 'src/api/index.ts'), true);
+    assert.equal(doOwnedFilePatternsOverlap('src/api/*', 'src/ui/App.tsx'), false);
+    assert.equal(doOwnedFilePatternsOverlap('src/api', 'src/api-client/index.ts'), false);
+
+    const conflicts = findOwnedFileConflicts(
+      ['package.json', 'src/api/*'],
+      ['./src/api/auth.ts', 'src/ui/Login.tsx'],
+    );
+    assert.deepEqual(conflicts, ['src/api/auth.ts']);
+
+    const owner = findFileLockOwner(
+      'C:\\repo\\src\\api\\billing.ts',
+      [
+        { taskId: 'task-001', assignedAgent: 'crew-api', ownedFiles: ['src/api/*', 'package.json'] },
+        { taskId: 'task-002', assignedAgent: 'crew-frontend', ownedFiles: ['src/ui/*'] },
+      ],
+      'C:\\repo',
+    );
+    assert.equal(owner?.taskId, 'task-001');
+    assert.equal(owner?.assignedAgent, 'crew-api');
+
+    assert.equal(
+      findFileLockOwner(
+        'C:\\repo\\README.md',
+        [{ taskId: 'task-001', assignedAgent: 'crew-api', ownedFiles: ['src/api/*'] }],
+        'C:\\repo',
+      ),
+      null,
+    );
+  });
+
+  it('formats and validates structured invariant handoffs to prevent multi-hop detail loss (Batch 2 #7)', () => {
+    const formatted = formatStructuredHandoff({
+      invariants: ['JWT expires in 15m', 'All money values stored as integer cents'],
+      lockedPaths: ['src/api/billing.ts#L1-L40', 'docs/03-architecture.md#L50-L90'],
+      edgeCases: ['Duplicate webhook delivery', 'Null tenantId header'],
+      openRisks: ['Stripe rate limit retry jitter'],
+      nextAction: 'Implement billing controller against True Red tests',
+    });
+    assert.match(formatted, /\*\*Invariants\*\*/);
+    assert.match(formatted, /\*\*Locked Paths\*\*/);
+    assert.match(formatted, /\*\*Edge Cases\*\*/);
+    assert.match(formatted, /\*\*Open Risks\*\*/);
+    assert.match(formatted, /\*\*Next Action\*\*/);
+
+    const valid = validateStructuredHandoffText(formatted);
+    assert.equal(valid.isStructured, true);
+    assert.deepEqual(valid.missingSections, []);
+
+    const narrative = validateStructuredHandoffText(
+      'I finished the architecture doc and handed everything over to the API engineer.',
+    );
+    assert.equal(narrative.isStructured, false);
+    assert.deepEqual(narrative.missingSections, ['Invariants', 'Locked Paths', 'Edge Cases']);
   });
 });

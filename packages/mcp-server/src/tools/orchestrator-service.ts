@@ -6,17 +6,24 @@ import {
   ANTIGRAVITY_MODEL_TIERS,
   LIFECYCLE_PHASES,
   WORKFLOW_PROFILES,
+  formatStructuredHandoff,
+  normalizeOwnedFilePath,
   resolveAgentId,
+  validateStructuredHandoffText,
   type AgentDefinition,
   type AgentMessage,
   type ApprovalGateType,
   type ApprovalRequest,
   type Checkpoint,
+  type CircuitBreakerAction,
   type ContextHealth,
   type ContextRolloverMode,
+  type ContractChangeRequest,
+  type ContractChangeStatus,
   type CrewTask,
   type DashboardSnapshot,
   type DashboardTheme,
+  type FileLockDeferral,
   type ModelRoutingPolicy,
   type NewProjectLaunchResult,
   type PermissionPreferences,
@@ -26,9 +33,13 @@ import {
   type ProjectConfig,
   type ProjectUsageSummary,
   type ReviewVerdict,
+  type RuntimeModelTier,
+  type StructuredHandoff,
   type TaskComplexity,
   type TaskPriority,
   type TaskStatus,
+  type TestSpecAuditRecord,
+  type TestSpecAuditVerdict,
   type TokenEfficiencyMode,
   type TokenOptimizationConfig,
   type TokenSavingsSummary,
@@ -45,7 +56,7 @@ import {
   computeParallelBatches,
   computeTaskFingerprint,
   findDuplicateTask,
-  getReadyTasks,
+  partitionReadyTasksByFileLocks,
   validateTaskDependencies,
 } from '../engine/dag-scheduler.js';
 import { ApprovalEngine } from '../engine/approval-engine.js';
@@ -61,6 +72,7 @@ import {
   computeTokenSavingsSummary,
   getFastTrackPhasePlan,
   readConversationTranscriptTokens,
+  recommendEscalatedModelForTask,
   recommendModelForTask,
 } from '../engine/token-optimizer.js';
 import {
@@ -68,6 +80,7 @@ import {
   type CreateCustomAgentInput,
   type UpdateAgentInput,
 } from '../engine/agent-registry.js';
+import { scanWorkspaceForBrownfield } from '../engine/repo-recon.js';
 
 const STALE_CREW_STATE_ENTRIES = [
   'tasks.json',
@@ -75,6 +88,8 @@ const STALE_CREW_STATE_ENTRIES = [
   'checkpoints.json',
   'messages.jsonl',
   'audit.jsonl',
+  'contract-changes.json',
+  'test-audits.json',
   'decisions.md',
   'decisions.json',
   'context-health.json',
@@ -170,11 +185,14 @@ export class OrchestratorService {
       }
     }
 
+    const repoRecon = scanWorkspaceForBrownfield(store.workspacePath);
     const project: ProjectConfig = {
       projectId: `proj-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       name: input.name,
       idea: input.idea,
       projectType: input.projectType,
+      projectMode: repoRecon.projectMode,
+      repoRecon,
       workflowProfile: classification.workflowProfile,
       workspacePath: store.workspacePath,
       currentPhase: initialPhase,
@@ -229,13 +247,63 @@ export class OrchestratorService {
 
   buildProjectKickoffPrompt(project: ProjectConfig): string {
     const profileInfo = WORKFLOW_PROFILES[project.workflowProfile ?? 'standard'];
+    const brownfieldLine =
+      project.projectMode === 'brownfield'
+        ? `Mode: Brownfield existing repo (${project.repoRecon?.detectedStacks.join(', ') || 'existing files detected'}). Run **Phase 0: Repo Recon** first (map folder conventions, auth/DB patterns & blast radius into \`docs/00-repo-recon.md\` and call \`crew_record_repo_recon\`) before planning/coding.`
+        : null;
     return [
       `Start a new Helion Crew project "${project.name}" (${project.projectType}, ${profileInfo.shortBadge} tier).`,
       `Workspace: ${project.workspacePath}`,
       `Goal: ${project.idea}`,
+      ...(brownfieldLine ? [brownfieldLine] : []),
       '',
       `Load the \`atlas-orchestrator\` skill, open the already-initialized Helion Crew workspace at "${project.workspacePath}" (call \`crew_get_resume_state\` and \`crew_open_dashboard\`), select the leanest needed specialists via \`crew_select_team\`, and begin Phase ${project.currentPhase} following our Adaptive Workflow Tiers, Strict Test-First TDD, and Adversarial Review gates.`,
     ].join('\n');
+  }
+
+  recordRepoRecon(input: {
+    workspacePath?: string;
+    reconDocPath?: string;
+    conventionsNotes: string;
+    blastRadiusNotes: string;
+    recordedBy?: string;
+  }): ProjectConfig {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const baseRecon = project.repoRecon ?? scanWorkspaceForBrownfield(store.workspacePath);
+    const reconDocPath = input.reconDocPath?.trim() || 'docs/00-repo-recon.md';
+    const recordedBy = resolveAgentId(input.recordedBy ?? 'crew-architect');
+    project.projectMode = baseRecon.projectMode;
+    project.repoRecon = {
+      ...baseRecon,
+      reconDocPath,
+      reconCompleted: true,
+      conventionsNotes: input.conventionsNotes.trim(),
+      blastRadiusNotes: input.blastRadiusNotes.trim(),
+      scannedAt: new Date().toISOString(),
+    };
+
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendDecision(
+      `Phase 0 Repo Recon Completed (${reconDocPath})`,
+      recordedBy,
+      input.conventionsNotes.trim(),
+      `Blast radius: ${input.blastRadiusNotes.trim()}`,
+    );
+    store.appendAudit({
+      category: 'lifecycle',
+      agentId: recordedBy,
+      summary: `Completed Phase 0 Repo Recon (${reconDocPath}) for ${project.projectMode} workspace`,
+      details: {
+        projectMode: project.projectMode,
+        reconDocPath,
+        detectedStacks: project.repoRecon.detectedStacks,
+      },
+    });
+    return project;
   }
 
   linkProjectConversation(workspacePath: string, conversationId: string): boolean {
@@ -530,10 +598,37 @@ export class OrchestratorService {
     phase: number;
     skipPhases?: number[];
     bypassReviewGate?: boolean;
+    bypassPlanGate?: boolean;
   }): ProjectConfig {
     const store = this.getStore(input.workspacePath);
     const project = store.getProject();
     if (!project) throw new Error('Project not initialized in workspace.');
+
+    // Batch 2 #6: Single Pre-Code Product Alignment Sign-Off Gate on standard/enterprise tiers
+    const prefs = this.preferences.load();
+    const isPlannedTier =
+      project.workflowProfile === 'standard' || project.workflowProfile === 'enterprise';
+    if (
+      prefs.confirmPlanSignoff &&
+      isPlannedTier &&
+      !input.bypassPlanGate &&
+      project.currentPhase < 6 &&
+      input.phase >= 6
+    ) {
+      const approvalEngine = new ApprovalEngine(store);
+      const hasPlanApproval =
+        approvalEngine.hasApprovedGate('plan_signoff') ||
+        (approvalEngine.hasApprovedGate('final_requirements') &&
+          approvalEngine.hasApprovedGate('architecture'));
+      const hasPendingOrRejectedPlan = store
+        .getApprovals()
+        .some((a) => a.gateType === 'plan_signoff' && a.status !== 'approved');
+      if (!hasPlanApproval && (project.currentPhase >= 2 || hasPendingOrRejectedPlan)) {
+        throw new Error(
+          `Cannot advance to Phase ${input.phase} (Implementation) on "${project.workflowProfile}" workflow without user product alignment sign-off (plan_signoff). Call crew_request_approval(gateType="plan_signoff", ...) summarizing Spec, Architecture, and UI flows and obtain explicit approval via crew_resolve_approval first (or disable confirmPlanSignoff / switch to autonomous profile).`,
+        );
+      }
+    }
 
     const skipped = new Set(input.skipPhases ?? []);
     const activeAgentsCount = Object.values(project.agents).filter((a) => a.active).length;
@@ -647,7 +742,16 @@ export class OrchestratorService {
     findingsCount?: number;
     edgeCasesTested?: string[];
     reviewerAgent?: string;
-  }): { review: PhaseReviewRecord; task: CrewTask | null; escalatedToUser: boolean } {
+    runtimeCheckVerified?: boolean;
+    runtimeCheckNotes?: string;
+  }): {
+    review: PhaseReviewRecord;
+    task: CrewTask | null;
+    escalatedToUser: boolean;
+    circuitBreakerAction: CircuitBreakerAction;
+    escalatedModelTier: RuntimeModelTier | null;
+    escalationApproval: ApprovalRequest | null;
+  } {
     const store = this.getStore(input.workspacePath);
     const project = store.getProject();
     if (!project) throw new Error('Project not initialized in workspace.');
@@ -660,8 +764,18 @@ export class OrchestratorService {
       );
     }
 
+    // Batch 1 #4: Phase 7 PASS cannot proceed if live runtime/E2E verification explicitly failed
+    if (input.phase === 7 && input.verdict === 'PASS' && input.runtimeCheckVerified === false) {
+      throw new Error(
+        'Cannot record Phase 7 PASS when runtimeCheckVerified=false — boot the app/server/DB and verify live runtime/E2E smoke checks before passing Phase 7.',
+      );
+    }
+
+    const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
     const tasks = store.getTasks();
     let updatedTask: CrewTask | null = null;
+    let tasksDirty = false;
+
     if (input.taskId !== undefined) {
       const target = tasks.find((t) => t.id === input.taskId);
       if (!target) {
@@ -672,21 +786,28 @@ export class OrchestratorService {
           `Task ${input.taskId} belongs to Phase ${target.phase}, not Phase ${input.phase}.`,
         );
       }
-      target.reviewVerdict = input.verdict;
-      target.reviewAttempts = (target.reviewAttempts ?? 0) + 1;
-      if (input.verdict === 'REJECT') {
-        target.lastError = `Code Reviewer REJECT (#${target.reviewAttempts}): ${input.summary}`;
-        if (target.status === 'completed' || target.status === 'in_review') {
-          target.status = 'in_progress';
-          target.progressPercent = Math.min(target.progressPercent, 90);
-        }
-      }
-      target.updatedAt = now;
-      store.saveTasks(tasks);
       updatedTask = target;
+    } else if (ownerId) {
+      const matching = tasks
+        .filter((t) => t.phase === input.phase && t.assignedAgent === ownerId && t.status !== 'cancelled')
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      updatedTask = matching[0] ?? null;
     }
 
-    const ownerId = input.ownerAgent ? resolveAgentId(input.ownerAgent) : null;
+    if (updatedTask) {
+      updatedTask.reviewVerdict = input.verdict;
+      updatedTask.reviewAttempts = (updatedTask.reviewAttempts ?? 0) + 1;
+      if (input.verdict === 'REJECT') {
+        updatedTask.lastError = `Code Reviewer REJECT (#${updatedTask.reviewAttempts}): ${input.summary}`;
+        if (updatedTask.status === 'completed' || updatedTask.status === 'in_review') {
+          updatedTask.status = 'in_progress';
+          updatedTask.progressPercent = Math.min(updatedTask.progressPercent, 90);
+        }
+      }
+      updatedTask.updatedAt = now;
+      tasksDirty = true;
+    }
+
     if (!project.phaseReviews) project.phaseReviews = {};
     const prev = project.phaseReviews[String(input.phase)];
     const attempts = (prev?.attempts ?? 0) + 1;
@@ -705,6 +826,63 @@ export class OrchestratorService {
       ? `${input.summary} [Unresolved REJECT task(s) in Phase ${input.phase}: ${unresolvedRejectedTasks.map((t) => t.id).join(', ')}]`
       : input.summary;
 
+    // Batch 1 #2: 3-Strike REJECT Circuit Breaker with Auto Model-Tier Escalation & Hard Human Pause
+    let circuitBreakerAction: CircuitBreakerAction = 'none';
+    let escalatedModelTier: RuntimeModelTier | null = null;
+    let escalatedToUser = false;
+    let escalationApproval: ApprovalRequest | null = null;
+
+    if (input.verdict === 'REJECT') {
+      if (rejectionCount === 1) {
+        circuitBreakerAction = 'retry_same_model';
+      } else if (rejectionCount === 2) {
+        circuitBreakerAction = 'escalate_model_tier';
+        if (updatedTask) {
+          const tokConfig = this.preferences.loadTokenOptimization();
+          const currentComplexity =
+            updatedTask.complexity ??
+            classifyTaskComplexity({
+              phase: updatedTask.phase,
+              priority: updatedTask.priority,
+              assignedAgent: updatedTask.assignedAgent,
+              title: updatedTask.title,
+              description: updatedTask.description,
+              deliverables: updatedTask.deliverables,
+            });
+          const escalated = recommendEscalatedModelForTask({
+            currentComplexity,
+            currentRecommendedModel: updatedTask.recommendedModel,
+            assignedAgent: updatedTask.assignedAgent,
+            phase: updatedTask.phase,
+            config: tokConfig,
+          });
+          updatedTask.complexity = escalated.complexity;
+          updatedTask.modelTierKey = escalated.modelTierKey;
+          updatedTask.recommendedModel = escalated.recommendedModel;
+          updatedTask.retryCount = Math.max(updatedTask.retryCount, 1);
+          updatedTask.updatedAt = now;
+          escalatedModelTier = escalated.recommendedModel;
+          tasksDirty = true;
+        }
+      } else {
+        circuitBreakerAction = 'hard_pause_human_escalation';
+        escalatedToUser = true;
+        if (updatedTask) {
+          updatedTask.status = 'blocked';
+          updatedTask.lastError = `Circuit Breaker PAUSE after ${rejectionCount} review rejections: ${input.summary}`;
+          updatedTask.updatedAt = now;
+          tasksDirty = true;
+        }
+        if (ownerId && project.agents[ownerId]) {
+          project.agents[ownerId].status = 'blocked';
+        }
+      }
+    }
+
+    if (tasksDirty) {
+      store.saveTasks(tasks);
+    }
+
     const review: PhaseReviewRecord = {
       phase: input.phase,
       verdict: effectiveVerdict,
@@ -715,6 +893,14 @@ export class OrchestratorService {
       findingsCount,
       edgeCasesTested: (input.edgeCasesTested ?? []).slice(0, 6),
       summary: effectiveSummary,
+      circuitBreakerAction,
+      ...(escalatedModelTier ? { escalatedModelTier } : {}),
+      ...(input.runtimeCheckVerified !== undefined
+        ? { runtimeCheckVerified: input.runtimeCheckVerified }
+        : {}),
+      ...(input.runtimeCheckNotes !== undefined
+        ? { runtimeCheckNotes: input.runtimeCheckNotes }
+        : {}),
       updatedAt: now,
     };
     project.phaseReviews[String(input.phase)] = review;
@@ -725,13 +911,43 @@ export class OrchestratorService {
       project.agents[reviewerId].status = 'idle';
     }
 
-    const escalatedToUser = input.verdict === 'REJECT' && rejectionCount >= 3;
     store.saveProject(project);
-    this.globalIndex.upsertProject(project);
+
+    // On 3rd+ REJECT, create a pending approval gate to hard-pause project as `waiting_approval`
+    if (circuitBreakerAction === 'hard_pause_human_escalation') {
+      const approvalEngine = new ApprovalEngine(store);
+      const existingPending = approvalEngine
+        .listPending()
+        .find((a) => a.gateType === 'review_escalation' && a.phase === input.phase);
+      if (existingPending) {
+        escalationApproval = existingPending;
+        if (project.status !== 'waiting_approval') {
+          project.status = 'waiting_approval';
+          store.saveProject(project);
+        }
+      } else {
+        escalationApproval = approvalEngine.requestApproval({
+          gateType: 'review_escalation',
+          phase: input.phase,
+          requestedBy: reviewerId,
+          action: `Resolve Phase ${input.phase} review deadlock (${rejectionCount} consecutive REJECT verdicts${ownerId ? ` on ${ownerId}` : ''})`,
+          rationale: `Circuit breaker triggered after ${rejectionCount} rejections to prevent infinite token burn. Latest finding: ${effectiveSummary}`,
+          expectedImpact:
+            'Human direction, Contract Change Request (CCR), or Architect design revisit required before continuing.',
+          affectedTargets: [
+            ...(updatedTask ? [updatedTask.id, ...(updatedTask.ownedFiles ?? [])] : []),
+            `phase-${input.phase}`,
+          ],
+        });
+      }
+    }
+
+    const latestProject = store.getProject() ?? project;
+    this.globalIndex.upsertProject(latestProject);
     store.appendAudit({
       category: effectiveVerdict === 'REJECT' ? 'error' : 'lifecycle',
       agentId: reviewerId,
-      summary: `Phase ${input.phase} Code Review [${effectiveVerdict}] (attempt #${attempts}, rejections=${rejectionCount}${ownerId ? `, owner=${ownerId}` : ''}): ${effectiveSummary.slice(0, 140)}`,
+      summary: `Phase ${input.phase} Code Review [${effectiveVerdict}] (attempt #${attempts}, rejections=${rejectionCount}, cb=${circuitBreakerAction}${ownerId ? `, owner=${ownerId}` : ''}): ${effectiveSummary.slice(0, 140)}`,
       details: {
         phase: input.phase,
         verdict: effectiveVerdict,
@@ -740,13 +956,340 @@ export class OrchestratorService {
         rejectionCount,
         findingsCount,
         ownerAgent: ownerId,
-        taskId: input.taskId ?? null,
+        taskId: updatedTask?.id ?? input.taskId ?? null,
         unresolvedRejectedTaskIds: unresolvedRejectedTasks.map((t) => t.id),
         edgeCasesTested: review.edgeCasesTested,
+        circuitBreakerAction,
+        escalatedModelTier,
+        escalationApprovalId: escalationApproval?.id ?? null,
+        runtimeCheckVerified: input.runtimeCheckVerified ?? null,
+        runtimeCheckNotes: input.runtimeCheckNotes ?? null,
         escalatedToUser,
       },
     });
-    return { review, task: updatedTask, escalatedToUser };
+    return {
+      review,
+      task: updatedTask,
+      escalatedToUser,
+      circuitBreakerAction,
+      escalatedModelTier,
+      escalationApproval,
+    };
+  }
+
+  requestContractChange(input: {
+    workspacePath?: string;
+    taskId: string;
+    requestedBy: string;
+    contractTarget: string;
+    currentContract: string;
+    proposedContract: string;
+    reason: string;
+  }): { ccr: ContractChangeRequest; task: CrewTask; nextSteps: string } {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const tasks = store.getTasks();
+    const task = tasks.find((t) => t.id === input.taskId);
+    if (!task) throw new Error(`Task not found: ${input.taskId}`);
+
+    const requestedBy = resolveAgentId(input.requestedBy);
+    const now = new Date().toISOString();
+    const ccr: ContractChangeRequest = {
+      id: `ccr-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      taskId: task.id,
+      phase: task.phase,
+      requestedBy,
+      contractTarget: input.contractTarget.trim(),
+      currentContract: input.currentContract.trim(),
+      proposedContract: input.proposedContract.trim(),
+      reason: input.reason.trim(),
+      status: 'pending',
+      architectNotes: null,
+      testerNotes: null,
+      redRunVerified: false,
+      createdAt: now,
+      updatedAt: now,
+      resolvedAt: null,
+    };
+
+    const changes = store.getContractChanges();
+    changes.push(ccr);
+    store.saveContractChanges(changes);
+
+    task.status = 'blocked';
+    task.lastError = `Blocked pending Contract Change Request ${ccr.id} (${ccr.contractTarget}): ${ccr.reason}`;
+    task.updatedAt = now;
+    store.saveTasks(tasks);
+
+    if (project.agents[requestedBy]) {
+      project.agents[requestedBy].status = 'blocked';
+      project.agents[requestedBy].lastActiveAt = now;
+    }
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+
+    const bus = new MessageBus(store);
+    bus.post({
+      fromAgent: requestedBy,
+      toAgent: 'crew-atlas',
+      taskId: task.id,
+      subject: `CCR ${ccr.id}: ${ccr.contractTarget}`,
+      body: `Current: ${ccr.currentContract}\nProposed: ${ccr.proposedContract}\nReason: ${ccr.reason}`,
+      kind: 'blocker',
+    });
+
+    store.appendAudit({
+      category: 'lifecycle',
+      agentId: requestedBy,
+      summary: `Requested Contract Change ${ccr.id} for ${ccr.contractTarget} (task ${task.id} blocked)`,
+      details: {
+        ccrId: ccr.id,
+        taskId: task.id,
+        phase: task.phase,
+        contractTarget: ccr.contractTarget,
+      },
+    });
+
+    return {
+      ccr,
+      task,
+      nextSteps:
+        'Route CCR to crew-architect to amend the locked contract doc and call crew_resolve_contract_change(status="approved"), then route to crew-tester to update tests + prove True Red and call crew_resolve_contract_change(status="applied", redRunVerified=true) to unblock the coder task.',
+    };
+  }
+
+  resolveContractChange(input: {
+    workspacePath?: string;
+    ccrId: string;
+    status: Exclude<ContractChangeStatus, 'pending'>;
+    resolvedBy?: string;
+    architectNotes?: string;
+    testerNotes?: string;
+    redRunVerified?: boolean;
+  }): { ccr: ContractChangeRequest; task: CrewTask } {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const changes = store.getContractChanges();
+    const ccr = changes.find((c) => c.id === input.ccrId);
+    if (!ccr) throw new Error(`Contract Change Request not found: ${input.ccrId}`);
+
+    if (ccr.status === 'applied' || ccr.status === 'rejected') {
+      throw new Error(
+        `Contract Change Request ${ccr.id} is already finalized (${ccr.status}) and cannot be modified.`,
+      );
+    }
+
+    if (input.status === 'applied' && input.redRunVerified !== true) {
+      throw new Error(
+        'Cannot mark Contract Change Request as "applied" without redRunVerified=true (crew-tester must update tests and verify True Red first).',
+      );
+    }
+
+    const tasks = store.getTasks();
+    const task = tasks.find((t) => t.id === ccr.taskId);
+    if (!task) throw new Error(`Originating task not found for CCR ${ccr.id}: ${ccr.taskId}`);
+
+    const resolver = resolveAgentId(input.resolvedBy ?? 'crew-atlas');
+    const now = new Date().toISOString();
+    ccr.status = input.status;
+    if (input.architectNotes !== undefined) ccr.architectNotes = input.architectNotes;
+    if (input.testerNotes !== undefined) ccr.testerNotes = input.testerNotes;
+    if (input.redRunVerified !== undefined) ccr.redRunVerified = input.redRunVerified;
+    ccr.updatedAt = now;
+
+    const bus = new MessageBus(store);
+    if (input.status === 'approved') {
+      store.appendDecision(
+        `Contract Change Approved (${ccr.id}): ${ccr.contractTarget}`,
+        resolver,
+        ccr.reason,
+        input.architectNotes ?? `Amended contract from "${ccr.currentContract}" to "${ccr.proposedContract}".`,
+      );
+      bus.post({
+        fromAgent: resolver,
+        toAgent: 'crew-tester',
+        taskId: task.id,
+        subject: `Update Test-First suite for approved CCR ${ccr.id}`,
+        body: `Target: ${ccr.contractTarget}\nNew Contract: ${ccr.proposedContract}\nArchitect Notes: ${ccr.architectNotes ?? 'Updated locked contract.'}`,
+        kind: 'handoff',
+      });
+    } else if (input.status === 'applied') {
+      ccr.resolvedAt = now;
+      task.status = 'pending';
+      task.lastError = null;
+      task.updatedAt = now;
+      if (project.agents[task.assignedAgent]?.status === 'blocked') {
+        project.agents[task.assignedAgent].status = 'idle';
+      }
+      store.appendDecision(
+        `Contract Change Applied (${ccr.id}): ${ccr.contractTarget}`,
+        resolver,
+        `True Red tests verified by crew-tester (${ccr.testerNotes ?? 'updated tests verified'}).`,
+        `Unblocked task ${task.id} (${task.assignedAgent}) with amended contract: ${ccr.proposedContract}`,
+      );
+      bus.post({
+        fromAgent: resolver,
+        toAgent: task.assignedAgent,
+        taskId: task.id,
+        subject: `CCR ${ccr.id} applied — task unblocked`,
+        body: `Contract amended and True Red tests updated. Implement against: ${ccr.proposedContract}`,
+        kind: 'resolution',
+      });
+    } else if (input.status === 'rejected') {
+      ccr.resolvedAt = now;
+      task.status = 'pending';
+      task.lastError = `CCR ${ccr.id} rejected: conform to locked contract (${ccr.currentContract}). ${input.architectNotes ?? ''}`.trim();
+      task.updatedAt = now;
+      if (project.agents[task.assignedAgent]?.status === 'blocked') {
+        project.agents[task.assignedAgent].status = 'idle';
+      }
+      bus.post({
+        fromAgent: resolver,
+        toAgent: task.assignedAgent,
+        taskId: task.id,
+        subject: `CCR ${ccr.id} rejected — keep locked contract`,
+        body: `Locked contract stands: ${ccr.currentContract}. Notes: ${input.architectNotes ?? 'No change approved.'}`,
+        kind: 'resolution',
+      });
+    }
+
+    store.saveContractChanges(changes);
+    store.saveTasks(tasks);
+    store.saveProject(project);
+    this.globalIndex.upsertProject(project);
+    store.appendAudit({
+      category: 'lifecycle',
+      agentId: resolver,
+      summary: `Contract Change ${ccr.id} -> ${ccr.status.toUpperCase()} (task ${task.id} status=${task.status})`,
+      details: {
+        ccrId: ccr.id,
+        taskId: task.id,
+        status: ccr.status,
+        redRunVerified: ccr.redRunVerified,
+      },
+    });
+
+    return { ccr, task };
+  }
+
+  recordTestSpecAudit(input: {
+    workspacePath?: string;
+    phase?: number;
+    taskId?: string;
+    testFiles: string[];
+    auditedBy: string;
+    verdict: TestSpecAuditVerdict;
+    acceptanceCriteriaCovered: boolean;
+    mockAbuseDetected: boolean;
+    brittleInternalAssertions: boolean;
+    findings?: string[];
+    summary: string;
+  }): { audit: TestSpecAuditRecord; task: CrewTask | null } {
+    const store = this.getStore(input.workspacePath);
+    const project = store.getProject();
+    if (!project) throw new Error('Project not initialized in workspace.');
+
+    const auditor = resolveAgentId(input.auditedBy);
+    if (auditor !== 'crew-architect' && auditor !== 'crew-security') {
+      throw new Error(
+        `Unauthorized test spec auditor "${input.auditedBy}": only crew-architect or crew-security may audit Phase 6A tests.`,
+      );
+    }
+
+    if (input.verdict === 'PASS') {
+      if (!input.acceptanceCriteriaCovered) {
+        throw new Error(
+          'Cannot record Test Spec Audit PASS when acceptanceCriteriaCovered=false.',
+        );
+      }
+      if (input.mockAbuseDetected) {
+        throw new Error(
+          'Cannot record Test Spec Audit PASS when mockAbuseDetected=true — reject and have crew-tester test real behavior.',
+        );
+      }
+      if (input.brittleInternalAssertions) {
+        throw new Error(
+          'Cannot record Test Spec Audit PASS when brittleInternalAssertions=true — reject and assert public contracts instead.',
+        );
+      }
+    }
+
+    const phase = input.phase ?? project.currentPhase;
+    const now = new Date().toISOString();
+    const tasks = store.getTasks();
+    let updatedTask: CrewTask | null = null;
+    if (input.taskId) {
+      const target = tasks.find((t) => t.id === input.taskId);
+      if (!target) throw new Error(`Task not found: ${input.taskId}`);
+      updatedTask = target;
+      if (input.verdict === 'REJECT') {
+        target.status = 'in_progress';
+        target.progressPercent = Math.min(target.progressPercent, 75);
+        target.lastError = `Test Spec Audit REJECT by ${auditor}: ${input.summary}`;
+        target.updatedAt = now;
+        store.saveTasks(tasks);
+      }
+    }
+
+    const audit: TestSpecAuditRecord = {
+      id: `taud-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      phase,
+      taskId: updatedTask?.id ?? input.taskId ?? null,
+      testFiles: input.testFiles.map((f) => normalizeOwnedFilePath(f, store.workspacePath)).filter(Boolean),
+      auditedBy: auditor,
+      verdict: input.verdict,
+      acceptanceCriteriaCovered: input.acceptanceCriteriaCovered,
+      mockAbuseDetected: input.mockAbuseDetected,
+      brittleInternalAssertions: input.brittleInternalAssertions,
+      findings: (input.findings ?? []).slice(0, 10),
+      summary: input.summary.trim(),
+      updatedAt: now,
+    };
+
+    const audits = store.getTestAudits();
+    audits.push(audit);
+    store.saveTestAudits(audits);
+
+    const bus = new MessageBus(store);
+    if (input.verdict === 'REJECT') {
+      bus.post({
+        fromAgent: auditor,
+        toAgent: 'crew-tester',
+        taskId: audit.taskId,
+        subject: `Test Spec Audit REJECT (${audit.id})`,
+        body: `Summary: ${audit.summary}\nFindings: ${audit.findings.join('; ') || 'Fix mock abuse / brittle assertions / missing acceptance criteria.'}`,
+        kind: 'review',
+      });
+    } else {
+      bus.post({
+        fromAgent: auditor,
+        toAgent: 'crew-atlas',
+        taskId: audit.taskId,
+        subject: `Test Spec Audit PASS (${audit.id})`,
+        body: `Phase 6A test suite verified (${audit.testFiles.join(', ') || 'suite'}). Ready for Phase 6B implementation.`,
+        kind: 'resolution',
+      });
+    }
+
+    store.appendAudit({
+      category: input.verdict === 'REJECT' ? 'error' : 'lifecycle',
+      agentId: auditor,
+      summary: `Phase ${phase} Test Spec Audit [${input.verdict}] (${audit.id}): ${audit.summary.slice(0, 140)}`,
+      details: {
+        auditId: audit.id,
+        taskId: audit.taskId,
+        testFiles: audit.testFiles,
+        acceptanceCriteriaCovered: audit.acceptanceCriteriaCovered,
+        mockAbuseDetected: audit.mockAbuseDetected,
+        brittleInternalAssertions: audit.brittleInternalAssertions,
+      },
+    });
+
+    return { audit, task: updatedTask };
   }
 
   createTask(input: {
@@ -760,6 +1303,7 @@ export class OrchestratorService {
     dependsOn?: string[];
     acceptanceCriteria?: string[];
     deliverables?: string[];
+    ownedFiles?: string[];
   }): { task: CrewTask; deduplicated: boolean } {
     const store = this.getStore(input.workspacePath);
     const project = store.getProject();
@@ -782,6 +1326,10 @@ export class OrchestratorService {
     if (!depCheck.valid) {
       throw new Error(`Invalid task dependencies for "${input.title}": ${depCheck.errors.join(' ')}`);
     }
+
+    const normalizedOwnedFiles = (input.ownedFiles ?? [])
+      .map((f) => normalizeOwnedFilePath(f, store.workspacePath))
+      .filter((f, idx, arr) => f.length > 0 && arr.indexOf(f) === idx);
 
     const tokConfig = this.preferences.loadTokenOptimization();
     const complexity = classifyTaskComplexity({
@@ -816,6 +1364,7 @@ export class OrchestratorService {
       dependsOn,
       acceptanceCriteria: input.acceptanceCriteria ?? [],
       deliverables: input.deliverables ?? [],
+      ...(normalizedOwnedFiles.length > 0 ? { ownedFiles: normalizedOwnedFiles } : {}),
       progressPercent: 0,
       retryCount: 0,
       maxRetries: 2,
@@ -1005,7 +1554,7 @@ export class OrchestratorService {
     task.reassignedFrom.push(previousAgent);
     task.assignedAgent = resolvedNewAgent;
     const tokConfig = this.preferences.loadTokenOptimization();
-    const complexity =
+    const baseComplexity =
       task.complexity ??
       classifyTaskComplexity({
         phase: task.phase,
@@ -1015,13 +1564,22 @@ export class OrchestratorService {
         description: task.description,
         deliverables: task.deliverables,
       });
-    const modelRec = recommendModelForTask({
-      complexity,
-      assignedAgent: resolvedNewAgent,
-      phase: task.phase,
-      config: tokConfig,
-    });
-    task.complexity = complexity;
+    const modelRec =
+      task.retryCount >= 2 && !escalatedToUser
+        ? recommendEscalatedModelForTask({
+            currentComplexity: baseComplexity,
+            currentRecommendedModel: task.recommendedModel,
+            assignedAgent: resolvedNewAgent,
+            phase: task.phase,
+            config: tokConfig,
+          })
+        : recommendModelForTask({
+            complexity: baseComplexity,
+            assignedAgent: resolvedNewAgent,
+            phase: task.phase,
+            config: tokConfig,
+          });
+    task.complexity = modelRec.complexity;
     task.modelTierKey = modelRec.modelTierKey;
     task.recommendedModel = modelRec.recommendedModel;
     task.status = escalatedToUser ? 'blocked' : 'pending';
@@ -1056,14 +1614,17 @@ export class OrchestratorService {
 
   getReadyTasks(workspacePath?: string, phaseFilter?: number): {
     readyTasks: CrewTask[];
+    deferredByFileLock: FileLockDeferral[];
     parallelBatches: CrewTask[][];
     overallProgressPercent: number;
   } {
     const store = this.getStore(workspacePath);
     const tasks = store.getTasks();
+    const partitioned = partitionReadyTasksByFileLocks(tasks, phaseFilter, store.workspacePath);
     return {
-      readyTasks: getReadyTasks(tasks, phaseFilter),
-      parallelBatches: computeParallelBatches(tasks, phaseFilter),
+      readyTasks: partitioned.readyTasks,
+      deferredByFileLock: partitioned.deferredByFileLock,
+      parallelBatches: computeParallelBatches(tasks, phaseFilter, store.workspacePath),
       overallProgressPercent: calculateOverallProgress(tasks),
     };
   }
@@ -1171,9 +1732,32 @@ export class OrchestratorService {
     body: string;
     kind: AgentMessage['kind'];
     taskId?: string | null;
-  }): AgentMessage {
+    structuredHandoff?: StructuredHandoff;
+  }): { message: AgentMessage; handoffWarning: string | null } {
     const store = this.getStore(input.workspacePath);
-    return new MessageBus(store).post(input);
+    let finalBody = input.body;
+    if (input.structuredHandoff) {
+      const checklist = formatStructuredHandoff(input.structuredHandoff);
+      finalBody = input.body.trim().length > 0 ? `${input.body.trim()}\n\n${checklist}` : checklist;
+    }
+
+    let handoffWarning: string | null = null;
+    if (input.kind === 'handoff') {
+      const check = validateStructuredHandoffText(finalBody);
+      if (!check.isStructured) {
+        handoffWarning = `Unstructured handoff message is missing checklist section(s): ${check.missingSections.join(', ')}. Include structured Invariants, Locked Paths, and Edge Cases to prevent multi-hop detail loss.`;
+      }
+    }
+
+    const message = new MessageBus(store).post({
+      fromAgent: input.fromAgent,
+      toAgent: input.toAgent,
+      subject: input.subject,
+      body: finalBody,
+      kind: input.kind,
+      taskId: input.taskId,
+    });
+    return { message, handoffWarning };
   }
 
   readInbox(workspacePath: string | undefined, agentId: string, markRead = true): AgentMessage[] {
@@ -1432,6 +2016,7 @@ export class OrchestratorService {
     profile?: PermissionProfile;
     confirmFileOverwrites?: boolean;
     confirmPhaseCheckpoints?: boolean;
+    confirmPlanSignoff?: boolean;
     confirmRiskyDependencies?: boolean;
     confirmImportedSkillScripts?: boolean;
     confirmDestructiveGit?: boolean;
@@ -1895,6 +2480,8 @@ export class OrchestratorService {
         projectUsage,
         tasks: [],
         approvals: [],
+        contractChanges: [],
+        testAudits: [],
         messages: [],
         auditLog: [],
         checkpoints: [],
@@ -1976,6 +2563,8 @@ export class OrchestratorService {
       projectUsage,
       tasks,
       approvals: store.getApprovals(),
+      contractChanges: store.getContractChanges(),
+      testAudits: store.getTestAudits(),
       messages,
       auditLog,
       checkpoints: store.getCheckpoints(),

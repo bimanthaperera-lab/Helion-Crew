@@ -1209,3 +1209,194 @@ export function detectTestWeakeningPatterns(content: string): { ruleId: string; 
 export function isImportedSkillScriptCommand(commandLine: string): boolean {
   return /(skills-registry|skills[\\/]ext-[a-z0-9_-]+)/i.test(commandLine);
 }
+
+/**
+ * Normalize an owned-file path or glob pattern for deterministic cross-platform
+ * lock comparison (POSIX forward slashes, workspace-relative when inside workspace,
+ * lowercase, no leading `./` or redundant trailing `/`).
+ */
+export function normalizeOwnedFilePath(rawPath: string, workspacePath?: string): string {
+  if (!rawPath) return '';
+  let norm = rawPath.trim().replace(/\\/g, '/').replace(/\/+/g, '/');
+  if (workspacePath) {
+    const wsNorm = workspacePath.trim().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/+$/, '');
+    if (wsNorm && norm.toLowerCase().startsWith(`${wsNorm.toLowerCase()}/`)) {
+      norm = norm.slice(wsNorm.length + 1);
+    } else if (wsNorm && norm.toLowerCase() === wsNorm.toLowerCase()) {
+      norm = '';
+    }
+  }
+  while (norm.startsWith('./')) {
+    norm = norm.slice(2);
+  }
+  if (norm.length > 1 && norm.endsWith('/')) {
+    norm = norm.replace(/\/+$/, '');
+  }
+  return norm.toLowerCase();
+}
+
+function stripTrailingGlobWildcards(normalizedPattern: string): { prefix: string; isGlob: boolean } {
+  const m = normalizedPattern.match(/^(.*?)(?:\/\*\*|\/\*|\*\*|\*)$/);
+  if (!m) {
+    return { prefix: normalizedPattern, isGlob: false };
+  }
+  const prefix = m[1].replace(/\/+$/, '');
+  return { prefix, isGlob: true };
+}
+
+/**
+ * Returns true if two owned-file patterns or paths overlap (exact match,
+ * glob wildcard prefix like `src/api/*` or `src/api/**`, or directory containment).
+ */
+export function doOwnedFilePatternsOverlap(
+  patternA: string,
+  patternB: string,
+  workspacePath?: string,
+): boolean {
+  const a = normalizeOwnedFilePath(patternA, workspacePath);
+  const b = normalizeOwnedFilePath(patternB, workspacePath);
+  if (!a || !b) return false;
+  if (a === b) return true;
+
+  const parsedA = stripTrailingGlobWildcards(a);
+  const parsedB = stripTrailingGlobWildcards(b);
+
+  // Wildcard matching the entire workspace (`*` or `**`)
+  if ((parsedA.isGlob && parsedA.prefix === '') || (parsedB.isGlob && parsedB.prefix === '')) {
+    return true;
+  }
+
+  // Exact prefix match when at least one side is a glob/directory scope
+  if (parsedA.prefix === parsedB.prefix) {
+    return parsedA.isGlob || parsedB.isGlob;
+  }
+
+  // Containment check respecting `/` path segment boundaries (so `src/api` != `src/api-client/index.ts`)
+  if (parsedA.prefix && parsedB.prefix.startsWith(`${parsedA.prefix}/`)) {
+    return true;
+  }
+  if (parsedB.prefix && parsedA.prefix.startsWith(`${parsedB.prefix}/`)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Returns the deduplicated list of conflicting file patterns from `filesB`
+ * that overlap any owned file in `filesA`.
+ */
+export function findOwnedFileConflicts(
+  filesA: readonly string[],
+  filesB: readonly string[],
+  workspacePath?: string,
+): string[] {
+  if (!filesA.length || !filesB.length) return [];
+  const conflicts: string[] = [];
+  const seen = new Set<string>();
+  for (const b of filesB) {
+    const normB = normalizeOwnedFilePath(b, workspacePath);
+    if (!normB || seen.has(normB)) continue;
+    for (const a of filesA) {
+      if (doOwnedFilePatternsOverlap(a, b, workspacePath)) {
+        seen.add(normB);
+        conflicts.push(normB);
+        break;
+      }
+    }
+  }
+  return conflicts;
+}
+
+export interface ActiveFileLockCandidate {
+  taskId: string;
+  assignedAgent: string;
+  ownedFiles?: readonly string[];
+}
+
+export interface MatchedFileLockOwner {
+  taskId: string;
+  assignedAgent: string;
+  matchedPattern: string;
+}
+
+/**
+ * Find the first active task whose `ownedFiles` locks `targetFilePath`.
+ */
+export function findFileLockOwner(
+  targetFilePath: string,
+  activeOwners: readonly ActiveFileLockCandidate[],
+  workspacePath?: string,
+): MatchedFileLockOwner | null {
+  const normTarget = normalizeOwnedFilePath(targetFilePath, workspacePath);
+  if (!normTarget) return null;
+  for (const owner of activeOwners) {
+    const files = owner.ownedFiles ?? [];
+    for (const pattern of files) {
+      if (doOwnedFilePatternsOverlap(pattern, normTarget, workspacePath)) {
+        return {
+          taskId: owner.taskId,
+          assignedAgent: owner.assignedAgent,
+          matchedPattern: normalizeOwnedFilePath(pattern, workspacePath),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+export interface StructuredHandoffInput {
+  invariants: readonly string[];
+  lockedPaths: readonly string[];
+  edgeCases: readonly string[];
+  openRisks?: readonly string[];
+  nextAction?: string;
+}
+
+/**
+ * Formats a compact, constraint-preserving structured handoff checklist so subtle
+ * business rules and edge cases are never lost in narrative compression.
+ */
+export function formatStructuredHandoff(handoff: StructuredHandoffInput): string {
+  const clean = (items?: readonly string[]): string[] =>
+    (items ?? []).map((s) => s.trim()).filter((s) => s.length > 0);
+  const invariants = clean(handoff.invariants);
+  const lockedPaths = clean(handoff.lockedPaths);
+  const edgeCases = clean(handoff.edgeCases);
+  const openRisks = clean(handoff.openRisks);
+  const lines: string[] = [
+    `- **Invariants**: ${invariants.length > 0 ? invariants.join('; ') : 'None declared'}`,
+    `- **Locked Paths**: ${lockedPaths.length > 0 ? lockedPaths.join(', ') : 'None declared'}`,
+    `- **Edge Cases**: ${edgeCases.length > 0 ? edgeCases.join('; ') : 'None declared'}`,
+  ];
+  if (openRisks.length > 0) {
+    lines.push(`- **Open Risks**: ${openRisks.join('; ')}`);
+  }
+  if (handoff.nextAction && handoff.nextAction.trim().length > 0) {
+    lines.push(`- **Next Action**: ${handoff.nextAction.trim()}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Checks whether a handoff message contains the required structured sections
+ * (`Invariants`, `Locked Paths`, `Edge Cases`).
+ */
+export function validateStructuredHandoffText(body: string): {
+  isStructured: boolean;
+  missingSections: string[];
+} {
+  const text = body ?? '';
+  const checks: readonly { label: string; pattern: RegExp }[] = [
+    { label: 'Invariants', pattern: /(?:^|\n)\s*[-*]?\s*(?:\*\*)?invariants(?:\*\*)?\s*:/i },
+    { label: 'Locked Paths', pattern: /(?:^|\n)\s*[-*]?\s*(?:\*\*)?locked\s+paths(?:\*\*)?\s*:/i },
+    { label: 'Edge Cases', pattern: /(?:^|\n)\s*[-*]?\s*(?:\*\*)?edge\s+cases(?:\*\*)?\s*:/i },
+  ];
+  const missingSections = checks
+    .filter((c) => !c.pattern.test(text))
+    .map((c) => c.label);
+  return {
+    isStructured: missingSections.length === 0,
+    missingSections,
+  };
+}

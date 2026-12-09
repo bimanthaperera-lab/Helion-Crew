@@ -750,4 +750,113 @@ describe('Lifecycle hooks safety, context, and 5h quota guard', () => {
     assert.equal(todoRes.decision, 'deny');
     assert.match(String(todoRes.reason || ''), /Test Integrity Guard/);
   });
+
+  it('blocks parallel writes to files locked by another active in_progress task and points test-tamper guard to CCR (Batch 1 #1 & #4)', () => {
+    const svc = new OrchestratorService(dataDir);
+    svc.initProject({
+      workspacePath: workspaceDir,
+      name: 'HookFileLockApp',
+      idea: 'Verify PreToolUse file ownership lock',
+      projectType: 'fullstack-web',
+      workflowProfile: 'standard',
+    });
+    svc.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-api', 'crew-frontend', 'crew-tester', 'crew-security'],
+    });
+    svc.setPhase({ workspacePath: workspaceDir, phase: 6 });
+
+    const { task: apiTask } = svc.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Implement backend routes',
+      description: 'Create API endpoints',
+      assignedAgent: 'crew-api',
+      ownedFiles: ['src/api/*', 'package.json'],
+    });
+    svc.updateTask({
+      workspacePath: workspaceDir,
+      taskId: apiTask.id,
+      status: 'in_progress',
+      conversationId: 'conv-api-1',
+    });
+
+    // Different agent attempting to edit locked package.json -> denied by File Ownership Lock
+    const conflictRes = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        agentId: 'crew-frontend',
+        toolCall: {
+          name: 'edit_file',
+          args: {
+            Path: path.join(workspaceDir, 'package.json'),
+            Replacement: '{"name":"edited"}',
+          },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(conflictRes.decision, 'deny');
+    assert.match(String(conflictRes.reason || ''), /File Ownership Lock/);
+    assert.match(String(conflictRes.reason || ''), /crew-api/);
+
+    // Owning agent writing to its own locked file -> allowed
+    const ownerRes = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        agentId: 'crew-api',
+        toolCall: {
+          name: 'edit_file',
+          args: {
+            Path: path.join(workspaceDir, 'src', 'api', 'routes.ts'),
+            Replacement: 'export const ok = true;',
+          },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(ownerRes.decision, 'allow');
+
+    // Different agent writing to an unlocked frontend file -> allowed
+    const unlockedRes = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        agentId: 'crew-frontend',
+        toolCall: {
+          name: 'edit_file',
+          args: {
+            Path: path.join(workspaceDir, 'src', 'ui', 'App.tsx'),
+            Replacement: 'export function App() { return null; }',
+          },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(unlockedRes.decision, 'allow');
+
+    // Non-tester edit to existing test file points to crew_request_contract_change
+    const testPath = path.join(workspaceDir, 'src', 'api', 'routes.test.ts');
+    fs.mkdirSync(path.dirname(testPath), { recursive: true });
+    fs.writeFileSync(testPath, 'import assert from "node:assert/strict";\n', 'utf8');
+    const tamperRes = handleHookPayload(
+      {
+        hookEventName: 'PreToolUse',
+        workspacePaths: [workspaceDir],
+        agentId: 'crew-api',
+        toolCall: {
+          name: 'edit_file',
+          args: {
+            Path: testPath,
+            Replacement: 'assert.equal(2, 2);',
+          },
+        },
+      },
+      dataDir,
+    );
+    assert.equal(tamperRes.decision, 'force_ask');
+    assert.match(String(tamperRes.reason || ''), /crew_request_contract_change/);
+  });
 });

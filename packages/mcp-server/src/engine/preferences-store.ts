@@ -54,6 +54,10 @@ export class PreferencesStore {
           typeof existing.confirmPhaseCheckpoints === 'boolean'
             ? existing.confirmPhaseCheckpoints
             : defaults.confirmPhaseCheckpoints,
+        confirmPlanSignoff:
+          typeof existing.confirmPlanSignoff === 'boolean'
+            ? existing.confirmPlanSignoff
+            : defaults.confirmPlanSignoff,
         confirmRiskyDependencies:
           typeof existing.confirmRiskyDependencies === 'boolean'
             ? existing.confirmRiskyDependencies
@@ -232,6 +236,7 @@ export class PreferencesStore {
     profile?: PermissionProfile;
     confirmFileOverwrites?: boolean;
     confirmPhaseCheckpoints?: boolean;
+    confirmPlanSignoff?: boolean;
     confirmRiskyDependencies?: boolean;
     confirmImportedSkillScripts?: boolean;
     confirmDestructiveGit?: boolean;
@@ -247,6 +252,9 @@ export class PreferencesStore {
           : {}),
         ...(input.confirmPhaseCheckpoints !== undefined
           ? { confirmPhaseCheckpoints: input.confirmPhaseCheckpoints }
+          : {}),
+        ...(input.confirmPlanSignoff !== undefined
+          ? { confirmPlanSignoff: input.confirmPlanSignoff }
           : {}),
         ...(input.confirmRiskyDependencies !== undefined
           ? { confirmRiskyDependencies: input.confirmRiskyDependencies }

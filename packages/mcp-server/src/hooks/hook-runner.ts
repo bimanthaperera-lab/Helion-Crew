@@ -5,10 +5,12 @@ import {
   detectSecretsInText,
   detectTestWeakeningPatterns,
   evaluateCommandSafety,
+  findFileLockOwner,
   isImportedSkillScriptCommand,
   isRateLimitError,
   isSensitiveFilePath,
   isTestFilePath,
+  resolveAgentId,
 } from '@ai-dev-crew/shared';
 import { WorkspaceStore } from '../store/workspace-store.js';
 import { ApprovalEngine } from '../engine/approval-engine.js';
@@ -460,7 +462,7 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
               }
               return {
                 decision: 'force_ask',
-                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path.basename(targetPath)}) is owned by crew-tester. Agent "${explicitAgentId}" must fix production code rather than modifying existing tests without explicit approval.`,
+                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path.basename(targetPath)}) is owned by crew-tester. Agent "${explicitAgentId}" must fix production code rather than modifying existing tests without explicit approval. If the locked contract is impossible due to a technical limitation, call crew_request_contract_change instead.`,
               };
             }
           } else if (store && hasProject) {
@@ -496,7 +498,58 @@ export function handleHookPayload(payload: HookPayload, dataDirOverride?: string
               });
               return {
                 decision: 'force_ask',
-                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval.`,
+                reason: `Helion Crew Test Integrity Guard: Existing Test-First suite (${path.basename(targetPath)}) is owned by crew-tester. Coder agents must fix production code rather than modifying existing tests without explicit approval. If the locked contract is impossible due to a technical limitation, call crew_request_contract_change instead.`,
+              };
+            }
+          }
+        }
+      }
+
+      // 3c. Parallel File Ownership Lock Guard (Batch 1 #4): block concurrent writes to files owned by another active task
+      if (targetPath && store && hasProject) {
+        const activeOwnedTasks = store
+          .getTasks()
+          .filter(
+            (t) =>
+              (t.status === 'in_progress' || t.status === 'in_review') &&
+              Array.isArray(t.ownedFiles) &&
+              t.ownedFiles.length > 0,
+          );
+        if (activeOwnedTasks.length > 0) {
+          const explicitAgent =
+            typeof payload.agentId === 'string' && payload.agentId.trim().length > 0
+              ? resolveAgentId(payload.agentId.trim())
+              : null;
+          let callerAgent = explicitAgent;
+          if (!callerAgent && payload.conversationId) {
+            const proj = store.getProject();
+            const matched = proj
+              ? Object.values(proj.agents).find(
+                  (a) => a.lastConversationId === payload.conversationId,
+                )
+              : undefined;
+            if (matched) callerAgent = resolveAgentId(matched.id);
+          }
+
+          if (callerAgent && callerAgent !== 'crew-atlas') {
+            const lockOwner = findFileLockOwner(
+              targetPath,
+              activeOwnedTasks.map((t) => ({
+                taskId: t.id,
+                assignedAgent: resolveAgentId(t.assignedAgent),
+                ownedFiles: t.ownedFiles,
+              })),
+              workspace ?? undefined,
+            );
+            if (lockOwner && lockOwner.assignedAgent !== callerAgent) {
+              safeAppendAudit(store, {
+                category: 'hook_safety',
+                agentId: callerAgent,
+                summary: `FILE_OWNERSHIP_LOCK: Denied ${callerAgent} write to ${path.basename(targetPath)} (locked by ${lockOwner.taskId} / ${lockOwner.assignedAgent})`,
+              });
+              return {
+                decision: 'deny',
+                reason: `Helion Crew File Ownership Lock: "${path.basename(targetPath)}" matches locked pattern "${lockOwner.matchedPattern}" owned by active task ${lockOwner.taskId} (${lockOwner.assignedAgent}). Wait for ${lockOwner.assignedAgent} to complete or coordinate via crew_post_message instead of editing concurrently.`,
               };
             }
           }

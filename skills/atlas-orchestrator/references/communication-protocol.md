@@ -2,14 +2,14 @@
 
 ## Hub-and-Spoke Message Bus
 All 10 core agents run in isolated context windows and report back to Atlas. Cross-agent collaboration works through:
-1. **Persistent Bus (`crew_post_message` / `crew_read_inbox`)**: Specialists post structured `handoff`, `question`, `blocker`, `review`, or `resolution` messages stored in `.ai-dev-crew/messages.jsonl` and visible in the Dashboard.
+1. **Persistent Bus (`crew_post_message` / `crew_read_inbox`)**: Specialists post structured `handoff`, `question`, `blocker`, `review`, or `resolution` messages stored in `.ai-dev-crew/messages.jsonl` and visible in the Dashboard. Every `handoff` MUST pass **`structuredHandoff`** (`invariants`, `lockedPaths`, `edgeCases`, optional `openRisks`, `nextAction`) instead of freeform narrative prose so subtle business rules are never lost across multi-hop handoffs.
 2. **Active Routing (`send_message`)**: When Agent A posts a question, test suite handoff, review rejection, or contract change affecting Agent B, Atlas forwards the concise payload to Agent B (or seeds it into Agent B's fresh context).
 
 ## Strict Test-First TDD, True Red Check & Phase 3 Contract-Lock Handoff Protocol
 Before every Coder implementation batch (`crew-data`, `crew-api`, `crew-frontend`, `crew-devops`):
 1. Confirm Phase 3 (`docs/03-architecture.md`) contains the **Locked File-Path, Export & API Contract Table**.
-2. **Phase 6A (True Red)**: Atlas dispatches `crew-tester` FIRST with Spec & locked contract pointers to write Unit & Integration tests and run them once to prove a **True Red** failure (failing for missing implementation, not syntax errors or fake-green mocks).
-3. `crew-tester` posts `redRunVerified: true`, failing assertion output, and test file pointers (`path#Lstart-Lend`) via `crew_post_message(kind="handoff")` to Atlas and the owning Coder agent.
+2. **Phase 6A (True Red) & Phase 6A.5 (Test Spec Audit)**: Atlas dispatches `crew-tester` FIRST with Spec & locked contract pointers to write Unit & Integration tests and run them once to prove a **True Red** failure. Before Phase 6B, `crew-architect` or `crew-security` runs a fast **Test Spec Audit** (`crew_record_test_audit`) confirming acceptance criteria coverage, zero mock-abuse, and zero brittle internal assertions.
+3. `crew-tester` posts `redRunVerified: true`, failing assertion output, and `structuredHandoff` pointers (`Invariants`, `Locked Paths`, `Edge Cases`) via `crew_post_message(kind="handoff")` to Atlas and the owning Coder agent.
 4. **Phase 6B (Green)**: The Coder agent implements strictly matching the locked paths/exports, never modifies `crew-tester`'s existing test files or weakens assertions (enforced by hooks + `crew-security`), and makes tests pass before handing off to `crew-security`.
 
 ## Adversarial Code Review Gate (`crew-security` + `crew_record_review` Enforced `PASS` / `REJECT` Loop)

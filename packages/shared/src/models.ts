@@ -156,6 +156,14 @@ export type TaskComplexity = z.infer<typeof TaskComplexitySchema>;
 export const ReviewVerdictSchema = z.enum(['PASS', 'REJECT']);
 export type ReviewVerdict = z.infer<typeof ReviewVerdictSchema>;
 
+export const CircuitBreakerActionSchema = z.enum([
+  'none',
+  'retry_same_model',
+  'escalate_model_tier',
+  'hard_pause_human_escalation',
+]);
+export type CircuitBreakerAction = z.infer<typeof CircuitBreakerActionSchema>;
+
 export const PhaseReviewRecordSchema = z.object({
   phase: PhaseNumberSchema,
   verdict: ReviewVerdictSchema,
@@ -166,6 +174,10 @@ export const PhaseReviewRecordSchema = z.object({
   findingsCount: z.number().int().min(0).default(0),
   edgeCasesTested: z.array(z.string()).default([]),
   summary: z.string(),
+  circuitBreakerAction: CircuitBreakerActionSchema.optional(),
+  escalatedModelTier: z.enum(['inherit', 'flash_lite', 'flash', 'pro']).optional(),
+  runtimeCheckVerified: z.boolean().optional(),
+  runtimeCheckNotes: z.string().nullable().optional(),
   updatedAt: z.string(),
 });
 export type PhaseReviewRecord = z.infer<typeof PhaseReviewRecordSchema>;
@@ -257,6 +269,7 @@ export const TaskSchema = z.object({
   dependsOn: z.array(z.string()),
   acceptanceCriteria: z.array(z.string()),
   deliverables: z.array(z.string()),
+  ownedFiles: z.array(z.string()).optional(),
   progressPercent: z.number().min(0).max(100),
   retryCount: z.number().int().min(0),
   maxRetries: z.number().int().min(1).default(2),
@@ -276,13 +289,97 @@ export const ApprovalGateTypeSchema = z.enum([
   'architecture',
   'database_structure',
   'major_design_change',
+  'plan_signoff',
   'destructive_file_op',
   'risky_dependency_install',
   'skill_script_execution',
   'production_deployment',
+  'review_escalation',
   'custom',
 ]);
 export type ApprovalGateType = z.infer<typeof ApprovalGateTypeSchema>;
+
+export const ProjectModeSchema = z.enum(['greenfield', 'brownfield']);
+export type ProjectMode = z.infer<typeof ProjectModeSchema>;
+
+export const RepoReconSummarySchema = z.object({
+  projectMode: ProjectModeSchema,
+  detectedManifests: z.array(z.string()),
+  detectedStacks: z.array(z.string()),
+  sourceDirs: z.array(z.string()),
+  testSignals: z.array(z.string()),
+  existingFilesCount: z.number().int().min(0),
+  reconDocPath: z.string().nullable(),
+  reconCompleted: z.boolean(),
+  conventionsNotes: z.string().nullable(),
+  blastRadiusNotes: z.string().nullable(),
+  scannedAt: z.string(),
+});
+export type RepoReconSummary = z.infer<typeof RepoReconSummarySchema>;
+
+export const TestSpecAuditVerdictSchema = z.enum(['PASS', 'REJECT']);
+export type TestSpecAuditVerdict = z.infer<typeof TestSpecAuditVerdictSchema>;
+
+export const TestSpecAuditRecordSchema = z.object({
+  id: z.string(),
+  phase: PhaseNumberSchema,
+  taskId: z.string().nullable(),
+  testFiles: z.array(z.string()),
+  auditedBy: z.enum(['crew-architect', 'crew-security']),
+  verdict: TestSpecAuditVerdictSchema,
+  acceptanceCriteriaCovered: z.boolean(),
+  mockAbuseDetected: z.boolean(),
+  brittleInternalAssertions: z.boolean(),
+  findings: z.array(z.string()),
+  summary: z.string(),
+  updatedAt: z.string(),
+});
+export type TestSpecAuditRecord = z.infer<typeof TestSpecAuditRecordSchema>;
+
+export const StructuredHandoffSchema = z.object({
+  invariants: z.array(z.string()).default([]),
+  lockedPaths: z.array(z.string()).default([]),
+  edgeCases: z.array(z.string()).default([]),
+  openRisks: z.array(z.string()).optional(),
+  nextAction: z.string().optional(),
+});
+export type StructuredHandoff = z.infer<typeof StructuredHandoffSchema>;
+
+export const ContractChangeStatusSchema = z.enum([
+  'pending',
+  'approved',
+  'applied',
+  'rejected',
+]);
+export type ContractChangeStatus = z.infer<typeof ContractChangeStatusSchema>;
+
+export const ContractChangeRequestSchema = z.object({
+  id: z.string(),
+  taskId: z.string(),
+  phase: PhaseNumberSchema,
+  requestedBy: z.string(),
+  contractTarget: z.string().min(1),
+  currentContract: z.string().min(1),
+  proposedContract: z.string().min(1),
+  reason: z.string().min(1),
+  status: ContractChangeStatusSchema,
+  architectNotes: z.string().nullable(),
+  testerNotes: z.string().nullable(),
+  redRunVerified: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  resolvedAt: z.string().nullable(),
+});
+export type ContractChangeRequest = z.infer<typeof ContractChangeRequestSchema>;
+
+export interface FileLockDeferral {
+  taskId: string;
+  title: string;
+  assignedAgent: string;
+  conflictingTaskId: string;
+  conflictingAgent: string;
+  conflictingFiles: string[];
+}
 
 export const ApprovalStatusSchema = z.enum(['pending', 'approved', 'rejected']);
 export type ApprovalStatus = z.infer<typeof ApprovalStatusSchema>;
@@ -402,6 +499,8 @@ export const ProjectConfigSchema = z.object({
   name: z.string(),
   idea: z.string(),
   projectType: z.string(),
+  projectMode: ProjectModeSchema.optional(),
+  repoRecon: RepoReconSummarySchema.optional(),
   workflowProfile: WorkflowProfileSchema.optional(),
   workspacePath: z.string(),
   currentPhase: PhaseNumberSchema,
@@ -436,6 +535,7 @@ export const PermissionPreferencesSchema = z.object({
   profile: PermissionProfileSchema,
   confirmFileOverwrites: z.boolean(),
   confirmPhaseCheckpoints: z.boolean(),
+  confirmPlanSignoff: z.boolean().optional(),
   confirmRiskyDependencies: z.boolean(),
   confirmImportedSkillScripts: z.boolean(),
   confirmDestructiveGit: z.boolean(),
@@ -452,6 +552,7 @@ export function createPermissionPreset(profile: PermissionProfile): PermissionPr
       profile: 'autonomous',
       confirmFileOverwrites: false,
       confirmPhaseCheckpoints: false,
+      confirmPlanSignoff: false,
       confirmRiskyDependencies: false,
       confirmImportedSkillScripts: false,
       confirmDestructiveGit: true,
@@ -465,6 +566,7 @@ export function createPermissionPreset(profile: PermissionProfile): PermissionPr
       profile: 'strict',
       confirmFileOverwrites: true,
       confirmPhaseCheckpoints: true,
+      confirmPlanSignoff: true,
       confirmRiskyDependencies: true,
       confirmImportedSkillScripts: true,
       confirmDestructiveGit: true,
@@ -478,6 +580,7 @@ export function createPermissionPreset(profile: PermissionProfile): PermissionPr
     profile: 'essential',
     confirmFileOverwrites: false,
     confirmPhaseCheckpoints: false,
+    confirmPlanSignoff: true,
     confirmRiskyDependencies: true,
     confirmImportedSkillScripts: true,
     confirmDestructiveGit: true,
@@ -640,6 +743,8 @@ export interface DashboardSnapshot {
   projectUsage?: ProjectUsageSummary[];
   tasks: CrewTask[];
   approvals: ApprovalRequest[];
+  contractChanges?: ContractChangeRequest[];
+  testAudits?: TestSpecAuditRecord[];
   messages: AgentMessage[];
   auditLog: AuditEvent[];
   checkpoints: Checkpoint[];

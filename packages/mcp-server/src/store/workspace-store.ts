@@ -9,8 +9,10 @@ import {
   type AuditEvent,
   type Checkpoint,
   type ContextHealth,
+  type ContractChangeRequest,
   type CrewTask,
   type ProjectConfig,
+  type TestSpecAuditRecord,
 } from '@ai-dev-crew/shared';
 
 export const CREW_DIR_NAME = '.ai-dev-crew';
@@ -306,6 +308,30 @@ export class WorkspaceStore {
     withFileLock(filePath, () => {
       this.ensureDirs();
       atomicWriteJson(filePath, approvals);
+    });
+  }
+
+  getContractChanges(): ContractChangeRequest[] {
+    return readJsonSafe<ContractChangeRequest[]>(this.p('contract-changes.json'), []);
+  }
+
+  saveContractChanges(changes: ContractChangeRequest[]): void {
+    const filePath = this.p('contract-changes.json');
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, changes);
+    });
+  }
+
+  getTestAudits(): TestSpecAuditRecord[] {
+    return readJsonSafe<TestSpecAuditRecord[]>(this.p('test-audits.json'), []);
+  }
+
+  saveTestAudits(audits: TestSpecAuditRecord[]): void {
+    const filePath = this.p('test-audits.json');
+    withFileLock(filePath, () => {
+      this.ensureDirs();
+      atomicWriteJson(filePath, audits);
     });
   }
 

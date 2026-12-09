@@ -960,6 +960,535 @@ describe('OrchestratorService integration', () => {
     );
   });
 
+  it('supports controlled Contract Change Request (CCR) lifecycle without breaking Test-First TDD (Batch 1 #1)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'CcrFlowApp',
+      idea: 'Verify controlled contract amendment flow',
+      projectType: 'backend-api',
+      workflowProfile: 'standard',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-architect', 'crew-api', 'crew-tester', 'crew-security'],
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+
+    const { task } = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Implement OAuth PKCE callback route',
+      description: 'Add GET /api/auth/callback',
+      assignedAgent: 'crew-api',
+      ownedFiles: ['src/routes/auth.ts'],
+    });
+    service.updateTask({ workspacePath: workspaceDir, taskId: task.id, status: 'in_progress' });
+
+    // 1. Coder raises CCR -> task becomes blocked, CCR persisted as pending
+    const requested = service.requestContractChange({
+      workspacePath: workspaceDir,
+      taskId: task.id,
+      requestedBy: 'crew-api',
+      contractTarget: 'src/routes/auth.ts#handleOAuthCallback',
+      currentContract: 'handleOAuthCallback(code: string): Promise<Session>',
+      proposedContract: 'handleOAuthCallback(code: string, codeVerifier: string): Promise<Session>',
+      reason: 'OAuth provider enforces PKCE code_verifier on token exchange.',
+    });
+    assert.equal(requested.ccr.status, 'pending');
+    assert.equal(requested.task.status, 'blocked');
+    assert.match(requested.task.lastError ?? '', new RegExp(requested.ccr.id));
+
+    // 2. Architect approves contract update -> task remains blocked until Tester proves True Red
+    const approved = service.resolveContractChange({
+      workspacePath: workspaceDir,
+      ccrId: requested.ccr.id,
+      status: 'approved',
+      resolvedBy: 'crew-architect',
+      architectNotes: 'Updated docs/03-architecture.md Contract Table with codeVerifier parameter.',
+    });
+    assert.equal(approved.ccr.status, 'approved');
+    assert.equal(approved.task.status, 'blocked');
+
+    // 3. Cannot mark CCR applied without redRunVerified=true
+    assert.throws(
+      () =>
+        service.resolveContractChange({
+          workspacePath: workspaceDir,
+          ccrId: requested.ccr.id,
+          status: 'applied',
+          resolvedBy: 'crew-tester',
+          redRunVerified: false,
+        }),
+      /redRunVerified=true/,
+    );
+
+    // 4. Tester updates tests + proves True Red -> task automatically unblocks back to pending
+    const applied = service.resolveContractChange({
+      workspacePath: workspaceDir,
+      ccrId: requested.ccr.id,
+      status: 'applied',
+      resolvedBy: 'crew-tester',
+      testerNotes: 'Updated tests/auth.test.ts and verified True Red failure for missing codeVerifier.',
+      redRunVerified: true,
+    });
+    assert.equal(applied.ccr.status, 'applied');
+    assert.equal(applied.ccr.redRunVerified, true);
+    assert.equal(applied.task.status, 'pending');
+
+    // 5. Finalized CCR cannot be mutated again, and snapshot exposes CCR records
+    assert.throws(
+      () =>
+        service.resolveContractChange({
+          workspacePath: workspaceDir,
+          ccrId: requested.ccr.id,
+          status: 'rejected',
+        }),
+      /already finalized/i,
+    );
+    const snap = service.getDashboardSnapshot(workspaceDir);
+    assert.equal(snap.contractChanges?.length, 1);
+    assert.equal(snap.contractChanges?.[0]?.status, 'applied');
+    assert.match(snap.decisionsMarkdown, /Contract Change/i);
+  });
+
+  it('enforces 3-strike REJECT circuit breaker with automatic model-tier escalation and hard human pause (Batch 1 #2)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'CircuitBreakerApp',
+      idea: 'Verify 3-strike REJECT circuit breaker and auto model escalation',
+      projectType: 'backend-api',
+      workflowProfile: 'standard',
+    });
+    service.setTokenOptimizationSettings({ mode: 'balanced', modelRouting: 'task_adaptive' });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-api', 'crew-tester', 'crew-security'],
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+
+    const { task } = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Implement invoice list route',
+      description: 'Add GET /api/invoices',
+      assignedAgent: 'crew-api',
+      complexity: 'standard',
+    });
+    assert.equal(task.recommendedModel, 'flash');
+
+    // Rejection #1 -> retry_same_model (no model tier jump yet)
+    const r1 = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: task.id,
+      verdict: 'REJECT',
+      ownerAgent: 'crew-api',
+      summary: 'Missing pagination limit cap at src/routes/invoices.ts#L18',
+    });
+    assert.equal(r1.circuitBreakerAction, 'retry_same_model');
+    assert.equal(r1.escalatedToUser, false);
+    assert.equal(r1.task?.recommendedModel, 'flash');
+    assert.equal(r1.escalationApproval, null);
+
+    // Rejection #2 -> escalate_model_tier (auto-bumps complexity and upgrades off flash)
+    const r2 = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: task.id,
+      verdict: 'REJECT',
+      ownerAgent: 'crew-api',
+      summary: 'Cursor pagination still breaks on duplicate timestamps at src/routes/invoices.ts#L22',
+    });
+    assert.equal(r2.circuitBreakerAction, 'escalate_model_tier');
+    assert.equal(r2.escalatedToUser, false);
+    assert.equal(r2.task?.complexity, 'complex');
+    assert.notEqual(r2.task?.recommendedModel, 'flash');
+    assert.notEqual(r2.task?.recommendedModel, 'flash_lite');
+    assert.equal(r2.review.escalatedModelTier, r2.task?.recommendedModel);
+
+    // Rejection #3 -> hard_pause_human_escalation (blocks task, creates pending approval, pauses project)
+    const r3 = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: task.id,
+      verdict: 'REJECT',
+      ownerAgent: 'crew-api',
+      summary: 'Third rejection: race condition persists in invoice cursor query.',
+    });
+    assert.equal(r3.circuitBreakerAction, 'hard_pause_human_escalation');
+    assert.equal(r3.escalatedToUser, true);
+    assert.equal(r3.task?.status, 'blocked');
+    assert.ok(r3.escalationApproval);
+    assert.equal(r3.escalationApproval?.gateType, 'review_escalation');
+    assert.equal(r3.escalationApproval?.status, 'pending');
+
+    const snap = service.getDashboardSnapshot(workspaceDir);
+    assert.equal(snap.project?.status, 'waiting_approval');
+  });
+
+  it('enforces parallel file ownership locks in ready-task scheduling and Phase 7 live runtime checks (Batch 1 #4)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'FileLockApp',
+      idea: 'Verify parallel file ownership locks and Phase 7 live runtime check gate',
+      projectType: 'fullstack-web',
+      workflowProfile: 'standard',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-api', 'crew-frontend', 'crew-data', 'crew-tester', 'crew-security'],
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+
+    const tApi = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Build API routes and add deps',
+      description: 'Add API routes',
+      assignedAgent: 'crew-api',
+      priority: 'high',
+      ownedFiles: ['src/api/*', 'package.json'],
+    }).task;
+    const tUi = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Build frontend views and add UI deps',
+      description: 'Add UI components',
+      assignedAgent: 'crew-frontend',
+      priority: 'medium',
+      ownedFiles: ['src/ui/*', 'package.json'],
+    }).task;
+    const tDb = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Build database migrations',
+      description: 'Add Prisma migrations',
+      assignedAgent: 'crew-data',
+      priority: 'medium',
+      ownedFiles: ['prisma/migrations/*'],
+    }).task;
+
+    // tApi & tDb are conflict-free in parallel, while tUi conflicts with tApi on package.json -> deferred
+    const ready1 = service.getReadyTasks(workspaceDir, 6);
+    assert.deepEqual(
+      ready1.readyTasks.map((t) => t.id),
+      [tApi.id, tDb.id],
+    );
+    assert.equal(ready1.deferredByFileLock.length, 1);
+    assert.equal(ready1.deferredByFileLock[0]?.taskId, tUi.id);
+    assert.equal(ready1.deferredByFileLock[0]?.conflictingTaskId, tApi.id);
+    assert.ok(ready1.deferredByFileLock[0]?.conflictingFiles.includes('package.json'));
+
+    // While tApi is in_progress, tUi remains locked out of readyTasks
+    service.updateTask({ workspacePath: workspaceDir, taskId: tApi.id, status: 'in_progress' });
+    const ready2 = service.getReadyTasks(workspaceDir, 6);
+    assert.deepEqual(
+      ready2.readyTasks.map((t) => t.id),
+      [tDb.id],
+    );
+    assert.equal(ready2.deferredByFileLock.some((d) => d.taskId === tUi.id), true);
+
+    // Completing tApi releases package.json lock -> tUi becomes ready
+    service.updateTask({ workspacePath: workspaceDir, taskId: tApi.id, status: 'completed' });
+    const ready3 = service.getReadyTasks(workspaceDir, 6);
+    assert.equal(ready3.readyTasks.some((t) => t.id === tUi.id), true);
+    assert.equal(ready3.deferredByFileLock.length, 0);
+
+    // Pass Phase 6 and advance to Phase 7
+    service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 6,
+      verdict: 'PASS',
+      summary: 'Phase 6 code review clean',
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 7 });
+
+    // Phase 7 PASS MUST fail if live runtime verification explicitly failed (runtimeCheckVerified=false)
+    assert.throws(
+      () =>
+        service.recordReviewVerdict({
+          workspacePath: workspaceDir,
+          phase: 7,
+          verdict: 'PASS',
+          summary: 'Unit tests pass but runtime server failed to boot',
+          runtimeCheckVerified: false,
+          runtimeCheckNotes: 'Server crashed on startup with EADDRINUSE',
+        }),
+      /runtimeCheckVerified=false/,
+    );
+
+    // Recording Phase 7 PASS with verified live runtime check succeeds and persists notes
+    const p7Pass = service.recordReviewVerdict({
+      workspacePath: workspaceDir,
+      phase: 7,
+      verdict: 'PASS',
+      summary: 'All unit/integration/E2E suites and live runtime checks passed.',
+      runtimeCheckVerified: true,
+      runtimeCheckNotes: 'Server booted on :3001, Playwright smoke check 0 console errors.',
+    });
+    assert.equal(p7Pass.review.verdict, 'PASS');
+    assert.equal(p7Pass.review.runtimeCheckVerified, true);
+    assert.match(p7Pass.review.runtimeCheckNotes ?? '', /Playwright smoke check/);
+  });
+
+  it('audits Phase 6A Test-First suites before Phase 6B to catch bad/mock-abusing tests (Batch 2 #3)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'TestAuditApp',
+      idea: 'Verify Phase 6A.5 Test Spec Audit gate',
+      projectType: 'backend-api',
+      workflowProfile: 'standard',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-architect', 'crew-api', 'crew-tester', 'crew-security'],
+    });
+    service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+
+    const { task: testTask } = service.createTask({
+      workspacePath: workspaceDir,
+      phase: 6,
+      title: 'Write Phase 6A auth tests',
+      description: 'Author True Red unit & integration tests for auth',
+      assignedAgent: 'crew-tester',
+      ownedFiles: ['tests/auth.test.ts'],
+    });
+    service.updateTask({ workspacePath: workspaceDir, taskId: testTask.id, status: 'completed' });
+
+    // Tester or Coder cannot self-audit their own test spec
+    assert.throws(
+      () =>
+        service.recordTestSpecAudit({
+          workspacePath: workspaceDir,
+          phase: 6,
+          taskId: testTask.id,
+          auditedBy: 'crew-tester',
+          testFiles: ['tests/auth.test.ts'],
+          verdict: 'PASS',
+          acceptanceCriteriaCovered: true,
+          mockAbuseDetected: false,
+          brittleInternalAssertions: false,
+          summary: 'Self-audit attempt',
+        }),
+      /only crew-architect or crew-security/i,
+    );
+
+    // Cannot PASS an audit when mock abuse or missing acceptance criteria is flagged
+    assert.throws(
+      () =>
+        service.recordTestSpecAudit({
+          workspacePath: workspaceDir,
+          phase: 6,
+          taskId: testTask.id,
+          auditedBy: 'crew-architect',
+          testFiles: ['tests/auth.test.ts'],
+          verdict: 'PASS',
+          acceptanceCriteriaCovered: true,
+          mockAbuseDetected: true,
+          brittleInternalAssertions: false,
+          summary: 'Mocked DB and auth middleware instead of testing real contract',
+        }),
+      /mockAbuseDetected/i,
+    );
+
+    // Architect rejects bad test suite -> re-opens tester task with findings
+    const rej = service.recordTestSpecAudit({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: testTask.id,
+      auditedBy: 'crew-architect',
+      testFiles: ['tests/auth.test.ts'],
+      verdict: 'REJECT',
+      acceptanceCriteriaCovered: false,
+      mockAbuseDetected: true,
+      brittleInternalAssertions: true,
+      findings: ['Asserts private _hashToken helper instead of public login() contract'],
+      summary: 'Replace private internal mocks with real public contract assertions.',
+    });
+    assert.equal(rej.audit.verdict, 'REJECT');
+    assert.equal(rej.task?.status, 'in_progress');
+    assert.match(rej.task?.lastError ?? '', /Test Spec Audit REJECT/);
+
+    // Security approves rewritten test suite -> persisted in snapshot.testAudits
+    const pass = service.recordTestSpecAudit({
+      workspacePath: workspaceDir,
+      phase: 6,
+      taskId: testTask.id,
+      auditedBy: 'crew-security',
+      testFiles: ['tests/auth.test.ts'],
+      verdict: 'PASS',
+      acceptanceCriteriaCovered: true,
+      mockAbuseDetected: false,
+      brittleInternalAssertions: false,
+      summary: 'Tests exercise real auth contract and cover all 4 acceptance criteria.',
+    });
+    assert.equal(pass.audit.verdict, 'PASS');
+    const snap = service.getDashboardSnapshot(workspaceDir);
+    assert.equal(snap.testAudits?.length, 2);
+    assert.equal(snap.testAudits?.[1]?.verdict, 'PASS');
+  });
+
+  it('auto-detects brownfield repositories at initProject and records Phase 0 Repo Recon (Batch 2 #5)', () => {
+    const wsGreen = path.join(tmpRoot, 'ws-greenfield');
+    const wsBrown = path.join(tmpRoot, 'ws-brownfield');
+    fs.mkdirSync(wsGreen, { recursive: true });
+    fs.mkdirSync(path.join(wsBrown, 'src', 'middleware'), { recursive: true });
+    fs.mkdirSync(path.join(wsBrown, 'tests'), { recursive: true });
+    fs.writeFileSync(
+      path.join(wsBrown, 'package.json'),
+      JSON.stringify({
+        name: 'existing-saas',
+        dependencies: { express: '^4.19.0', prisma: '^5.0.0' },
+        devDependencies: { typescript: '^5.6.0', vitest: '^2.0.0' },
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(wsBrown, 'tsconfig.json'), '{}', 'utf8');
+    fs.writeFileSync(path.join(wsBrown, 'src', 'middleware', 'auth.ts'), 'export const auth = () => {};', 'utf8');
+    fs.writeFileSync(path.join(wsBrown, 'tests', 'auth.test.ts'), 'export {};', 'utf8');
+
+    const green = service.initProject({
+      workspacePath: wsGreen,
+      name: 'BrandNewApp',
+      idea: 'Build a brand new full-stack app',
+      projectType: 'fullstack-web',
+    });
+    assert.equal(green.projectMode, 'greenfield');
+    assert.equal(green.repoRecon?.reconCompleted, true);
+
+    const brown = service.initProject({
+      workspacePath: wsBrown,
+      name: 'LegacySaasFeature',
+      idea: 'Add billing webhooks to existing SaaS API',
+      projectType: 'backend-api',
+    });
+    assert.equal(brown.projectMode, 'brownfield');
+    assert.equal(brown.repoRecon?.reconCompleted, false);
+    assert.ok(brown.repoRecon?.detectedManifests.includes('package.json'));
+    assert.ok(brown.repoRecon?.detectedStacks.includes('typescript'));
+    assert.ok(brown.repoRecon?.sourceDirs.includes('src'));
+
+    const kickoff = service.buildProjectKickoffPrompt(brown);
+    assert.match(kickoff, /Phase 0/i);
+    assert.match(kickoff, /00-repo-recon\.md/i);
+
+    const updated = service.recordRepoRecon({
+      workspacePath: wsBrown,
+      reconDocPath: 'docs/00-repo-recon.md',
+      conventionsNotes: 'Uses Express Router + src/middleware/auth.ts JWT guard + Prisma client singleton.',
+      blastRadiusNotes: 'Touches src/routes/billing.ts and prisma/schema.prisma only.',
+    });
+    assert.equal(updated.repoRecon?.reconCompleted, true);
+    assert.equal(updated.repoRecon?.reconDocPath, 'docs/00-repo-recon.md');
+    assert.match(updated.repoRecon?.conventionsNotes ?? '', /Express Router/);
+  });
+
+  it('enforces single pre-code plan_signoff gate in essential mode on standard/enterprise tiers (Batch 2 #6)', () => {
+    service.setPermissionPreferences({ profile: 'essential' });
+    const perms = service.getPermissionPreferences();
+    assert.equal(perms.confirmPlanSignoff, true);
+
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'AlignedSaas',
+      idea: 'Build multi-tenant SaaS invoicing platform with auth and billing',
+      projectType: 'fullstack-web',
+      workflowProfile: 'standard',
+    });
+    service.selectTeam({
+      workspacePath: workspaceDir,
+      activeAgentIds: ['crew-sherlock', 'crew-architect', 'crew-api', 'crew-tester', 'crew-security'],
+    });
+
+    // Advance from P1 to P3 (Architecture) -> allowed without nagging
+    const p3 = service.setPhase({ workspacePath: workspaceDir, phase: 3 });
+    assert.equal(p3.currentPhase, 3);
+
+    // Attempting to enter Phase 6 (Implementation) from P3 without plan_signoff MUST throw in essential mode
+    assert.throws(
+      () => service.setPhase({ workspacePath: workspaceDir, phase: 6 }),
+      /plan_signoff/,
+    );
+
+    // Request and approve consolidated plan_signoff gate -> unlocks Phase 6 cleanly
+    const apr = service.requestApproval({
+      workspacePath: workspaceDir,
+      gateType: 'plan_signoff',
+      phase: 3,
+      requestedBy: 'crew-atlas',
+      action: 'Approve consolidated Spec + Architecture + UI plan before Phase 6 coding',
+      rationale: 'Verify product alignment before spending coding tokens.',
+      expectedImpact: 'Unlocks Phase 6 Test-First TDD & implementation.',
+      affectedTargets: ['docs/02-requirements.md', 'docs/03-architecture.md'],
+    });
+    service.resolveApproval({
+      workspacePath: workspaceDir,
+      approvalId: apr.id,
+      decision: 'approved',
+      userComment: 'Looks aligned, proceed!',
+    });
+
+    const p6 = service.setPhase({ workspacePath: workspaceDir, phase: 6 });
+    assert.equal(p6.currentPhase, 6);
+
+    // Autonomous profile skips plan_signoff gate automatically
+    const wsAuto = path.join(tmpRoot, 'ws-auto-plan');
+    fs.mkdirSync(wsAuto, { recursive: true });
+    service.setPermissionPreferences({ profile: 'autonomous' });
+    assert.equal(service.getPermissionPreferences().confirmPlanSignoff, false);
+    service.initProject({
+      workspacePath: wsAuto,
+      name: 'AutonomousApp',
+      idea: 'Build full-stack app in autonomous mode',
+      projectType: 'fullstack-web',
+      workflowProfile: 'standard',
+    });
+    service.setPhase({ workspacePath: wsAuto, phase: 3 });
+    const autoP6 = service.setPhase({ workspacePath: wsAuto, phase: 6 });
+    assert.equal(autoP6.currentPhase, 6);
+  });
+
+  it('supports structured invariant handoffs in postMessage and warns on unstructured handoff prose (Batch 2 #7)', () => {
+    service.initProject({
+      workspacePath: workspaceDir,
+      name: 'StructuredHandoffApp',
+      idea: 'Verify structured handoff formatting and warnings',
+      projectType: 'backend-api',
+    });
+
+    const structured = service.postMessage({
+      workspacePath: workspaceDir,
+      fromAgent: 'crew-architect',
+      toAgent: 'crew-api',
+      subject: 'Phase 3 -> Phase 6 Contract Handoff',
+      body: 'Summary header',
+      kind: 'handoff',
+      structuredHandoff: {
+        invariants: ['Idempotency-Key required on POST /payments'],
+        lockedPaths: ['src/routes/payments.ts#L1-L50'],
+        edgeCases: ['Concurrent retry with same Idempotency-Key'],
+        openRisks: ['Webhook clock skew > 5m'],
+        nextAction: 'Wait for crew-tester True Red suite, then implement',
+      },
+    });
+    assert.equal(structured.handoffWarning, null);
+    assert.match(structured.message.body, /\*\*Invariants\*\*/);
+    assert.match(structured.message.body, /Idempotency-Key/);
+
+    const unstructured = service.postMessage({
+      workspacePath: workspaceDir,
+      fromAgent: 'crew-api',
+      toAgent: 'crew-frontend',
+      subject: 'API done',
+      body: 'Everything is done, go ahead and build the UI.',
+      kind: 'handoff',
+    });
+    assert.ok(unstructured.handoffWarning);
+    assert.match(unstructured.handoffWarning ?? '', /Invariants/);
+    assert.match(unstructured.handoffWarning ?? '', /Locked Paths/);
+    assert.match(unstructured.handoffWarning ?? '', /Edge Cases/);
+  });
+
   it('recovers stale file locks, writes JSON atomically without .tmp leaks, and validates JSON container types in readJsonSafe (H11)', () => {
     const stateDir = path.join(workspaceDir, 'h11-state');
     fs.mkdirSync(stateDir, { recursive: true });
